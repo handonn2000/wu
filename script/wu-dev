@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+
+(
+    cd "$repo_dir"
+    export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+    set -- build --locked --target-dir "$repo_dir/target" --package wu --bin wu --package cli --bin cli
+    if [ "$(uname -s)" = Darwin ]; then
+        xcode_dir=/Applications/Xcode.app/Contents/Developer
+        if [ -z "${DEVELOPER_DIR:-}" ] && [ -d "$xcode_dir" ]; then
+            export DEVELOPER_DIR="$xcode_dir"
+        fi
+        # Rust 1.97 can produce proc macros that macOS 27 refuses to load.
+        cargo +stable "$@" --features gpui_platform/runtime_shaders
+    else
+        cargo "$@"
+    fi
+)
+
+exec "$repo_dir/target/debug/cli" --zed "$repo_dir/target/debug/wu" "$@"
