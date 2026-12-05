@@ -1,6 +1,7 @@
 mod mappings;
 
 mod alacritty;
+mod command_blocks;
 mod pty_info;
 pub mod terminal_settings;
 
@@ -491,6 +492,7 @@ impl SelectionRange {
 #[derive(Clone)]
 pub struct Content {
     pub cells: Vec<IndexedCell>,
+    pub command_blocks: Vec<CommandBlock>,
     pub mode: Modes,
     pub total_lines: usize,
     pub display_offset: usize,
@@ -506,6 +508,14 @@ pub struct Content {
     pub scrolled_to_top: bool,
     pub scrolled_to_bottom: bool,
     pub bottom_row_occupied: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandBlock {
+    pub number: u64,
+    pub start_line: i32,
+    pub directory: Option<String>,
+    pub duration: Option<Duration>,
 }
 
 #[derive(Debug, Default, Clone, Eq, PartialEq)]
@@ -526,6 +536,7 @@ impl Default for Content {
     fn default() -> Self {
         Content {
             cells: Default::default(),
+            command_blocks: Vec::new(),
             mode: Default::default(),
             total_lines: Default::default(),
             display_offset: Default::default(),
@@ -1016,6 +1027,8 @@ impl TerminalBuilder {
         let terminal = Terminal {
             task: None,
             terminal_type: TerminalType::DisplayOnly,
+            #[cfg(unix)]
+            shell_startup: None,
             subprocess: None,
             completion_tx: None,
             term,
@@ -1220,6 +1233,8 @@ impl TerminalBuilder {
             // When `no_pty` is set (headless hosts), run the task as a plain
             // subprocess and pump its piped output into the same emulator the
             // PTY path would feed.
+            #[cfg(unix)]
+            let mut shell_startup = None;
             let (terminal_type, subprocess) = if no_pty {
                 let (program, args) = match &shell_params {
                     Some(params) => (
@@ -1256,10 +1271,39 @@ impl TerminalBuilder {
                         params.args.clone().unwrap_or_default(),
                     )
                 });
+                let pty_environment = env.clone();
+                #[cfg(unix)]
+                let pty_environment = {
+                    let mut pty_environment = pty_environment;
+                    let (program, arguments) = shell.program_and_args();
+                    if task.is_none()
+                        && !is_remote_terminal
+                        && arguments.is_empty()
+                        && Path::new(&program)
+                            .file_name()
+                            .is_some_and(|name| name == "zsh")
+                    {
+                        match command_blocks::prepare_zsh(&mut pty_environment) {
+                            Ok(startup) => shell_startup = Some(startup),
+                            Err(error) => {
+                                log::warn!("Failed to set up zsh command blocks: {error}")
+                            }
+                        }
+                    }
+                    pty_environment
+                };
+                #[cfg(target_os = "macos")]
+                let alacritty_shell = if shell_startup.is_some() && alacritty_shell.is_none() {
+                    // Alacritty launches the default shell through /usr/bin/login on macOS.
+                    // Start zsh as a login shell directly to keep login startup files without the banner.
+                    Some((shell.program(), vec!["-l".to_owned()]))
+                } else {
+                    alacritty_shell
+                };
                 let pty_options = pty_options(
                     alacritty_shell,
                     working_directory.clone(),
-                    env.clone(),
+                    pty_environment,
                     // We pass in the foreground thread's signal mask to the child process via pty_options,
                     // so terminal construction can run on a background thread without breaking Ctrl-C and other signals
                     // otherwise the terminal would inherit the background executor's signal mask which blocks
@@ -1303,6 +1347,8 @@ impl TerminalBuilder {
             let terminal = Terminal {
                 task,
                 terminal_type,
+                #[cfg(unix)]
+                shell_startup,
                 subprocess,
                 completion_tx,
                 term,
@@ -1501,6 +1547,8 @@ enum TerminalType {
 
 pub struct Terminal {
     terminal_type: TerminalType,
+    #[cfg(unix)]
+    shell_startup: Option<tempfile::TempDir>,
     /// Set for non-PTY terminals (see [`HeadlessTerminal`]); owns the spawned
     /// subprocess and the task pumping its output into the grid.
     subprocess: Option<SubprocessHandle>,
@@ -2422,7 +2470,11 @@ impl Terminal {
             self.process_terminal_event(&e, &mut terminal, window, cx)
         }
 
+        let was_alternate_screen = self.last_content.mode.contains(Modes::ALT_SCREEN);
         self.last_content = make_content(&terminal, &self.last_content);
+        if was_alternate_screen != self.last_content.mode.contains(Modes::ALT_SCREEN) {
+            cx.notify();
+        }
         if self.last_content.grid_lines_change == GridLinesChange::Changed {
             debug_assert!(self.last_content.last_hovered_word.is_none());
             self.refresh_hovered_word(window, cx);
@@ -2439,6 +2491,28 @@ impl Terminal {
         let term = self.term.lock_unfair();
         let content = term.renderable_content();
         f(RenderableCells::new(content.display_iter))
+    }
+
+    pub fn uses_command_block_prompt(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.shell_startup.is_some()
+        }
+
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
+    pub fn command_block_text(&self, number: u64) -> Option<String> {
+        let hint_start_line = self
+            .last_content
+            .command_blocks
+            .iter()
+            .find(|block| block.number == number)
+            .map(|block| block.start_line);
+        alacritty::command_block_text(&self.term.lock_unfair(), number, hint_start_line)
     }
 
     pub fn get_content(&self) -> String {
@@ -4872,6 +4946,78 @@ mod tests {
             let term = terminal.term.lock_unfair();
             make_content(&term, &terminal.last_content)
         })
+    }
+
+    #[gpui::test]
+    async fn test_command_block_metadata_and_copy(cx: &mut TestAppContext) {
+        let terminal = display_only_terminal(cx);
+        terminal.update(cx, |terminal, cx| {
+            terminal.write_raw_output(
+                b"\x1b]8;id=1;wu-terminal://command-block/0/~/old%20path\x1b\\\x1b[4m \x1b[24m\x1b]8;;\x1b\\\r\n% cd new\r\noutput\x1b]8;id=99;wu-terminal://command-block/0/~/ignored\x1b\\\x1b[4m \x1b[24m\x1b]8;;\x1b\\\r\n\r\n\x1b]8;id=2;wu-terminal://command-block/42000/~/new\x1b\\\x1b[4m \x1b[24m\x1b]8;;\x1b\\\r\n% ",
+                cx,
+            );
+            let content = make_content(&terminal.term.lock_unfair(), &terminal.last_content);
+            terminal.last_content = content;
+            let [completed, prompt] = terminal.last_content.command_blocks.as_slice() else {
+                panic!("expected one completed command and a new prompt");
+            };
+            let completed_number = completed.number;
+            assert_eq!(completed.directory.as_deref(), Some("~/old path"));
+            assert_eq!(completed.duration, Some(Duration::from_millis(42)));
+            assert_eq!(prompt.directory.as_deref(), Some("~/new"));
+            assert_eq!(prompt.duration, None);
+            assert_eq!(
+                terminal.command_block_text(completed_number).as_deref(),
+                Some("% cd new\noutput")
+            );
+
+            // Copying still locates the block after new output scrolls the grid before the next sync.
+            let more_output = "extra\r\n".repeat(40);
+            terminal.write_raw_output(more_output.as_bytes(), cx);
+            assert_eq!(
+                terminal.command_block_text(completed_number).as_deref(),
+                Some("% cd new\noutput")
+            );
+
+            // Alternate screen blocks copying normal-screen command blocks.
+            terminal.write_raw_output(b"\x1b[?1049h", cx);
+            assert_eq!(terminal.command_block_text(completed_number), None);
+        });
+    }
+
+    #[gpui::test]
+    async fn test_command_blocks_follow_scrollback_and_skip_alternate_screen(
+        cx: &mut TestAppContext,
+    ) {
+        let marker = |number| {
+            format!(
+                "\x1b]8;id={number};{}\x1b\\\x1b[4m \x1b[24m\x1b]8;;\x1b\\\r\n",
+                command_blocks::MARKER_URI,
+            )
+        };
+        let first = marker(1);
+        let second = marker(2);
+        let middle = first.len() / 2;
+        let output = "output\r\n".repeat(100);
+        let content = raw_content(
+            &[
+                &first.as_bytes()[..middle],
+                &first.as_bytes()[middle..],
+                output.as_bytes(),
+                second.as_bytes(),
+            ],
+            cx,
+        );
+        let [first, second] = content.command_blocks.as_slice() else {
+            panic!("expected both the scrolled block and the new prompt block");
+        };
+        assert_eq!(first.number, 1);
+        assert_eq!(second.number, 2);
+        assert!(first.start_line < 0);
+        assert!(second.start_line >= 0);
+
+        let alternate = raw_content(&[b"\x1b[?1049h", marker(3).as_bytes()], cx);
+        assert!(alternate.command_blocks.is_empty());
     }
 
     #[gpui::test]

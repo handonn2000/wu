@@ -96,6 +96,12 @@ pub(crate) fn find_from_grid_point<T: EventListener>(
 ) -> Option<HyperlinkMatch> {
     let grid = term.grid();
     let link = grid.index(point).hyperlink();
+    if link
+        .as_ref()
+        .is_some_and(|link| crate::command_blocks::marker_metadata(link.uri()).is_some())
+    {
+        return None;
+    }
     let found_word = if let Some(ref url) = link {
         let mut min_index = point;
         loop {
