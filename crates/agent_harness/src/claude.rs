@@ -76,6 +76,16 @@ fn resolve_claude_executable() -> Option<PathBuf> {
     crate::executable::find_on_paths("claude", extra)
 }
 
+fn claude_command(executable: &std::path::Path) -> Command {
+    let mut command = crate::process::command(executable);
+    crate::compose_child_path(&mut command, executable);
+    // Shell credentials would take precedence over the Claude Code subscription login.
+    command
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN");
+    command
+}
+
 fn option_is_on(options: &serde_json::Map<String, Value>, key: &str) -> bool {
     match options.get(key) {
         Some(Value::Bool(b)) => *b,
@@ -160,8 +170,7 @@ impl ClaudeHarness {
         request: &RunRequest,
         discovered: Option<&[crate::Model]>,
     ) -> Command {
-        let mut cmd = crate::process::command(exe);
-        crate::compose_child_path(&mut cmd, exe);
+        let mut cmd = claude_command(exe);
         cmd.args([
             "--print",
             "--input-format",
@@ -238,9 +247,8 @@ impl ClaudeHarness {
 
     async fn probe_initialize(&self, cwd: Option<&std::path::Path>) -> Result<Value, HarnessError> {
         let exe = self.resolve_executable()?;
-        let mut cmd = crate::process::command(&exe);
+        let mut cmd = claude_command(&exe);
         cmd.current_dir(cwd.map_or_else(crate::executable::scratch_dir, std::path::Path::to_path_buf));
-        crate::compose_child_path(&mut cmd, &exe);
         cmd.args([
             "--print",
             "--input-format",
@@ -1058,7 +1066,10 @@ async fn run_session(session: Session) {
                     if model_switched
                         && let Some(error) = wire::control_error(line, SET_MODEL_REQUEST_PREFIX)
                     {
-                        let message = format!("{} {error}", t!("The selected model isn't available."));
+                        let message = t!(
+                            "Claude couldn't switch models. {error}",
+                            error = error
+                        ).to_string();
                         if event_tx.send(Ok(AgentEvent::Error { message })).await.is_err() { break 'main; }
                         continue;
                     }
@@ -1730,6 +1741,15 @@ mod tests {
             Value::Object(flag_settings(&request)),
             json!({ "autoCompactEnabled": true, "autoCompactWindow": 150_000 })
         );
+    }
+
+    #[test]
+    fn claude_child_does_not_inherit_api_credentials() {
+        let command = claude_command(std::path::Path::new("claude"));
+        let environment: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
+        for name in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] {
+            assert_eq!(environment.get(std::ffi::OsStr::new(name)), Some(&None));
+        }
     }
 
     #[test]

@@ -9,7 +9,9 @@ use super::wire::{ContentBlock, Frame, SystemFrame};
 
 fn assistant_error_text(code: &str) -> String {
     match code {
-        "authentication_failed" => t!("Authentication failed. Sign in to Claude again."),
+        "authentication_failed" => {
+            t!("Claude authentication failed. Check your Claude Code subscription sign-in.")
+        }
         "oauth_org_not_allowed" => t!("This organization isn't allowed to use Claude here."),
         "billing_error" => t!("Billing error. Check your Claude plan or payment method."),
         "rate_limit" => t!("Claude usage limit reached. Try again after the limit resets."),
@@ -741,7 +743,7 @@ impl Normalizer {
                     input_tokens: f.usage.input_tokens,
                     output_tokens: f.usage.output_tokens,
                 };
-                let done = if f.subtype == "success" {
+                let done = if f.subtype == "success" && !f.is_error {
                     AgentEvent::Done {
                         status: if interrupted {
                             DoneStatus::Interrupted
@@ -769,6 +771,10 @@ impl Normalizer {
                     }
                     let error = if !errors.is_empty() {
                         Some(errors.join("; "))
+                    } else if let Some(result) = f.result.filter(|result| {
+                        !result.trim().is_empty() && !is_internal_diagnostic(result)
+                    }) {
+                        Some(result)
                     } else {
                         match f.subtype.as_str() {
                             "error_max_turns"
@@ -1523,6 +1529,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn result_error_flag_overrides_success_subtype() {
+        let done = result_done(
+            r#"{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key"}"#,
+        );
+        assert!(matches!(
+            done,
+            AgentEvent::Done { status: DoneStatus::Errored, error: Some(error), result: None, .. }
+                if error == "Invalid API key"
+        ));
     }
 
     #[test]
