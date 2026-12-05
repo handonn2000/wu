@@ -48,6 +48,9 @@ vte.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+tempfile.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
 

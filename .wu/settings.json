@@ -29,6 +29,9 @@
   "lsp": {
     "rust-analyzer": {
       "initialization_options": {
+        "cargo": {
+          "features": ["gpui_platform/runtime_shaders"],
+        },
         "procMacro": {
           "processes": 4,
         },

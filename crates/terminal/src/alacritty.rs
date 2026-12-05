@@ -2,7 +2,7 @@
 use std::num::NonZeroU32;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::{borrow::Cow, io, ops::RangeInclusive, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, io, ops::RangeInclusive, path::PathBuf, sync::Arc, time::Duration};
 
 mod hyperlinks;
 
@@ -36,10 +36,11 @@ use vte::ansi::Handler;
 use windows::Win32::{Foundation::HANDLE, System::Threading::GetProcessId};
 
 use crate::{
-    Cell, Color, Content, Cursor, CursorShape, GridLinesChange, HoveredWord, Hyperlink,
-    HyperlinkData, IndexedCell, Modes, Point, PtyEvent, Range, RenderableCells, Scroll, Search,
-    Selection, SelectionRange, SelectionSide, SelectionType, TerminalBackendEvent, TerminalBounds,
-    ViMotion,
+    Cell, Color, CommandBlock, Content, Cursor, CursorShape, GridLinesChange, HoveredWord,
+    Hyperlink, HyperlinkData, IndexedCell, Modes, Point, PtyEvent, Range, RenderableCells, Scroll,
+    Search, Selection, SelectionRange, SelectionSide, SelectionType, TerminalBackendEvent,
+    TerminalBounds, ViMotion,
+    command_blocks::marker_metadata,
     pty_info::ProcessIdGetter,
     terminal_settings::{AlternateScroll, CursorShape as SettingsCursorShape},
 };
@@ -882,16 +883,150 @@ fn adjusted_last_hovered_word(
     (hovered_word, grid_lines_change)
 }
 
+// Bound the extra work per repaint when a block extends beyond the visible rows.
+const COMMAND_BLOCK_LOOKAROUND_ROWS: i32 = 1024;
+
+fn command_block_number(cell: &AlacCell) -> Option<u64> {
+    if cell.c != ' ' {
+        return None;
+    }
+    let link = cell.hyperlink()?;
+    marker_metadata(link.uri())?;
+    link.id().parse().ok()
+}
+
+fn command_block(cell: &AlacCell, start_line: i32) -> Option<(CommandBlock, Option<Duration>)> {
+    if cell.c != ' ' {
+        return None;
+    }
+    let link = cell.hyperlink()?;
+    let metadata = marker_metadata(link.uri())?;
+    let number = link.id().parse().ok()?;
+    let (previous_duration, directory) =
+        metadata
+            .split_once('/')
+            .map_or((None, None), |(duration, path)| {
+                let path = percent_encoding::percent_decode_str(path).decode_utf8_lossy();
+                let path = path
+                    .chars()
+                    .filter(|character| !character.is_control())
+                    .collect();
+                (
+                    duration
+                        .parse()
+                        .ok()
+                        .filter(|microseconds| *microseconds > 0)
+                        .map(Duration::from_micros),
+                    Some(path),
+                )
+            });
+    Some((
+        CommandBlock {
+            number,
+            start_line,
+            directory,
+            duration: None,
+        },
+        previous_duration,
+    ))
+}
+
+pub(super) fn command_block_text(
+    term: &AlacrittyTerm,
+    number: u64,
+    hint_start_line: Option<i32>,
+) -> Option<String> {
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return None;
+    }
+    let top = term.topmost_line().0;
+    let bottom = term.bottommost_line().0;
+    let grid = term.grid();
+    let start_line = hint_start_line
+        .filter(|line| {
+            (top..=bottom).contains(line)
+                && command_block_number(&grid[AlacPoint::new(Line(*line), Column(0))])
+                    == Some(number)
+        })
+        .or_else(|| {
+            (top..=bottom).rev().find(|&line| {
+                command_block_number(&grid[AlacPoint::new(Line(line), Column(0))]) == Some(number)
+            })
+        })?;
+    let start = start_line.checked_add(1)?;
+    let next = (start..=bottom)
+        .find(|&line| command_block_number(&grid[AlacPoint::new(Line(line), Column(0))]).is_some());
+    let end = next.map_or(bottom, |next| next - 1);
+    if end < start {
+        return None;
+    }
+    let text = term.bounds_to_string(
+        AlacPoint::new(Line(start), Column(0)),
+        AlacPoint::new(Line(end), term.last_column()),
+    );
+    Some(text.trim_end_matches(['\r', '\n']).to_owned()).filter(|text| !text.is_empty())
+}
+
 pub(super) fn make_content(term: &Term<ZedListener>, last_content: &Content) -> Content {
     let content = term.renderable_content();
 
     let estimated_size = content.display_iter.size_hint().0;
     let mut cells = Vec::with_capacity(estimated_size);
 
-    cells.extend(content.display_iter.map(|ic| IndexedCell {
-        point: terminal_point_from_alacritty(ic.point),
-        cell: terminal_cell_from_alacritty(ic.cell),
+    let grid = term.grid();
+    let first_line = -(content.display_offset as i32);
+    let mut command_blocks = Vec::new();
+    let show_blocks = !content.mode.contains(TermMode::ALT_SCREEN);
+    if show_blocks {
+        // Inspect at most one cell per nearby history row to recover the block
+        // already in progress at the top of the viewport.
+        let first_history_line = term
+            .topmost_line()
+            .0
+            .max(first_line.saturating_sub(COMMAND_BLOCK_LOOKAROUND_ROWS));
+        if let Some(block) = (first_history_line..first_line).rev().find_map(|line| {
+            command_block(&grid[AlacPoint::new(Line(line), Column(0))], line)
+                .map(|(block, _)| block)
+        }) {
+            command_blocks.push(block);
+        }
+    }
+
+    cells.extend(content.display_iter.map(|indexed_cell| {
+        let point = terminal_point_from_alacritty(indexed_cell.point);
+        let cell = if show_blocks
+            && point.column == 0
+            && let Some((block, previous_duration)) = command_block(indexed_cell.cell, point.line)
+        {
+            if let Some(previous_block) = command_blocks.last_mut()
+                && previous_block.number.checked_add(1) == Some(block.number)
+            {
+                previous_block.duration = previous_duration;
+            }
+            command_blocks.push(block);
+            Cell::default()
+        } else {
+            terminal_cell_from_alacritty(indexed_cell.cell)
+        };
+        IndexedCell { point, cell }
     }));
+
+    if let Some(block) = command_blocks.last_mut()
+        && content.display_offset != 0
+    {
+        let next_line = first_line + grid.screen_lines() as i32;
+        let search_end = term
+            .bottommost_line()
+            .0
+            .min(next_line.saturating_add(COMMAND_BLOCK_LOOKAROUND_ROWS));
+        let next = (next_line..=search_end)
+            .find_map(|line| command_block(&grid[AlacPoint::new(Line(line), Column(0))], line));
+        if let Some((next_block, duration)) = next
+            && block.number.checked_add(1) == Some(next_block.number)
+        {
+            block.duration = duration;
+        }
+    }
 
     let selection_text = if content.selection.is_some() {
         term.selection_to_string()
@@ -899,7 +1034,6 @@ pub(super) fn make_content(term: &Term<ZedListener>, last_content: &Content) -> 
         None
     };
 
-    let grid = term.grid();
     let (last_hovered_word, grid_lines_change) = adjusted_last_hovered_word(grid, last_content);
 
     let bottom_line = term.screen_lines() as i32 - 1 - content.display_offset as i32;
@@ -912,6 +1046,7 @@ pub(super) fn make_content(term: &Term<ZedListener>, last_content: &Content) -> 
 
     Content {
         cells,
+        command_blocks,
         mode: terminal_modes_from_alacritty(content.mode),
         total_lines: grid.total_lines(),
         display_offset: grid.display_offset(),

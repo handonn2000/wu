@@ -48,7 +48,7 @@ use ui::{
     prelude::*,
     scrollbars::{self, ScrollbarVisibility},
 };
-use util::ResultExt;
+use util::{ResultExt, paths::PathExt};
 use workspace::{
     CloseActiveItem, DraggedSelection, DraggedTab, NewCenterTerminal, NewTerminal, Pane,
     ToolbarItemLocation, Workspace, WorkspaceId, delete_unloaded_items,
@@ -96,6 +96,8 @@ actions!(
     [
         /// Reruns the last executed task in the terminal.
         RerunTask,
+        /// Copies the selected terminal command and its output.
+        CopyCommandBlock,
     ]
 );
 
@@ -149,6 +151,8 @@ pub struct TerminalView {
     workspace_id: Option<WorkspaceId>,
     show_breadcrumbs: bool,
     block_below_cursor: Option<Rc<BlockProperties>>,
+    selected_command_block: Option<u64>,
+    command_block_mouse_down: Option<(u64, GpuiPoint<Pixels>)>,
     scroll_top: Pixels,
     scroll_handle: TerminalScrollHandle,
     ime_state: Option<ImeState>,
@@ -294,6 +298,8 @@ impl TerminalView {
             workspace_id,
             show_breadcrumbs: TerminalSettings::get_global(cx).toolbar.breadcrumbs,
             block_below_cursor: None,
+            selected_command_block: None,
+            command_block_mouse_down: None,
             scroll_top: Pixels::ZERO,
             scroll_handle,
             needs_serialize: false,
@@ -525,6 +531,9 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let can_copy_command_block = self
+            .selected_command_block
+            .is_some_and(|number| self.terminal.read(cx).command_block_text(number).is_some());
         let context_menu = ContextMenu::build(window, cx, |menu, _, _| {
             menu.context(self.focus_handle.clone())
                 .when(self.shows_workspace_actions(), |menu| {
@@ -536,6 +545,9 @@ impl TerminalView {
                         .separator()
                 })
                 .action(t!("Copy"), Box::new(Copy))
+                .when(can_copy_command_block, |menu| {
+                    menu.action(t!("Copy Command Block"), Box::new(CopyCommandBlock))
+                })
                 .when(
                     !matches!(self.mode, TerminalMode::Embedded { .. }),
                     |menu| {
@@ -652,6 +664,8 @@ impl TerminalView {
 
     fn clear(&mut self, _: &Clear, _: &mut Window, cx: &mut Context<Self>) {
         self.scroll_top = px(0.);
+        self.selected_command_block = None;
+        self.command_block_mouse_down = None;
         self.terminal.update(cx, |term, _| term.clear());
         cx.notify();
     }
@@ -874,8 +888,63 @@ impl TerminalView {
         cx.notify();
     }
 
-    ///Attempt to paste the clipboard into the terminal
+    fn command_block_at(
+        &self,
+        position: GpuiPoint<Pixels>,
+        shift_pressed: bool,
+        cx: &App,
+    ) -> Option<u64> {
+        if !matches!(self.mode, TerminalMode::Standalone) {
+            return None;
+        }
+        let terminal = self.terminal.read(cx);
+        let content = terminal.last_content();
+        let bounds = content.terminal_bounds;
+        let line_height = bounds.line_height();
+        let position = position + GpuiPoint::new(Pixels::ZERO, self.scroll_top);
+        let horizontal_left = bounds.bounds.left() - bounds.cell_width();
+        let in_block_bounds = position.x >= horizontal_left
+            && position.x < bounds.bounds.right()
+            && position.y >= bounds.bounds.top()
+            && position.y < bounds.bounds.bottom();
+        if terminal.mouse_mode(shift_pressed)
+            || content.mode.contains(Modes::ALT_SCREEN)
+            || line_height <= Pixels::ZERO
+            || !in_block_bounds
+        {
+            return None;
+        }
+        let line = ((position.y - bounds.bounds.top()) / line_height) as i32
+            - content.display_offset as i32;
+        content
+            .command_blocks
+            .iter()
+            .rev()
+            .find(|block| block.start_line <= line)
+            .map(|block| block.number)
+    }
+
+    fn copy_selected_command_block(&self, cx: &mut Context<Self>) -> bool {
+        let Some(text) = self
+            .selected_command_block
+            .and_then(|number| self.terminal.read(cx).command_block_text(number))
+        else {
+            return false;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        true
+    }
+
+    fn copy_command_block(&mut self, _: &CopyCommandBlock, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selected_command_block(cx);
+    }
+
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal.read(cx).last_content().selection.is_none()
+            && self.copy_selected_command_block(cx)
+        {
+            return;
+        }
         self.terminal.update(cx, |term, _| term.copy(None));
         cx.notify();
     }
@@ -1067,6 +1136,8 @@ impl TerminalView {
         self._terminal_subscriptions =
             subscribe_for_terminal_events(&terminal, self.workspace.clone(), window, cx);
         self.terminal = terminal;
+        self.selected_command_block = None;
+        self.command_block_mouse_down = None;
     }
 
     fn rerun_button(task: &TaskState) -> Option<IconButton> {
@@ -1104,7 +1175,18 @@ fn subscribe_for_terminal_events(
     window: &mut Window,
     cx: &mut Context<TerminalView>,
 ) -> Vec<Subscription> {
-    let terminal_subscription = cx.observe(terminal, |_, _, cx| cx.notify());
+    let terminal_subscription = cx.observe(terminal, |terminal_view, terminal, cx| {
+        if terminal
+            .read(cx)
+            .last_content()
+            .mode
+            .contains(Modes::ALT_SCREEN)
+        {
+            terminal_view.selected_command_block = None;
+            terminal_view.command_block_mouse_down = None;
+        }
+        cx.notify();
+    });
     let mut previous_cwd = None;
     let terminal_events_subscription = cx.subscribe_in(
         terminal,
@@ -1335,6 +1417,19 @@ impl Render for TerminalView {
         let terminal_view_handle = cx.entity();
 
         let focused = self.focus_handle.is_focused(window);
+        let terminal = self.terminal.read(cx);
+        let can_show_session_header = matches!(self.mode, TerminalMode::Standalone)
+            && !terminal.uses_command_block_prompt()
+            && terminal.task().is_none()
+            && !terminal.last_content().mode.contains(Modes::ALT_SCREEN);
+        let working_directory = can_show_session_header
+            .then(|| terminal.working_directory())
+            .flatten()
+            .map(|path| path.compact().to_string_lossy().into_owned());
+        let foreground_process = can_show_session_header
+            .then(|| terminal.foreground_process_command_name())
+            .flatten();
+        let show_session_header = working_directory.is_some() || foreground_process.is_some();
 
         div()
             .id("terminal-view")
@@ -1345,6 +1440,7 @@ impl Render for TerminalView {
             .on_action(cx.listener(TerminalView::send_text))
             .on_action(cx.listener(TerminalView::send_keystroke))
             .on_action(cx.listener(TerminalView::copy))
+            .on_action(cx.listener(TerminalView::copy_command_block))
             .on_action(cx.listener(TerminalView::editor_copy))
             .on_action(cx.listener(TerminalView::paste))
             .on_action(cx.listener(TerminalView::editor_paste))
@@ -1363,9 +1459,40 @@ impl Render for TerminalView {
             .on_action(cx.listener(TerminalView::rename_terminal))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.command_block_mouse_down = None;
+                    if event.click_count == 1 && !event.modifiers.modified() {
+                        this.command_block_mouse_down = this
+                            .command_block_at(event.position, false, cx)
+                            .map(|number| (number, event.position));
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                    let previous = this.selected_command_block;
+                    this.selected_command_block = this
+                        .command_block_mouse_down
+                        .take()
+                        .filter(|(number, start)| {
+                            (event.position.x - start.x).abs() < gpui::px(4.)
+                                && (event.position.y - start.y).abs() < gpui::px(4.)
+                                && this.command_block_at(event.position, false, cx) == Some(*number)
+                        })
+                        .map(|(number, _)| number);
+                    if this.selected_command_block != previous {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     if !this.terminal.read(cx).mouse_mode(event.modifiers.shift) {
+                        this.selected_command_block =
+                            this.command_block_at(event.position, event.modifiers.shift, cx);
                         let had_selection = this.terminal.read(cx).last_content.selection.is_some();
                         if !had_selection {
                             this.terminal.update(cx, |terminal, _| {
@@ -1382,30 +1509,87 @@ impl Render for TerminalView {
                 div()
                     .id("terminal-view-container")
                     .size_full()
+                    .flex()
+                    .flex_col()
                     .bg(cx.theme().colors().editor_background)
-                    .child(TerminalElement::new(
-                        terminal_handle,
-                        terminal_view_handle,
-                        self.focus_handle.clone(),
-                        focused,
-                        self.should_show_cursor(focused, cx),
-                        self.block_below_cursor.clone(),
-                        self.mode.clone(),
-                    ))
-                    .when(self.content_mode(window, cx).is_scrollable(), |div| {
-                        let colors = cx.theme().colors();
-                        div.custom_scrollbars(
-                            Scrollbars::for_settings::<TerminalScrollbarSettingsWrapper>()
-                                .show_along(ScrollAxes::Vertical)
-                                .with_stable_track_along(
-                                    ScrollAxes::Vertical,
-                                    colors.editor_background,
-                                )
-                                .tracked_scroll_handle(&self.scroll_handle),
-                            window,
-                            cx,
+                    .when(show_session_header, |this| {
+                        this.child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap_2()
+                                .px_4()
+                                .py_2()
+                                .border_b_1()
+                                .border_color(cx.theme().colors().border_variant)
+                                .when_some(foreground_process, |this, process| {
+                                    this.child(
+                                        h_flex()
+                                            .gap_1()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(cx.theme().colors().element_background)
+                                            .child(
+                                                Icon::new(IconName::Terminal).size(IconSize::Small),
+                                            )
+                                            .child(Label::new(process).size(LabelSize::Small)),
+                                    )
+                                })
+                                .when_some(working_directory, |this, directory| {
+                                    this.child(
+                                        h_flex()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .gap_1()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(cx.theme().colors().element_background)
+                                            .child(
+                                                Icon::new(IconName::Folder).size(IconSize::Small),
+                                            )
+                                            .child(
+                                                Label::new(directory)
+                                                    .size(LabelSize::Small)
+                                                    .single_line(),
+                                            ),
+                                    )
+                                }),
                         )
-                    }),
+                    })
+                    .child(
+                        div()
+                            .id("terminal-viewport")
+                            .relative()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .when(show_session_header, |this| this.pt_3().pb_2().pr_2())
+                            .child(TerminalElement::new(
+                                terminal_handle,
+                                terminal_view_handle,
+                                self.focus_handle.clone(),
+                                focused,
+                                self.should_show_cursor(focused, cx),
+                                self.block_below_cursor.clone(),
+                                self.mode.clone(),
+                            ))
+                            .when(self.content_mode(window, cx).is_scrollable(), |div| {
+                                let colors = cx.theme().colors();
+                                div.custom_scrollbars(
+                                    Scrollbars::for_settings::<TerminalScrollbarSettingsWrapper>()
+                                        .show_along(ScrollAxes::Vertical)
+                                        .with_stable_track_along(
+                                            ScrollAxes::Vertical,
+                                            colors.editor_background,
+                                        )
+                                        .tracked_scroll_handle(&self.scroll_handle),
+                                    window,
+                                    cx,
+                                )
+                            }),
+                    ),
             )
             .children(self.context_menu.as_ref().map(|(menu, position, _)| {
                 deferred(
@@ -1494,6 +1678,11 @@ impl Item for TerminalView {
                     .group("term-tab-icon")
                     .child(
                         div()
+                            .when(terminal.task().is_none(), |this| {
+                                this.p_1()
+                                    .rounded_md()
+                                    .bg(cx.theme().colors().element_background)
+                            })
                             .when(rerun_button.is_some(), |this| {
                                 this.hover(|style| style.invisible().w_0())
                             })

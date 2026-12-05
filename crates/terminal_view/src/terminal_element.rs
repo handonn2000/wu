@@ -10,7 +10,8 @@ use gpui::{
 use itertools::Itertools;
 use language::CursorShape as EditorCursorShape;
 use settings::Settings;
-use std::time::Instant;
+use std::borrow::Cow;
+use std::time::{Duration, Instant};
 use terminal::{
     Cell, Color, Content, CursorShape, IndexedCell, Modes, NamedColor, Point, Range, Terminal,
     TerminalBounds, is_app_chosen_exact_color as terminal_is_app_chosen_exact_color,
@@ -33,6 +34,7 @@ pub struct LayoutState {
     batched_text_runs: Vec<BatchedTextRun>,
     block_element_rects: Vec<BlockElementLayoutRect>,
     rects: Vec<LayoutRect>,
+    command_blocks: Vec<terminal::CommandBlock>,
     relative_highlighted_ranges: Vec<(Range, Hsla)>,
     cursor: Option<CursorLayout>,
     ime_cursor_bounds: Option<Bounds<Pixels>>,
@@ -935,6 +937,147 @@ impl TerminalElement {
         result
     }
 
+    fn paint_command_blocks(
+        layout: &LayoutState,
+        bounds: Bounds<Pixels>,
+        origin: GpuiPoint<Pixels>,
+        selected_block: Option<u64>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if layout.command_blocks.is_empty() {
+            return;
+        }
+        let theme = cx.theme().clone();
+        let colors = theme.colors();
+        let line_height = layout.dimensions.line_height;
+        let viewport_start = -(layout.display_offset as i32);
+        let badge_font_size = layout
+            .base_text_style
+            .font_size
+            .to_pixels(window.rem_size())
+            * 0.82;
+        let badge_font = layout.base_text_style.font();
+        for (index, block) in layout.command_blocks.iter().enumerate() {
+            let top = origin.y + line_height * (block.start_line - viewport_start) as f32;
+            let bottom = layout
+                .command_blocks
+                .get(index + 1)
+                .map_or(origin.y + layout.dimensions.height(), |next| {
+                    origin.y + line_height * (next.start_line - viewport_start) as f32
+                });
+            let visible_top = top.max(bounds.top());
+            let visible_bottom = bottom.min(bounds.bottom());
+            if visible_bottom <= visible_top {
+                continue;
+            }
+
+            let selected = selected_block == Some(block.number);
+            if selected || block.number.is_multiple_of(2) {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(bounds.left(), visible_top),
+                        size(bounds.size.width, visible_bottom - visible_top),
+                    ),
+                    if selected {
+                        colors.border_focused.opacity(0.24)
+                    } else {
+                        colors.text.opacity(0.035)
+                    },
+                ));
+            }
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(bounds.left(), visible_top),
+                    size(px(2.), visible_bottom - visible_top),
+                ),
+                if selected {
+                    colors.border_focused
+                } else {
+                    colors.border_variant
+                },
+            ));
+            if block.start_line >= viewport_start && top + line_height > bounds.top() {
+                if let Some(directory) = &block.directory {
+                    let duration = block
+                        .duration
+                        .map(format_command_block_duration)
+                        .unwrap_or_default();
+                    let max_path_characters = layout
+                        .dimensions
+                        .num_columns()
+                        .saturating_sub(duration.len() + 2);
+                    let path = truncate_command_block_directory(directory, max_path_characters);
+                    let path_run = TextRun {
+                        len: path.len(),
+                        font: badge_font.clone(),
+                        color: colors.text,
+                        ..Default::default()
+                    };
+                    let path_line = window.text_system().shape_line(
+                        path.into_owned().into(),
+                        badge_font_size,
+                        &[path_run],
+                        None,
+                    );
+                    let padding = px(5.);
+                    let badge_width = path_line.width + 2. * padding;
+                    let badge_height = (badge_font_size * 1.35).min(line_height);
+                    window.paint_quad(gpui::quad(
+                        Bounds::new(
+                            point(origin.x, top + (line_height - badge_height) / 2.),
+                            size(badge_width, badge_height),
+                        ),
+                        px(4.),
+                        colors.element_background,
+                        gpui::Edges::default(),
+                        gpui::transparent_black(),
+                        gpui::BorderStyle::default(),
+                    ));
+                    path_line
+                        .paint(
+                            point(origin.x + padding, top),
+                            line_height,
+                            gpui::TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        )
+                        .log_err();
+                    if !duration.is_empty() {
+                        let duration_run = TextRun {
+                            len: duration.len(),
+                            font: badge_font.clone(),
+                            color: colors.text_muted,
+                            ..Default::default()
+                        };
+                        window
+                            .text_system()
+                            .shape_line(duration.into(), badge_font_size, &[duration_run], None)
+                            .paint(
+                                point(origin.x + badge_width, top),
+                                line_height,
+                                gpui::TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            )
+                            .log_err();
+                    }
+                }
+                if top >= bounds.top() - px(1.) {
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(bounds.left() + px(2.), top.max(bounds.top())),
+                            size((bounds.size.width - px(2.)).max(px(0.)), px(1.)),
+                        ),
+                        colors.border_variant,
+                    ));
+                }
+            }
+        }
+    }
+
     fn generic_button_handler<E>(
         connection: Entity<Terminal>,
         focus_handle: FocusHandle,
@@ -1430,56 +1573,56 @@ impl Element for TerminalElement {
                 // This handles the case where the terminal has been scrolled past (above or
                 // below the viewport), similar to the editor fix in PR #45077 where start_row
                 // could exceed max_row when the editor was positioned above the viewport.
-                let (rects, batched_text_runs, block_element_rects) = if intersection.size.height
-                    <= px(0.)
-                    || intersection.size.width <= px(0.)
-                {
-                    (Vec::new(), Vec::new(), Vec::new())
-                } else if intersection == content_bounds {
-                    // Fast path: terminal fully visible, no clipping needed.
-                    // Avoid grouping/allocation overhead by streaming cells directly.
-                    TerminalElement::layout_grid(
-                        cells.iter(),
-                        0,
-                        &text_style,
-                        hover_match
-                            .as_ref()
-                            .map(|hover_match| (link_style, hover_match)),
-                        minimum_contrast,
-                        cx,
-                    )
-                } else {
-                    // Calculate which screen rows are visible based on pixel positions.
-                    // This works for both Scrollable and Inline modes because we filter
-                    // by screen position (enumerated line group index), not by the cell's
-                    // internal line number (which can be negative in Scrollable mode for
-                    // scrollback history).
-                    let rows_above_viewport = f32::from(
-                        (intersection.top() - content_bounds.top()).max(px(0.)) / line_height_px,
-                    ) as usize;
-                    let visible_row_count =
-                        f32::from((intersection.size.height / line_height_px).ceil()) as usize + 1;
+                let (rects, mut batched_text_runs, block_element_rects) =
+                    if intersection.size.height <= px(0.) || intersection.size.width <= px(0.) {
+                        (Vec::new(), Vec::new(), Vec::new())
+                    } else if intersection == content_bounds {
+                        // Fast path: terminal fully visible, no clipping needed.
+                        // Avoid grouping/allocation overhead by streaming cells directly.
+                        TerminalElement::layout_grid(
+                            cells.iter(),
+                            0,
+                            &text_style,
+                            hover_match
+                                .as_ref()
+                                .map(|hover_match| (link_style, hover_match)),
+                            minimum_contrast,
+                            cx,
+                        )
+                    } else {
+                        // Calculate which screen rows are visible based on pixel positions.
+                        // This works for both Scrollable and Inline modes because we filter
+                        // by screen position (enumerated line group index), not by the cell's
+                        // internal line number (which can be negative in Scrollable mode for
+                        // scrollback history).
+                        let rows_above_viewport = f32::from(
+                            (intersection.top() - content_bounds.top()).max(px(0.))
+                                / line_height_px,
+                        ) as usize;
+                        let visible_row_count =
+                            f32::from((intersection.size.height / line_height_px).ceil()) as usize
+                                + 1;
 
-                    TerminalElement::layout_grid(
-                        // Group cells by line and filter to only the visible screen rows.
-                        // skip() and take() work on enumerated line groups (screen position),
-                        // making this work regardless of the actual cell.point.line values.
-                        cells
-                            .iter()
-                            .chunk_by(|c| c.point.line)
-                            .into_iter()
-                            .skip(rows_above_viewport)
-                            .take(visible_row_count)
-                            .flat_map(|(_, line_cells)| line_cells),
-                        rows_above_viewport as i32,
-                        &text_style,
-                        hover_match
-                            .as_ref()
-                            .map(|hover_match| (link_style, hover_match)),
-                        minimum_contrast,
-                        cx,
-                    )
-                };
+                        TerminalElement::layout_grid(
+                            // Group cells by line and filter to only the visible screen rows.
+                            // skip() and take() work on enumerated line groups (screen position),
+                            // making this work regardless of the actual cell.point.line values.
+                            cells
+                                .iter()
+                                .chunk_by(|c| c.point.line)
+                                .into_iter()
+                                .skip(rows_above_viewport)
+                                .take(visible_row_count)
+                                .flat_map(|(_, line_cells)| line_cells),
+                            rows_above_viewport as i32,
+                            &text_style,
+                            hover_match
+                                .as_ref()
+                                .map(|hover_match| (link_style, hover_match)),
+                            minimum_contrast,
+                            cx,
+                        )
+                    };
 
                 // Layout cursor. Rectangle is used for IME, so we should lay it out even
                 // if we don't end up showing it.
@@ -1574,8 +1717,35 @@ impl Element for TerminalElement {
                     None
                 };
 
+                let command_blocks = if matches!(self.mode, TerminalMode::Standalone) {
+                    self.terminal.read(cx).last_content.command_blocks.clone()
+                } else {
+                    Vec::new()
+                };
+
+                if !command_blocks.is_empty() {
+                    let command_color = ensure_minimum_contrast(
+                        cx.theme().colors().text_accent,
+                        background_color,
+                        minimum_contrast,
+                    );
+                    for run in &mut batched_text_runs {
+                        let line = run.start_point.line - display_offset as i32;
+                        if command_blocks
+                            .binary_search_by_key(&line, |block| block.start_line.saturating_add(1))
+                            .is_ok()
+                        {
+                            run.style.color = command_color;
+                            if run.style.font.weight.0 < FontWeight::SEMIBOLD.0 {
+                                run.style.font.weight = FontWeight::SEMIBOLD;
+                            }
+                        }
+                    }
+                }
+
                 LayoutState {
                     hitbox,
+                    command_blocks,
                     batched_text_runs,
                     block_element_rects,
                     cursor,
@@ -1616,6 +1786,9 @@ impl Element for TerminalElement {
                 Pixels::from((f32::from(value) * scale_factor).floor() / scale_factor)
             };
             let origin = point(snap_px(origin.x), snap_px(origin.y));
+
+            let selected_block = self.terminal_view.read(cx).selected_command_block;
+            Self::paint_command_blocks(layout, bounds, origin, selected_block, window, cx);
 
             let marked_text_cloned: Option<String> = {
                 let ime_state = &self.terminal_view.read(cx).ime_state;
@@ -2988,4 +3161,47 @@ mod tests {
         assert_eq!(negative_filtered.first().unwrap().point.line, -7);
         assert_eq!(negative_filtered.last().unwrap().point.line, -4);
     }
+
+    #[test]
+    fn test_truncate_command_block_directory() {
+        assert_eq!(truncate_command_block_directory("", 10), "…");
+        assert_eq!(truncate_command_block_directory("~/foo", 5), "~/foo");
+        assert_eq!(truncate_command_block_directory("~/foo", 10), "~/foo");
+        assert_eq!(truncate_command_block_directory("~/foo", 4), "…foo");
+        assert_eq!(truncate_command_block_directory("~/foo", 1), "…");
+        assert_eq!(truncate_command_block_directory("~/foo", 0), "…");
+        assert_eq!(truncate_command_block_directory("~/日本語", 4), "…日本語");
+    }
+
+    #[test]
+    fn test_format_command_block_duration() {
+        assert_eq!(
+            format_command_block_duration(Duration::from_micros(42_000)),
+            "  (0.042s)"
+        );
+        assert_eq!(
+            format_command_block_duration(Duration::from_millis(1250)),
+            "  (1.250s)"
+        );
+    }
+}
+
+fn format_command_block_duration(duration: Duration) -> String {
+    format!("  ({:.3}s)", duration.as_secs_f64())
+}
+
+fn truncate_command_block_directory(directory: &str, max_characters: usize) -> Cow<'_, str> {
+    if directory.is_empty() || max_characters <= 1 {
+        return Cow::Borrowed("…");
+    }
+    let character_count = directory.chars().count();
+    if character_count <= max_characters {
+        return Cow::Borrowed(directory);
+    }
+    let skip_characters = character_count - (max_characters - 1);
+    let tail_start = directory
+        .char_indices()
+        .nth(skip_characters)
+        .map_or(directory.len(), |(index, _)| index);
+    Cow::Owned(format!("…{}", &directory[tail_start..]))
 }
