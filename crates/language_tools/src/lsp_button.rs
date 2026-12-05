@@ -200,6 +200,29 @@ impl ServerInfo {
         LanguageServerSelector::Id(self.id)
     }
 
+    fn status(&self) -> (Color, &'static str) {
+        self.binary_status
+            .as_ref()
+            .and_then(|binary_status| match binary_status.status {
+                BinaryStatus::None => None,
+                BinaryStatus::CheckingForUpdate
+                | BinaryStatus::Downloading
+                | BinaryStatus::Starting => Some((Color::Modified, n!("Starting…"))),
+                BinaryStatus::Stopping | BinaryStatus::Stopped => {
+                    Some((Color::Disabled, n!("Stopped")))
+                }
+                BinaryStatus::Failed { .. } => Some((Color::Error, n!("Error"))),
+            })
+            .or_else(|| {
+                Some(match self.health? {
+                    ServerHealth::Ok => (Color::Success, n!("Running")),
+                    ServerHealth::Warning => (Color::Warning, n!("Warning")),
+                    ServerHealth::Error => (Color::Error, n!("Error")),
+                })
+            })
+            .unwrap_or((Color::Success, n!("Running")))
+    }
+
     fn can_stop(&self) -> bool {
         self.binary_status.as_ref().is_none_or(|status| {
             matches!(status.status, BinaryStatus::None | BinaryStatus::Starting)
@@ -357,27 +380,7 @@ impl LanguageServerState {
                     )
                 });
 
-            let (status_color, status_label) = server_info
-                .binary_status
-                .as_ref()
-                .and_then(|binary_status| match binary_status.status {
-                    BinaryStatus::None => None,
-                    BinaryStatus::CheckingForUpdate
-                    | BinaryStatus::Downloading
-                    | BinaryStatus::Starting => Some((Color::Modified, n!("Starting…"))),
-                    BinaryStatus::Stopping | BinaryStatus::Stopped => {
-                        Some((Color::Disabled, n!("Stopped")))
-                    }
-                    BinaryStatus::Failed { .. } => Some((Color::Error, n!("Error"))),
-                })
-                .or_else(|| {
-                    Some(match server_info.health? {
-                        ServerHealth::Ok => (Color::Success, n!("Running")),
-                        ServerHealth::Warning => (Color::Warning, n!("Warning")),
-                        ServerHealth::Error => (Color::Error, n!("Error")),
-                    })
-                })
-                .unwrap_or((Color::Success, n!("Running")));
+            let (status_color, status_label) = server_info.status();
 
             let message = server_info
                 .message
@@ -1392,48 +1395,26 @@ impl Render for LspButton {
             return div().hidden();
         }
 
-        let state = self.server_state.read(cx);
-        let mut has_errors = false;
-        let mut has_warnings = false;
-        let mut has_other_notifications = false;
-        for binary_status in state.language_servers.binary_statuses.values() {
-            has_errors |= matches!(binary_status.status, BinaryStatus::Failed { .. });
-            has_other_notifications |= binary_status.message.is_some();
-        }
+        let server_colors = self
+            .server_state
+            .read(cx)
+            .items
+            .iter()
+            .filter_map(|item| Some(item.server_info()?.status().0))
+            .collect::<Vec<_>>();
 
-        for server in state.language_servers.health_statuses.values() {
-            if let Some((message, health)) = &server.health {
-                has_other_notifications |= message.is_some();
-                match health {
-                    ServerHealth::Ok => {}
-                    ServerHealth::Warning => has_warnings = true,
-                    ServerHealth::Error => has_errors = true,
-                }
-            }
-        }
-
-        let (indicator, description) = if is_restricted {
-            (
-                Some(Indicator::dot().color(Color::Warning)),
-                t!("Restricted Mode"),
-            )
-        } else if has_errors {
-            (
-                Some(Indicator::dot().color(Color::Error)),
-                t!("Server with errors"),
-            )
-        } else if has_warnings {
-            (
-                Some(Indicator::dot().color(Color::Warning)),
-                t!("Server with warnings"),
-            )
-        } else if has_other_notifications {
-            (
-                Some(Indicator::dot().color(Color::Modified)),
-                t!("Server with notifications"),
-            )
+        let (indicator_color, description) = if is_restricted {
+            (Color::Warning, t!("Restricted Mode"))
+        } else if server_colors.contains(&Color::Error) {
+            (Color::Error, t!("Server with errors"))
+        } else if server_colors.contains(&Color::Warning) {
+            (Color::Warning, t!("Server with warnings"))
+        } else if server_colors.contains(&Color::Modified) {
+            (Color::Modified, t!("Server starting"))
+        } else if server_colors.contains(&Color::Disabled) {
+            (Color::Disabled, t!("Server stopped"))
         } else {
-            (None, t!("All Servers Operational"))
+            (Color::Success, t!("All Servers Operational"))
         };
 
         let lsp_button = cx.weak_entity();
@@ -1451,7 +1432,7 @@ impl Render for LspButton {
                 .with_handle(self.popover_menu_handle.clone())
                 .trigger_with_tooltip(
                     IconButton::new("zed-lsp-tool-button", IconName::BoltOutlined)
-                        .when_some(indicator, IconButton::indicator)
+                        .indicator(Indicator::dot().color(indicator_color))
                         .icon_size(IconSize::Small)
                         .tab_index(0isize)
                         .aria_label(t!("Language Servers"))

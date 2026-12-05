@@ -854,7 +854,9 @@ debug = "full"
 gpui_macros = { opt-level = 3 }
 derive_refineable = { opt-level = 3 }
 settings_macros = { opt-level = 3 }
-sqlez_macros = { opt-level = 3, codegen-units = 1 }
+# Stripping this dylib on macOS can leave its LINKEDIT string pool misaligned,
+# which dyld rejects, so rustc fails with "can't find crate for `sqlez_macros`".
+sqlez_macros = { opt-level = 3, codegen-units = 1, strip = "none" }
 ui_macros = { opt-level = 3 }
 util_macros = { opt-level = 3 }
 quote = { opt-level = 3 }

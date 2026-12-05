@@ -326,6 +326,14 @@ impl DebugTaskFile {
             .iter()
             .map(|adapter_schema| {
                 let adapter_name = adapter_schema.adapter.to_string();
+                // A scenario with a `build` task gets its request (e.g. `program`) from the
+                // build's locator at runtime, so only the adapter's property descriptions
+                // apply there, not its required fields.
+                let adapter_properties = adapter_schema
+                    .schema
+                    .get("properties")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}));
                 add_new_subschema(
                     &mut generator,
                     &format!("{adapter_name}DebugSettings"),
@@ -335,7 +343,11 @@ impl DebugTaskFile {
                                 "adapter": { "const": adapter_name }
                             }
                         },
-                        "then": adapter_schema.schema
+                        "then": {
+                            "if": { "required": ["build"] },
+                            "then": { "properties": adapter_properties },
+                            "else": adapter_schema.schema
+                        }
                     }),
                 )
             })
