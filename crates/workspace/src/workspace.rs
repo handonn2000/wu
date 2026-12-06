@@ -141,7 +141,8 @@ use task::{DebugScenario, SharedTaskContext, SpawnInTerminal};
 use theme::{ActiveTheme, ClientDecorationsExt, SystemAppearance};
 use theme_settings::ThemeSettings;
 pub use toolbar::{
-    PaneSearchBarCallbacks, Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView,
+    PaneSearchBarContributor, Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView,
+    register_pane_search_bar, setup_pane_search_bars, wrap_div_with_pane_search_actions,
 };
 pub use ui;
 use ui::{Window, prelude::*};
@@ -9907,14 +9908,56 @@ pub async fn restart_and_restore_workspaces(
     Ok(true)
 }
 
-/// Names work that closing Wu would stop, so quitting and restarting ask first.
-pub struct QuitWarning(pub fn(&App) -> Option<String>);
+type QuitGuard = Rc<dyn Fn(&App) -> Option<String>>;
 
-impl Global for QuitWarning {}
+#[derive(Default)]
+struct QuitGuardState {
+    next_id: usize,
+    guards: collections::BTreeMap<usize, QuitGuard>,
+}
+
+struct QuitGuardRegistry(Rc<RefCell<QuitGuardState>>);
+
+impl Global for QuitGuardRegistry {}
+
+/// Registers a guard that warns before quitting or restarting Wu; dropping the returned
+/// [`Subscription`] unregisters it.
+pub fn register_quit_guard(
+    cx: &mut App,
+    guard: impl Fn(&App) -> Option<String> + 'static,
+) -> Subscription {
+    let state = if let Some(registry) = cx.try_global::<QuitGuardRegistry>() {
+        registry.0.clone()
+    } else {
+        let state = Rc::new(RefCell::new(QuitGuardState::default()));
+        cx.set_global(QuitGuardRegistry(state.clone()));
+        state
+    };
+    let guard_id = {
+        let mut guard_map = state.borrow_mut();
+        let id = guard_map.next_id;
+        guard_map.next_id += 1;
+        guard_map.guards.insert(id, Rc::new(guard));
+        id
+    };
+    Subscription::new(move || {
+        state.borrow_mut().guards.remove(&guard_id);
+    })
+}
 
 pub fn quit_warning(cx: &App) -> Option<String> {
-    cx.try_global::<QuitWarning>()
-        .and_then(|warning| (warning.0)(cx))
+    let registry = cx.try_global::<QuitGuardRegistry>()?;
+    let guards: Vec<QuitGuard> = registry.0.borrow().guards.values().cloned().collect();
+    let warnings: Vec<String> = guards
+        .into_iter()
+        .filter_map(|guard| guard(cx))
+        .filter(|warning| !warning.is_empty())
+        .collect();
+    if warnings.is_empty() {
+        None
+    } else {
+        Some(warnings.join("\n"))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9925,21 +9968,75 @@ pub enum AgentActivity {
 
 pub struct AgentActivityChanges;
 
-pub struct ProjectAgentActivity {
-    pub activity: fn(&[PathBuf], &App) -> Option<AgentActivity>,
-    pub changes: Entity<AgentActivityChanges>,
+type AgentActivityProvider = Rc<dyn Fn(&[PathBuf], &App) -> Option<AgentActivity>>;
+
+#[derive(Default)]
+struct AgentActivityProviders {
+    next_id: usize,
+    entries: collections::BTreeMap<usize, AgentActivityProvider>,
 }
 
-impl Global for ProjectAgentActivity {}
+struct AgentActivityRegistry {
+    changes: Entity<AgentActivityChanges>,
+    providers: Rc<RefCell<AgentActivityProviders>>,
+}
+
+impl Global for AgentActivityRegistry {}
+
+pub fn ensure_agent_activity_changes(cx: &mut App) -> Entity<AgentActivityChanges> {
+    if let Some(registry) = cx.try_global::<AgentActivityRegistry>() {
+        return registry.changes.clone();
+    }
+    let changes = cx.new(|_| AgentActivityChanges);
+    cx.set_global(AgentActivityRegistry {
+        changes: changes.clone(),
+        providers: Rc::new(RefCell::new(AgentActivityProviders::default())),
+    });
+    changes
+}
+
+pub fn register_agent_activity_provider(
+    cx: &mut App,
+    provider: impl Fn(&[PathBuf], &App) -> Option<AgentActivity> + 'static,
+) -> Subscription {
+    ensure_agent_activity_changes(cx);
+    let providers = cx.global::<AgentActivityRegistry>().providers.clone();
+    let provider_id = {
+        let mut guard = providers.borrow_mut();
+        let id = guard.next_id;
+        guard.next_id += 1;
+        guard.entries.insert(id, Rc::new(provider));
+        id
+    };
+    Subscription::new(move || {
+        providers.borrow_mut().entries.remove(&provider_id);
+    })
+}
+
+pub fn notify_agent_activity_changed(cx: &mut App) {
+    if let Some(changes) = agent_activity_changes(cx) {
+        changes.update(cx, |_, cx| cx.notify());
+    }
+}
 
 pub fn project_agent_activity(roots: &[PathBuf], cx: &App) -> Option<AgentActivity> {
-    cx.try_global::<ProjectAgentActivity>()
-        .and_then(|activity| (activity.activity)(roots, cx))
+    let registry = cx.try_global::<AgentActivityRegistry>()?;
+    let providers: Vec<AgentActivityProvider> = registry
+        .providers
+        .borrow()
+        .entries
+        .values()
+        .cloned()
+        .collect();
+    providers
+        .into_iter()
+        .filter_map(|provider| provider(roots, cx))
+        .max_by_key(|activity| *activity == AgentActivity::NeedsInput)
 }
 
 pub fn agent_activity_changes(cx: &App) -> Option<Entity<AgentActivityChanges>> {
-    cx.try_global::<ProjectAgentActivity>()
-        .map(|activity| activity.changes.clone())
+    cx.try_global::<AgentActivityRegistry>()
+        .map(|registry| registry.changes.clone())
 }
 
 static SHOWING_QUIT_WARNING: AtomicBool = AtomicBool::new(false);

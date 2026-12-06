@@ -16,7 +16,6 @@ path = "src/git_ui.rs"
 test-support = ["multi_buffer/test-support", "remote_connection/test-support"]
 
 [dependencies]
-agent_chat.workspace = true
 anyhow.workspace = true
 askpass.workspace = true
 async-channel.workspace = true
@@ -66,6 +65,7 @@ ui_input.workspace = true
 util.workspace = true
 watch.workspace = true
 workspace.workspace = true
+workspace_spi.workspace = true
 git_ui_core.workspace = true
 wu_actions.workspace = true
 ztracing.workspace = true

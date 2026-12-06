@@ -3018,15 +3018,15 @@ pub(crate) fn stop_all_agents(cx: &mut App) {
 }
 
 fn announce_activity_changes(store: &Entity<AgentStore>, cx: &mut App) {
-    let Some(changes) = workspace::agent_activity_changes(cx) else {
+    if workspace::agent_activity_changes(cx).is_none() {
         return;
-    };
+    }
     let mut last_seen = Vec::new();
     cx.observe(store, move |store, cx| {
         let activities = store.read(cx).agent_activities(cx);
         if activities != last_seen {
             last_seen = activities;
-            changes.update(cx, |_, cx| cx.notify());
+            workspace::notify_agent_activity_changed(cx);
         }
     })
     .detach();
@@ -4847,14 +4847,12 @@ pub(crate) mod tests {
 
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
-        let changes = cx.update(|cx| {
-            let changes = cx.new(|_| workspace::AgentActivityChanges);
-            cx.set_global(workspace::ProjectAgentActivity {
-                activity: project_agent_activity,
-                changes: changes.clone(),
-            });
+        let (changes, _provider_subscription) = cx.update(|cx| {
+            let changes = workspace::ensure_agent_activity_changes(cx);
+            let subscription =
+                workspace::register_agent_activity_provider(cx, project_agent_activity);
             announce_activity_changes(&store, cx);
-            changes
+            (changes, subscription)
         });
         let announcements = Rc::new(Cell::new(0));
         let _subscription = cx.update(|cx| {

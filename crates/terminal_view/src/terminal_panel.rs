@@ -1343,10 +1343,8 @@ pub fn new_terminal_pane(
         })));
 
         let toolbar = pane.toolbar().clone();
-        if let Some(callbacks) = cx.try_global::<workspace::PaneSearchBarCallbacks>() {
-            let languages = Some(project.read(cx).languages().clone());
-            (callbacks.setup_search_bar)(languages, &toolbar, window, cx);
-        }
+        let languages = Some(project.read(cx).languages().clone());
+        workspace::setup_pane_search_bars(languages, &toolbar, window, cx);
         let breadcrumbs = cx.new(|_| Breadcrumbs::new());
         toolbar.update(cx, |toolbar, cx| {
             toolbar.add_item(breadcrumbs, window, cx);
@@ -1456,12 +1454,8 @@ impl EventEmitter<PanelEvent> for TerminalPanel {}
 
 impl Render for TerminalPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let registrar = cx
-            .try_global::<workspace::PaneSearchBarCallbacks>()
-            .map(|callbacks| {
-                (callbacks.wrap_div_with_search_actions)(div(), self.active_pane.clone())
-            })
-            .unwrap_or_else(div);
+        let registrar =
+            workspace::wrap_div_with_pane_search_actions(div(), self.active_pane.clone(), cx);
         let no_items_in_panes = self
             .center
             .panes()

@@ -32,6 +32,8 @@ mod tests {
     const FORBIDDEN_DEPENDENCIES: &[(&str, &str)] = &[
         ("agent_ui", "git_ui"),
         ("file_finder", "project_panel"),
+        ("git_ui", "agent_chat"),
+        ("git_ui", "agent_harness"),
         ("git_ui", "agent_ui"),
         ("git_ui", "search"),
         ("open_path_prompt", "project_panel"),

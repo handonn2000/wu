@@ -194,6 +194,8 @@ dependencies = [
  "util",
  "uuid",
  "workspace",
+ "workspace_spi",
+ "wu_kernel",
 ]
 
 [[package]]
@@ -4383,7 +4385,6 @@ dependencies = [
 name = "git_ui"
 version = "0.1.0"
 dependencies = [
- "agent_chat",
  "anyhow",
  "askpass",
  "async-channel 2.5.0",
@@ -4441,6 +4442,7 @@ dependencies = [
  "util",
  "watch",
  "workspace",
+ "workspace_spi",
  "wu_actions",
  "zlog",
  "ztracing",
@@ -10849,7 +10851,9 @@ dependencies = [
  "util",
  "util_macros",
  "workspace",
+ "workspace_spi",
  "wu_actions",
+ "wu_kernel",
  "ztracing",
 ]
 
@@ -15697,6 +15701,20 @@ dependencies = [
  "uuid",
  "wu_actions",
  "zlog",
+]
+
+[[package]]
+name = "workspace_spi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "collections",
+ "gpui",
+ "language",
+ "ui",
+ "util",
+ "workspace",
+ "wu_kernel",
 ]
 
 [[package]]

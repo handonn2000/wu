@@ -19,16 +19,21 @@ pub use commit_message::{
     commit_message_agent_label, commit_message_menu, generate_commit_message,
 };
 
+use std::{path::PathBuf, sync::Arc};
+
 use command_palette_hooks::CommandPaletteFilter;
 use futures::FutureExt as _;
 use gpui::{
-    App, AppContext as _, EntityId, PromptButton, PromptLevel, TaskExt as _, WindowHandle, actions,
+    App, Entity, PromptButton, PromptLevel, SharedString, Task, Window, WindowHandle, actions,
 };
 use i18n::t;
+use language::LanguageRegistry;
 use serde::{Deserialize, Serialize};
 use settings::{Settings as _, SettingsStore};
+use ui::ContextMenu;
 use util::ResultExt as _;
-use workspace::{MultiWorkspace, SaveIntent};
+use workspace::MultiWorkspace;
+use wu_kernel::{EffectScope, KernelError, Plugin, PluginContext, PluginId, PluginManifest};
 
 actions!(
     agent_chat,
@@ -106,36 +111,147 @@ impl AgentKind {
     }
 }
 
+const AGENT_CHAT_PLUGIN_ID: PluginId = PluginId::new_static("wu.agent_chat");
+
+struct AgentChatTextGeneration;
+
+impl workspace_spi::TextGenerationService for AgentChatTextGeneration {
+    fn is_enabled(&self, cx: &App) -> bool {
+        AgentChatSettings::get_global(cx).enabled
+    }
+
+    fn commit_message_instructions(&self, cx: &App) -> Option<String> {
+        AgentChatSettings::get_global(cx)
+            .commit_message
+            .instructions
+            .clone()
+    }
+
+    fn commit_message_agent_label(&self, cx: &App) -> Option<SharedString> {
+        commit_message_agent_label(cx)
+    }
+
+    fn commit_message_menu(
+        &self,
+        languages: Arc<LanguageRegistry>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<ContextMenu>> {
+        Some(commit_message_menu(languages, window, cx))
+    }
+
+    fn generate_commit_message(
+        &self,
+        prompt: String,
+        work_directory: PathBuf,
+        languages: Arc<LanguageRegistry>,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<String>> {
+        generate_commit_message(prompt, work_directory, languages, cx)
+    }
+}
+
+struct AgentChatPlugin;
+
+impl Plugin for AgentChatPlugin {
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest::new(AGENT_CHAT_PLUGIN_ID, SharedString::new_static("Agent Chat"))
+            .provides_shared(&workspace_spi::TEXT_GENERATION_SERVICE)
+    }
+
+    fn activate(&self, plugin_context: &mut PluginContext<'_>, cx: &mut App) -> anyhow::Result<()> {
+        plugin_context.provide_shared(
+            &workspace_spi::TEXT_GENERATION_SERVICE,
+            Arc::new(AgentChatTextGeneration),
+        )?;
+        workspace_spi::register_quit_guard(plugin_context.effects(), cx, session::quit_warning);
+        workspace_spi::register_agent_activity_provider(
+            plugin_context.effects(),
+            cx,
+            session::project_agent_activity,
+        );
+        show_commands(true, cx);
+        plugin_context
+            .effects()
+            .effect(|cx| show_commands(false, cx));
+        retain_chat_teardown(plugin_context.effects());
+        plugin_context
+            .effects()
+            .on_before_deactivate(confirm_deactivate_if_working);
+        Ok(())
+    }
+}
+
+fn retain_chat_teardown(effects: &mut EffectScope) {
+    effects.effect(session::stop_all_agents);
+    workspace_spi::retain_workspace_modal::<saved_chats::SavedChatPicker>(effects);
+    workspace_spi::retain_workspace_panel::<AgentPanel>(effects);
+    workspace_spi::retain_pane_items::<ChatView>(effects, |workspace, cx| {
+        workspace
+            .panel::<ChatPanel>(cx)
+            .map(|panel| panel.read(cx).pane().clone())
+            .into_iter()
+            .collect()
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn close_agent_chats(cx: &mut App) {
+    let mut effects = EffectScope::default();
+    retain_chat_teardown(&mut effects);
+    effects.dispose(cx);
+}
+
 /// `shell_env_loaded` resolves once the login shell's PATH is applied, so agent CLIs can be found.
 pub fn init(shell_env_loaded: Option<futures::channel::oneshot::Receiver<()>>, cx: &mut App) {
     if let Some(loaded) = shell_env_loaded {
         cx.set_global(session::ShellEnvLoaded(loaded.shared()));
     }
-    cx.set_global(workspace::QuitWarning(session::quit_warning));
-    let changes = cx.new(|_| workspace::AgentActivityChanges);
-    cx.set_global(workspace::ProjectAgentActivity {
-        activity: session::project_agent_activity,
-        changes,
-    });
+    workspace::ensure_agent_activity_changes(cx);
     agent_panel::init(cx);
     chat_panel::init(cx);
     watch_enabled(cx);
 }
 
 fn watch_enabled(cx: &mut App) {
+    let registry = wu_kernel::init(cx);
+    match registry.register(AgentChatPlugin) {
+        Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
+        Err(error) => log::error!("failed to register agent_chat plugin: {error}"),
+    }
+
     let mut enabled = AgentChatSettings::get_global(cx).enabled;
-    show_commands(enabled, cx);
+    if enabled {
+        registry
+            .activate_plugin(&AGENT_CHAT_PLUGIN_ID, cx)
+            .log_err();
+    } else {
+        show_commands(false, cx);
+    }
+
     cx.observe_global::<SettingsStore>(move |cx| {
         let now = AgentChatSettings::get_global(cx).enabled;
         if now == enabled {
             return;
         }
         enabled = now;
-        show_commands(now, cx);
+        let registry = wu_kernel::init(cx);
         if now {
+            registry
+                .activate_plugin(&AGENT_CHAT_PLUGIN_ID, cx)
+                .log_err();
             session::load_saved_chats(cx);
         } else {
-            turn_off(cx);
+            let deactivate_task = registry.request_deactivate_plugin(&AGENT_CHAT_PLUGIN_ID, cx);
+            cx.spawn(async move |cx| {
+                if matches!(
+                    deactivate_task.await,
+                    Err(KernelError::DeactivationVetoed { .. })
+                ) {
+                    cx.update(turn_back_on);
+                }
+            })
+            .detach();
         }
     })
     .detach();
@@ -158,14 +274,13 @@ fn workspace_windows(cx: &App) -> Vec<WindowHandle<MultiWorkspace>> {
         .collect()
 }
 
-fn turn_off(cx: &mut App) {
+fn confirm_deactivate_if_working(cx: &mut App) -> Task<anyhow::Result<bool>> {
     let working = session::working_agent_count(cx);
     let prompt_window = cx
         .active_window()
         .or_else(|| workspace_windows(cx).first().map(|window| (*window).into()));
     let (true, Some(prompt_window)) = (working > 0, prompt_window) else {
-        close_agent_chats(cx);
-        return;
+        return Task::ready(Ok(true));
     };
     let message = if working == 1 {
         t!("An agent is still working.")
@@ -185,18 +300,10 @@ fn turn_off(cx: &mut App) {
         )
     });
     match answer {
-        Ok(answer) => cx
-            .spawn(async move |cx| {
-                if answer.await.ok() == Some(1) {
-                    cx.update(close_agent_chats);
-                } else {
-                    cx.update(turn_back_on);
-                }
-            })
-            .detach(),
+        Ok(answer) => cx.spawn(async move |_| Ok(answer.await.ok() == Some(1))),
         Err(error) => {
             log::error!("couldn't ask before turning off agent chat: {error:#}");
-            close_agent_chats(cx);
+            Task::ready(Ok(true))
         }
     }
 }
@@ -207,51 +314,11 @@ fn turn_back_on(cx: &mut App) {
     });
 }
 
-fn close_agent_chats(cx: &mut App) {
-    session::stop_all_agents(cx);
-    for window in workspace_windows(cx) {
-        window
-            .update(cx, |multi, window, cx| {
-                let workspaces: Vec<_> = multi.workspaces().cloned().collect();
-                for workspace in workspaces {
-                    workspace.update(cx, |workspace, cx| {
-                        if workspace
-                            .active_modal::<saved_chats::SavedChatPicker>(cx)
-                            .is_some()
-                        {
-                            workspace.hide_modal(window, cx);
-                        }
-                        workspace.close_panel::<AgentPanel>(window, cx);
-                        let mut panes = workspace.panes().to_vec();
-                        if let Some(panel) = workspace.panel::<ChatPanel>(cx) {
-                            panes.push(panel.read(cx).pane().clone());
-                        }
-                        for pane in panes {
-                            pane.update(cx, |pane, cx| {
-                                let chats: collections::HashSet<EntityId> = pane
-                                    .items_of_type::<ChatView>()
-                                    .map(|chat| chat.entity_id())
-                                    .collect();
-                                if !chats.is_empty() {
-                                    pane.close_items(window, cx, SaveIntent::Skip, &|id| {
-                                        chats.contains(&id)
-                                    })
-                                    .detach_and_log_err(cx);
-                                }
-                            });
-                        }
-                    });
-                }
-            })
-            .log_err();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::session::tests::new_store;
-    use gpui::{TestAppContext, UpdateGlobal as _};
+    use gpui::{AppContext as _, TestAppContext, UpdateGlobal as _};
     use project::FakeFs;
 
     fn set_enabled(enabled: bool, cx: &mut gpui::VisualTestContext) {
@@ -318,5 +385,67 @@ mod tests {
 
         set_enabled(true, cx);
         assert!(!hidden(cx));
+    }
+
+    #[gpui::test]
+    async fn ten_cycle_hot_toggle_releases_entities_and_composes_quit_guards(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            workspace::AppState::test(cx);
+            editor::init(cx);
+            command_palette_hooks::init(cx);
+        });
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store = new_store(directory.path(), cx);
+        store.update(cx, |store, _| store.skip_plan_usage());
+        cx.update(watch_enabled);
+        let _independent_guard = cx
+            .update(|cx| workspace::register_quit_guard(cx, |_| Some("Build running".to_string())));
+        let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
+        let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
+            workspace::MultiWorkspace::test_new(project.clone(), window, cx)
+        });
+        let workspace = multi_workspace.read_with(cx, |multi, _| multi.workspace().clone());
+
+        for _cycle in 0..10 {
+            let session = store.update(cx, |store, cx| {
+                store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            });
+            let weak_chat = workspace.update_in(cx, |workspace, window, cx| {
+                let weak = cx.entity().downgrade();
+                let chat = cx.new(|cx| {
+                    ChatView::new(
+                        session.clone(),
+                        store.clone(),
+                        project.clone(),
+                        weak,
+                        window,
+                        cx,
+                    )
+                });
+                let weak_chat = chat.downgrade();
+                workspace.add_item_to_active_pane(Box::new(chat), None, true, window, cx);
+                weak_chat
+            });
+            cx.update(|_, cx| {
+                assert!(workspace_spi::text_generation_service(cx).is_some());
+            });
+
+            set_enabled(false, cx);
+            weak_chat.assert_released();
+            cx.update(|_, cx| {
+                assert!(workspace_spi::text_generation_service(cx).is_none());
+                assert_eq!(
+                    workspace::quit_warning(cx).as_deref(),
+                    Some("Build running")
+                );
+            });
+
+            set_enabled(true, cx);
+            cx.update(|_, cx| {
+                assert!(workspace_spi::text_generation_service(cx).is_some());
+            });
+        }
     }
 }

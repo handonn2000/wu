@@ -1,20 +1,81 @@
 use crate::ItemHandle;
+use collections::BTreeMap;
 use gpui::{
     AnyView, App, Context, Div, Entity, EntityId, EventEmitter, Global, KeyContext,
-    ParentElement as _, Render, Styled, Window,
+    ParentElement as _, Render, Styled, Subscription, Window,
 };
 use language::LanguageRegistry;
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 use ui::prelude::*;
 use ui::{h_flex, v_flex};
 
-pub struct PaneSearchBarCallbacks {
+#[derive(Clone)]
+pub struct PaneSearchBarContributor {
     pub setup_search_bar:
         fn(Option<Arc<LanguageRegistry>>, &Entity<Toolbar>, &mut Window, &mut App),
     pub wrap_div_with_search_actions: fn(Div, Entity<crate::Pane>) -> Div,
 }
 
-impl Global for PaneSearchBarCallbacks {}
+#[derive(Default)]
+struct PaneSearchBarState {
+    next_id: usize,
+    contributors: BTreeMap<usize, PaneSearchBarContributor>,
+}
+
+struct PaneSearchBarRegistry(Rc<RefCell<PaneSearchBarState>>);
+
+impl Global for PaneSearchBarRegistry {}
+
+pub fn register_pane_search_bar(
+    cx: &mut App,
+    contributor: PaneSearchBarContributor,
+) -> Subscription {
+    let state = if let Some(registry) = cx.try_global::<PaneSearchBarRegistry>() {
+        registry.0.clone()
+    } else {
+        let state = Rc::new(RefCell::new(PaneSearchBarState::default()));
+        cx.set_global(PaneSearchBarRegistry(state.clone()));
+        state
+    };
+    let contributor_id = {
+        let mut guard = state.borrow_mut();
+        let id = guard.next_id;
+        guard.next_id += 1;
+        guard.contributors.insert(id, contributor);
+        id
+    };
+    Subscription::new(move || {
+        state.borrow_mut().contributors.remove(&contributor_id);
+    })
+}
+
+pub fn setup_pane_search_bars(
+    languages: Option<Arc<LanguageRegistry>>,
+    toolbar: &Entity<Toolbar>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(registry) = cx.try_global::<PaneSearchBarRegistry>() else {
+        return;
+    };
+    let contributors: Vec<PaneSearchBarContributor> =
+        registry.0.borrow().contributors.values().cloned().collect();
+    for contributor in contributors {
+        (contributor.setup_search_bar)(languages.clone(), toolbar, window, cx);
+    }
+}
+
+pub fn wrap_div_with_pane_search_actions(mut div: Div, pane: Entity<crate::Pane>, cx: &App) -> Div {
+    let Some(registry) = cx.try_global::<PaneSearchBarRegistry>() else {
+        return div;
+    };
+    let contributors: Vec<PaneSearchBarContributor> =
+        registry.0.borrow().contributors.values().cloned().collect();
+    for contributor in contributors {
+        div = (contributor.wrap_div_with_search_actions)(div, pane.clone());
+    }
+    div
+}
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum ToolbarItemEvent {

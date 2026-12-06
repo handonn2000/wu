@@ -7,12 +7,14 @@ use i18n::{n, t};
 use project::search::SearchQuery;
 pub use project_search::ProjectSearchView;
 use ui::{IconButtonShape, Tooltip, prelude::*};
+use util::ResultExt as _;
 use util::paths::PathMatcher;
 use workspace::notifications::NotificationId;
-use workspace::{Toast, Workspace};
+use workspace::{PaneSearchBarContributor, Toast, Workspace};
 pub use wu_actions::search::{
     FocusSearch, SelectNextMatch, SelectPreviousMatch, ToggleCaseSensitive, ToggleIncludeIgnored,
 };
+use wu_kernel::{KernelError, Plugin, PluginContext, PluginId, PluginManifest};
 
 use crate::project_search::ProjectSearchBar;
 use crate::search_panel::SearchPanel;
@@ -23,12 +25,49 @@ pub(crate) mod search_bar;
 pub mod search_panel;
 pub mod text_finder;
 
+struct SearchPaneBarPlugin;
+
+impl Plugin for SearchPaneBarPlugin {
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest::new(
+            PluginId::new_static("wu.search.pane_bar"),
+            SharedString::new_static("Search Pane Bar"),
+        )
+    }
+
+    fn activate(&self, plugin_context: &mut PluginContext<'_>, cx: &mut App) -> anyhow::Result<()> {
+        workspace_spi::register_pane_search_bar(
+            plugin_context.effects(),
+            cx,
+            PaneSearchBarContributor {
+                setup_search_bar: |languages, toolbar, window, cx| {
+                    let search_bar = cx.new(|cx| BufferSearchBar::new(languages, window, cx));
+                    toolbar.update(cx, |toolbar, cx| {
+                        toolbar.add_item(search_bar, window, cx);
+                    });
+                },
+                wrap_div_with_search_actions: buffer_search::register_pane_search_actions,
+            },
+        );
+        Ok(())
+    }
+}
+
 pub fn init(cx: &mut App) {
     menu::init();
     buffer_search::init(cx);
     project_search::init(cx);
     search_panel::init(cx);
     text_finder::init(cx);
+    let registry = wu_kernel::init(cx);
+    let plugin_id = PluginId::new_static("wu.search.pane_bar");
+    match registry.register(SearchPaneBarPlugin) {
+        Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
+        Err(error) => log::error!("failed to register search pane bar plugin: {error}"),
+    }
+    if !registry.is_active(&plugin_id) {
+        registry.activate_plugin(&plugin_id, cx).log_err();
+    }
 }
 
 actions!(

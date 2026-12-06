@@ -3788,11 +3788,13 @@ impl GitPanel {
 
     pub fn generate_commit_message(&mut self, cx: &mut Context<Self>) {
         if self.generate_commit_message_task.is_some()
-            || !agent_chat::AgentChatSettings::get_global(cx).enabled
             || !(self.has_staged_changes() || self.has_tracked_changes())
         {
             return;
         }
+        let Some(text_generation) = workspace_spi::text_generation_service(cx) else {
+            return;
+        };
         let Some(repo) = self.active_repository.clone() else {
             return;
         };
@@ -3804,36 +3806,41 @@ impl GitPanel {
         let diff = repo.update(cx, |repo, cx| repo.diff(diff_type, cx));
         let work_directory = repo.read(cx).work_directory_abs_path.to_path_buf();
         let languages = self.project.read(cx).languages().clone();
-        let instructions = agent_chat::AgentChatSettings::get_global(cx)
-            .commit_message
-            .instructions
-            .clone();
+        let instructions = text_generation.commit_message_instructions(cx);
         let draft = self.commit_editor.read(cx).text(cx);
         let message_buffer = self.commit_message_buffer(cx);
-        let task = cx.spawn(async move |this, cx| {
-            let result = async {
-                let diff_text = diff.await??;
-                let diff_text = compress_commit_diff(&diff_text, MAX_COMMIT_DIFF_BYTES);
-                let prompt =
-                    build_commit_message_prompt(instructions.as_deref(), &draft, &diff_text);
-                cx.update(|cx| {
-                    agent_chat::generate_commit_message(prompt, work_directory, languages, cx)
-                })
-                .await
-            }
-            .await;
-            this.update(cx, |this, cx| {
-                this.set_generate_commit_message_task(None, cx);
-                match result {
-                    Ok(message) => {
-                        message_buffer.update(cx, |buffer, cx| {
-                            buffer.set_text(message, cx);
-                        });
-                    }
-                    Err(error) => this.show_commit_message_error(error, cx),
+        let task = cx.spawn({
+            let text_generation = text_generation.clone();
+            async move |this, cx| {
+                let result = async {
+                    let diff_text = diff.await??;
+                    let diff_text = compress_commit_diff(&diff_text, MAX_COMMIT_DIFF_BYTES);
+                    let prompt =
+                        build_commit_message_prompt(instructions.as_deref(), &draft, &diff_text);
+                    cx.update(|cx| {
+                        text_generation.generate_commit_message(
+                            prompt,
+                            work_directory,
+                            languages,
+                            cx,
+                        )
+                    })
+                    .await
                 }
-            })
-            .log_err();
+                .await;
+                this.update(cx, |this, cx| {
+                    this.set_generate_commit_message_task(None, cx);
+                    match result {
+                        Ok(message) => {
+                            message_buffer.update(cx, |buffer, cx| {
+                                buffer.set_text(message, cx);
+                            });
+                        }
+                        Err(error) => this.show_commit_message_error(error, cx),
+                    }
+                })
+                .log_err();
+            }
         });
         self.set_generate_commit_message_task(Some(task), cx);
     }
@@ -3867,9 +3874,7 @@ impl GitPanel {
     }
 
     fn render_generate_commit_message_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if !agent_chat::AgentChatSettings::get_global(cx).enabled {
-            return None;
-        }
+        let text_generation = workspace_spi::text_generation_service(cx)?;
         if self.generate_commit_message_task.is_some() {
             return Some(
                 h_flex()
@@ -3892,7 +3897,7 @@ impl GitPanel {
             );
         }
         let has_changes = self.has_staged_changes() || self.has_tracked_changes();
-        let agent = agent_chat::commit_message_agent_label(cx);
+        let agent = text_generation.commit_message_agent_label(cx);
         let editor_focus_handle = self.commit_editor.focus_handle(cx);
         let languages = self.project.read(cx).languages().clone();
         let generate = IconButton::new("generate-commit-message", IconName::Sparkle)
@@ -3928,11 +3933,7 @@ impl GitPanel {
                 Tooltip::text(t!("Choose Agent and Model")),
             )
             .menu(move |window, cx| {
-                Some(agent_chat::commit_message_menu(
-                    languages.clone(),
-                    window,
-                    cx,
-                ))
+                text_generation.commit_message_menu(languages.clone(), window, cx)
             })
             .anchor(Anchor::BottomLeft);
         Some(

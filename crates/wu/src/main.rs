@@ -1953,16 +1953,6 @@ fn register_bootstrap_plugins(
             snippets_ui::init(cx);
             search::init(cx);
             lsp_locations::init(cx);
-            cx.set_global(workspace::PaneSearchBarCallbacks {
-                setup_search_bar: |languages, toolbar, window, cx| {
-                    let search_bar =
-                        cx.new(|cx| search::BufferSearchBar::new(languages, window, cx));
-                    toolbar.update(cx, |toolbar, cx| {
-                        toolbar.add_item(search_bar, window, cx);
-                    });
-                },
-                wrap_div_with_search_actions: search::buffer_search::register_pane_search_actions,
-            });
             terminal_view::init(cx);
             encoding_selector::init(cx);
             language_selector::init(cx);

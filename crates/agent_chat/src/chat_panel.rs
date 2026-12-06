@@ -20,7 +20,7 @@ use std::sync::Arc;
 use ui::{ContextMenu, IconButton, IconName, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 use workspace::{
-    DraggedSelection, ItemHandle, Pane, PaneSearchBarCallbacks, Workspace, WorkspaceId,
+    DraggedSelection, ItemHandle, Pane, Workspace, WorkspaceId,
     dock::{DockPosition, Panel, PanelEvent},
     pane::{self, DraggedTab},
 };
@@ -395,10 +395,8 @@ impl ChatPanel {
                 let workspace = workspace.clone();
                 move |_, _, _| (None, Some(tab_bar_buttons(workspace.clone())))
             });
-            if let Some(callbacks) = cx.try_global::<PaneSearchBarCallbacks>() {
-                let languages = Some(project.read(cx).languages().clone());
-                (callbacks.setup_search_bar)(languages, pane.toolbar(), window, cx);
-            }
+            let languages = Some(project.read(cx).languages().clone());
+            workspace::setup_pane_search_bars(languages, pane.toolbar(), window, cx);
             pane
         });
         cx.subscribe_in(&pane, window, Self::handle_pane_event)
@@ -658,10 +656,7 @@ impl Focusable for ChatPanel {
 
 impl Render for ChatPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = cx
-            .try_global::<PaneSearchBarCallbacks>()
-            .map(|callbacks| (callbacks.wrap_div_with_search_actions)(div(), self.pane.clone()))
-            .unwrap_or_else(div);
+        let root = workspace::wrap_div_with_pane_search_actions(div(), self.pane.clone(), cx);
         root.key_context("ChatPanel")
             .size_full()
             .bg(cx.theme().colors().editor_background)
