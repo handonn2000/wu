@@ -1,3 +1,4 @@
+use gpui::AppContext as _;
 use gpui::{
     AnyElement, App, Context, EventEmitter, Font, Global, IntoElement, Render, Subscription, Window,
 };
@@ -124,4 +125,16 @@ impl ToolbarItemView for Breadcrumbs {
     ) {
         self.pane_focused = pane_focused;
     }
+}
+
+pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.breadcrumbs.toolbar",
+        |effects, cx| {
+            workspace_spi::register_eager_toolbar_item(effects, cx, 3, |_, _, _, cx| {
+                Some(cx.new(|_| Breadcrumbs::new()))
+            });
+        },
+        cx,
+    );
 }

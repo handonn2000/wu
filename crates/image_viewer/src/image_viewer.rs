@@ -1,3 +1,4 @@
+use gpui::AppContext as _;
 mod image_info;
 mod image_viewer_settings;
 
@@ -1083,6 +1084,32 @@ impl ToolbarItemView for ImageViewToolbarControls {
 }
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.image_viewer.toolbar",
+        |effects, cx| {
+            workspace_spi::register_lazy_toolbar_item::<ImageViewToolbarControls>(
+                effects,
+                cx,
+                19,
+                |item, cx| item.act_as::<ImageView>(cx).is_some(),
+                |_workspace, _window, cx| cx.new(|_| ImageViewToolbarControls::new()),
+            );
+        },
+        cx,
+    );
+    workspace_spi::activate_contributions(
+        "wu.image_viewer.status",
+        |effects, cx| {
+            workspace_spi::register_status_item(
+                effects,
+                cx,
+                100,
+                workspace_spi::StatusSide::Right,
+                |workspace, _window, cx| cx.new(|_| ImageInfo::new(workspace)),
+            );
+        },
+        cx,
+    );
     workspace::register_project_item::<ImageView>(cx);
     workspace::register_serializable_item::<ImageView>(cx);
 }

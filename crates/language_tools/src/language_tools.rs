@@ -16,6 +16,55 @@ use ui::{Context, Window};
 use workspace::{Item, ItemHandle, SplitDirection, Workspace};
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.language_tools.toolbar",
+        |effects, cx| {
+            workspace_spi::register_lazy_toolbar_item::<lsp_log_view::LspLogToolbarItemView>(
+                effects,
+                cx,
+                8,
+                |item, cx| item.act_as::<lsp_log_view::LspLogView>(cx).is_some(),
+                |_workspace, _window, cx| cx.new(|_| lsp_log_view::LspLogToolbarItemView::new()),
+            );
+            workspace_spi::register_lazy_toolbar_item::<SyntaxTreeToolbarItemView>(
+                effects,
+                cx,
+                10,
+                |item, cx| item.act_as::<SyntaxTreeView>(cx).is_some(),
+                |_workspace, _window, cx| cx.new(|_| SyntaxTreeToolbarItemView::new()),
+            );
+            workspace_spi::register_lazy_toolbar_item::<HighlightsTreeToolbarItemView>(
+                effects,
+                cx,
+                11,
+                |item, cx| item.act_as::<HighlightsTreeView>(cx).is_some(),
+                |_workspace, _window, cx| cx.new(|_| HighlightsTreeToolbarItemView::new()),
+            );
+        },
+        cx,
+    );
+    workspace_spi::activate_contributions(
+        "wu.language_tools.status",
+        |effects, cx| {
+            workspace_spi::register_status_item(
+                effects,
+                cx,
+                0,
+                workspace_spi::StatusSide::Left,
+                |workspace, window, cx| {
+                    let handle = ui::PopoverMenuHandle::default();
+                    let button = cx.new(|cx| {
+                        lsp_button::LspButton::new(workspace, handle.clone(), window, cx)
+                    });
+                    workspace.register_action(move |_, _: &lsp_button::ToggleMenu, window, cx| {
+                        handle.toggle(window, cx)
+                    });
+                    button
+                },
+            );
+        },
+        cx,
+    );
     highlights_tree_view::init(cx);
     lsp_log_view::init(false, cx);
     syntax_tree_view::init(cx);

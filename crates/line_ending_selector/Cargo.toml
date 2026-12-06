@@ -13,6 +13,7 @@ path = "src/line_ending_selector.rs"
 doctest = false
 
 [dependencies]
+workspace_spi.workspace = true
 editor.workspace = true
 gpui.workspace = true
 i18n.workspace = true

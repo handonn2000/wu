@@ -63,6 +63,19 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.onboarding.toolbar",
+        |effects, cx| {
+            workspace_spi::register_lazy_toolbar_item::<multibuffer_hint::MultibufferHint>(
+                effects,
+                cx,
+                0,
+                |item, cx| item.buffer_kind(cx) != workspace::item::ItemBufferKind::Singleton,
+                |_, _, cx| cx.new(|_| multibuffer_hint::MultibufferHint::new()),
+            );
+        },
+        cx,
+    );
     cx.observe_new(|workspace: &mut Workspace, _, _cx| {
         workspace
             .register_action(|_workspace, _: &ResetHints, _, cx| MultibufferHint::set_count(0, cx));

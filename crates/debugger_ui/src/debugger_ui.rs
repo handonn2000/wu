@@ -108,6 +108,15 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.debugger_ui.panels",
+        |effects, cx| {
+            workspace_spi::register_panel(effects, cx, |workspace, mut cx| {
+                debugger_panel::DebugPanel::load(workspace, &mut cx)
+            });
+        },
+        cx,
+    );
     cx.observe_new(|workspace: &mut Workspace, _, _| {
         workspace
             .register_action(spawn_task_or_modal)

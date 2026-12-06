@@ -39,6 +39,19 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.toolchain_selector.status",
+        |effects, cx| {
+            workspace_spi::register_status_item(
+                effects,
+                cx,
+                70,
+                workspace_spi::StatusSide::Right,
+                |workspace, window, cx| cx.new(|cx| ActiveToolchain::new(workspace, window, cx)),
+            );
+        },
+        cx,
+    );
     cx.observe_new(ToolchainSelector::register).detach();
 }
 

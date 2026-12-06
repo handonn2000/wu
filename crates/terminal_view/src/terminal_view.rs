@@ -107,6 +107,13 @@ actions!(
 pub struct RenameTerminal;
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.terminal_view.panels",
+        |effects, cx| {
+            workspace_spi::register_panel(effects, cx, terminal_panel::TerminalPanel::load);
+        },
+        cx,
+    );
     terminal_panel::init(cx);
 
     register_serializable_item::<TerminalView>(cx);

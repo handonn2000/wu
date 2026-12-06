@@ -1,6 +1,7 @@
 use anyhow::anyhow;
 use commit_modal::CommitModal;
 use editor::{Editor, actions::DiffClipboardWithSelectionData};
+use gpui::AppContext as _;
 
 use workspace::{Toast, notifications::NotificationId};
 
@@ -70,6 +71,87 @@ pub use blame_ui::GitBlameStatus;
 const WINDOW_ACTIVATION_RESCAN_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.git_ui.toolbar",
+        |effects, cx| {
+            workspace_spi::register_lazy_toolbar_item::<solo_diff_view::SoloDiffStyleToolbar>(
+                effects,
+                cx,
+                1,
+                |item, cx| item.act_as::<solo_diff_view::SoloDiffView>(cx).is_some(),
+                |_workspace, _window, cx| cx.new(solo_diff_view::SoloDiffStyleToolbar::new),
+            );
+            workspace_spi::register_lazy_toolbar_item::<project_diff::ProjectDiffToolbar>(
+                effects,
+                cx,
+                12,
+                |item, cx| item.act_as::<project_diff::ProjectDiff>(cx).is_some(),
+                |workspace, _window, cx| {
+                    cx.new(|cx| project_diff::ProjectDiffToolbar::new(workspace, cx))
+                },
+            );
+            workspace_spi::register_lazy_toolbar_item::<staged_diff::StagedDiffToolbar>(
+                effects,
+                cx,
+                13,
+                |item, cx| item.act_as::<staged_diff::StagedDiff>(cx).is_some(),
+                |workspace, _window, cx| {
+                    cx.new(|cx| staged_diff::StagedDiffToolbar::new(workspace, cx))
+                },
+            );
+            workspace_spi::register_lazy_toolbar_item::<unstaged_diff::UnstagedDiffToolbar>(
+                effects,
+                cx,
+                14,
+                |item, cx| item.act_as::<unstaged_diff::UnstagedDiff>(cx).is_some(),
+                |workspace, _window, cx| {
+                    cx.new(|cx| unstaged_diff::UnstagedDiffToolbar::new(workspace, cx))
+                },
+            );
+            workspace_spi::register_lazy_toolbar_item::<branch_diff::BranchDiffToolbar>(
+                effects,
+                cx,
+                15,
+                |item, cx| item.act_as::<branch_diff::BranchDiff>(cx).is_some(),
+                |_workspace, _window, cx| cx.new(branch_diff::BranchDiffToolbar::new),
+            );
+            workspace_spi::register_lazy_toolbar_item::<solo_diff_view::SoloDiffGitToolbar>(
+                effects,
+                cx,
+                16,
+                |item, cx| item.act_as::<solo_diff_view::SoloDiffView>(cx).is_some(),
+                |_workspace, _window, cx| cx.new(solo_diff_view::SoloDiffGitToolbar::new),
+            );
+            workspace_spi::register_lazy_toolbar_item::<commit_view::CommitViewToolbar>(
+                effects,
+                cx,
+                17,
+                |item, cx| item.act_as::<commit_view::CommitView>(cx).is_some(),
+                |_workspace, _window, cx| cx.new(|_| commit_view::CommitViewToolbar::new()),
+            );
+        },
+        cx,
+    );
+    workspace_spi::activate_contributions(
+        "wu.git_ui.status",
+        |effects, cx| {
+            workspace_spi::register_status_item(
+                effects,
+                cx,
+                30,
+                workspace_spi::StatusSide::Left,
+                |_workspace, _window, cx| cx.new(|_| GitBlameStatus::default()),
+            );
+        },
+        cx,
+    );
+    workspace_spi::activate_contributions(
+        "wu.git_ui.panels",
+        |effects, cx| {
+            workspace_spi::register_panel(effects, cx, git_panel::GitPanel::load);
+        },
+        cx,
+    );
     editor::set_blame_renderer(blame_ui::GitBlameRenderer, cx);
     commit_view::init(cx);
     git_graph::init(cx);

@@ -167,6 +167,7 @@ pub struct ProjectPanel {
     clipboard: Option<ClipboardEntry>,
     _dragged_entry_destination: Option<Arc<Path>>,
     workspace: WeakEntity<Workspace>,
+    _workspace_subscription: Option<Subscription>,
     diagnostics: HashMap<(WorktreeId, Arc<RelPath>), DiagnosticSeverity>,
     diagnostic_counts: HashMap<(WorktreeId, Arc<RelPath>), DiagnosticCount>,
     diagnostic_summary_update: Task<()>,
@@ -521,6 +522,13 @@ impl FoldedAncestors {
 }
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.project_panel.panels",
+        |effects, cx| {
+            workspace_spi::register_panel(effects, cx, ProjectPanel::load);
+        },
+        cx,
+    );
     cx.observe_new(|workspace: &mut Workspace, _, _| {
         workspace.register_action(|workspace, _: &ToggleFocus, window, cx| {
             workspace.toggle_panel_focus::<ProjectPanel>(window, cx);
@@ -931,6 +939,7 @@ impl ProjectPanel {
                 clipboard: None,
                 _dragged_entry_destination: None,
                 workspace: workspace.weak_handle(),
+                _workspace_subscription: None,
                 diagnostics: Default::default(),
                 diagnostic_counts: Default::default(),
                 diagnostic_summary_update: Task::ready(()),
@@ -958,7 +967,7 @@ impl ProjectPanel {
             this
         });
 
-        cx.subscribe_in(&project_panel, window, {
+        let subscription = cx.subscribe_in(&project_panel, window, {
             let project_panel = project_panel.downgrade();
             move |workspace, _, event, window, cx| match event {
                 &Event::OpenedEntry {
@@ -1041,8 +1050,10 @@ impl ProjectPanel {
 
                 _ => {}
             }
-        })
-        .detach();
+        });
+        project_panel.update(cx, |panel, _| {
+            panel._workspace_subscription = Some(subscription);
+        });
 
         project_panel
     }

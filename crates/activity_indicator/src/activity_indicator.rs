@@ -902,3 +902,19 @@ impl StatusItemView for ActivityIndicator {
         None
     }
 }
+
+pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.activity_indicator.status",
+        |effects, cx| {
+            workspace_spi::register_status_item(
+                effects,
+                cx,
+                40,
+                workspace_spi::StatusSide::Left,
+                ActivityIndicator::new,
+            );
+        },
+        cx,
+    );
+}

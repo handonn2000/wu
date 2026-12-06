@@ -19,6 +19,21 @@ use util::paths::FILE_ROW_COLUMN_DELIMITER;
 use workspace::{DismissDecision, ModalView};
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.go_to_line.status",
+        |effects, cx| {
+            workspace_spi::register_status_item(
+                effects,
+                cx,
+                90,
+                workspace_spi::StatusSide::Right,
+                |workspace, _window, cx| {
+                    cx.new(|_| cursor_position::CursorPosition::new(workspace))
+                },
+            );
+        },
+        cx,
+    );
     cx.observe_new(GoToLine::register).detach();
 }
 

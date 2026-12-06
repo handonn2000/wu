@@ -111,6 +111,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -1207,6 +1208,7 @@ dependencies = [
  "gpui",
  "ui",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -2720,6 +2722,7 @@ dependencies = [
  "smol",
  "util",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -2773,6 +2776,7 @@ dependencies = [
  "unindent",
  "util",
  "workspace",
+ "workspace_spi",
  "wu_actions",
  "zlog",
 ]
@@ -2930,6 +2934,7 @@ dependencies = [
  "unindent",
  "util",
  "workspace",
+ "workspace_spi",
  "wu_actions",
  "zlog",
 ]
@@ -3295,6 +3300,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -4486,6 +4492,7 @@ dependencies = [
  "util",
  "watch",
  "workspace",
+ "workspace_spi",
  "wu_actions",
  "zeroize",
  "zlog",
@@ -4575,6 +4582,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -5538,6 +5546,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -6217,6 +6226,7 @@ dependencies = [
  "project",
  "ui",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -6238,6 +6248,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -6270,6 +6281,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
  "wu_actions",
  "zlog",
 ]
@@ -6471,6 +6483,7 @@ dependencies = [
  "project",
  "ui",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -7987,6 +8000,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
  "wu_actions",
  "zlog",
 ]
@@ -8228,6 +8242,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
  "worktree",
  "wu_actions",
 ]
@@ -9471,6 +9486,7 @@ dependencies = [
  "util",
  "walkdir",
  "workspace",
+ "workspace_spi",
  "worktree",
  "wu_actions",
 ]
@@ -12177,6 +12193,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
  "wu_actions",
 ]
 
@@ -12717,6 +12734,7 @@ dependencies = [
  "ui",
  "util",
  "workspace",
+ "workspace_spi",
 ]
 
 [[package]]
@@ -15709,8 +15727,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "collections",
+ "futures",
  "gpui",
  "language",
+ "log",
  "ui",
  "util",
  "workspace",
@@ -15917,6 +15937,7 @@ dependencies = [
  "windows 0.61.3",
  "windows_resources",
  "workspace",
+ "workspace_spi",
  "wu_actions",
  "wu_env_vars",
  "wu_kernel",

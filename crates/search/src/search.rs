@@ -2,6 +2,7 @@ use bitflags::bitflags;
 pub use buffer_search::BufferSearchBar;
 pub use editor::HighlightKey;
 use editor::SearchSettings;
+use gpui::AppContext as _;
 use gpui::{Action, App, ClickEvent, Entity, FocusHandle, IntoElement, actions};
 use i18n::{n, t};
 use project::search::SearchQuery;
@@ -54,6 +55,49 @@ impl Plugin for SearchPaneBarPlugin {
 }
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.search.center_toolbar",
+        |effects, cx| {
+            workspace_spi::register_eager_toolbar_item(
+                effects,
+                cx,
+                4,
+                |workspace, _, window, cx| {
+                    Some(cx.new(|cx| {
+                        BufferSearchBar::new(
+                            Some(workspace.project().read(cx).languages().clone()),
+                            window,
+                            cx,
+                        )
+                    }))
+                },
+            );
+        },
+        cx,
+    );
+    workspace_spi::activate_contributions(
+        "wu.search.toolbar",
+        |effects, cx| {
+            workspace_spi::register_lazy_toolbar_item::<project_search::ProjectSearchBar>(
+                effects,
+                cx,
+                7,
+                |item, cx| {
+                    item.act_as::<project_search::ProjectSearchView>(cx)
+                        .is_some()
+                },
+                |_workspace, _window, cx| cx.new(|_| project_search::ProjectSearchBar::new()),
+            );
+        },
+        cx,
+    );
+    workspace_spi::activate_contributions(
+        "wu.search.panels",
+        |effects, cx| {
+            workspace_spi::register_panel(effects, cx, search_panel::SearchPanel::load);
+        },
+        cx,
+    );
     menu::init();
     buffer_search::init(cx);
     project_search::init(cx);

@@ -16,36 +16,21 @@ use anyhow::Context as _;
 pub use app_menus::*;
 use assets::Assets;
 
-use breadcrumbs::Breadcrumbs;
 use collections::VecDeque;
-use debugger_ui::debugger_panel::DebugPanel;
 use editor::{Editor, MultiBuffer};
 use extension_host::ExtensionStore;
 use fs::Fs;
 use futures::{StreamExt, channel::mpsc, select_biased};
-use git_ui::branch_diff::BranchDiffToolbar;
-use git_ui::commit_view::CommitViewToolbar;
-use git_ui::git_panel::GitPanel;
-use git_ui::project_diff::ProjectDiffToolbar;
-use git_ui::solo_diff_view::{SoloDiffGitToolbar, SoloDiffStyleToolbar};
-use git_ui::staged_diff::StagedDiffToolbar;
-use git_ui::unstaged_diff::UnstagedDiffToolbar;
-use git_ui_core::file_diff_view::FileDiffStyleToolbar;
 use gpui::{
     Action, App, AppContext as _, ClipboardItem, Context, DismissEvent, Element, Entity,
     FocusHandle, Focusable, Image, ImageFormat, KeyBinding, ParentElement, PathPromptOptions,
     PromptButton, PromptLevel, ReadGlobal, SharedString, Size, Task, TaskExt, TitlebarOptions,
-    UpdateGlobal, WeakEntity, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
-    actions, image_cache, img, point, px, retain_all,
+    UpdateGlobal, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, actions,
+    image_cache, img, point, px, retain_all,
 };
 use i18n::{n, t};
-use image_viewer::ImageInfo;
 use language::Capability;
-use language_onboarding::BasedPyrightBanner;
-use language_tools::lsp_button::{self, LspButton};
-use language_tools::lsp_log_view::LspLogToolbarItemView;
 use markdown::{Markdown, MarkdownElement, MarkdownFont, MarkdownStyle};
-use onboarding::multibuffer_hint::MultibufferHint;
 pub use open_listener::*;
 use outline_panel::OutlinePanel;
 use paths::{
@@ -58,12 +43,9 @@ use project::{
     project_settings::{SettingsObserver, SettingsObserverEvent},
 };
 use project_panel::ProjectPanel;
-use quick_action_bar::QuickActionBar;
 use recent_projects::open_remote_project;
 use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
 use rope::Rope;
-use search::project_search::ProjectSearchBar;
-use search::search_panel::SearchPanel;
 use settings::{
     BaseKeymap, DEFAULT_KEYMAP_PATH, DefaultOpenBehavior, InvalidSettingsError, KeybindSource,
     KeymapFile, KeymapFileLoadResult, SPECIFIC_OVERRIDES_KEYMAP_PATH, Settings, SettingsFile,
@@ -82,7 +64,7 @@ use std::{
 use terminal_view::terminal_panel::{self, TerminalPanel};
 use theme::{ActiveTheme, SystemAppearance, ThemeRegistry, deserialize_icon_theme};
 use theme_settings::{ThemeSettings, load_user_theme};
-use ui::{Navigable, NavigableEntry, PopoverMenuHandle, TintColor, prelude::*};
+use ui::{Navigable, NavigableEntry, TintColor, prelude::*};
 use util::markdown::MarkdownString;
 use util::rel_path::RelPath;
 use util::{ResultExt, asset_str, maybe};
@@ -383,6 +365,12 @@ pub fn build_window_options(display_uuid: Option<Uuid>, cx: &mut App) -> WindowO
 }
 
 pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
+    activity_indicator::init(cx);
+    language_onboarding::init(cx);
+    workspace_spi::register_core_status_items(cx);
+    breadcrumbs::init(cx);
+    git_ui_core::init_toolbar_contributions(cx);
+    quick_action_bar::init(cx);
     let mut _on_close_subscription = bind_on_window_closed(cx);
     cx.observe_global::<SettingsStore>(move |cx| {
         // A 1.92 regression causes unused-assignment to trigger on this variable.
@@ -473,47 +461,9 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
             show_software_emulation_warning_if_needed(specs, window, cx);
         }
 
-        let diagnostic_summary =
-            cx.new(|cx| diagnostics::items::DiagnosticIndicator::new(workspace, cx));
-        let active_file_name = cx.new(|_| workspace::active_file_name::ActiveFileName::new());
-        let activity_indicator = activity_indicator::ActivityIndicator::new(workspace, window, cx);
-        let active_buffer_encoding =
-            cx.new(|_| encoding_selector::ActiveBufferEncoding::new(workspace));
-        let active_buffer_language =
-            cx.new(|_| language_selector::ActiveBufferLanguage::new(workspace));
-        let active_toolchain_language =
-            cx.new(|cx| toolchain_selector::ActiveToolchain::new(workspace, window, cx));
-        let image_info = cx.new(|_cx| ImageInfo::new(workspace));
+        workspace_spi::initialize_status_items(workspace, window, cx);
 
-        let lsp_button_menu_handle = PopoverMenuHandle::default();
-        let lsp_button =
-            cx.new(|cx| LspButton::new(workspace, lsp_button_menu_handle.clone(), window, cx));
-        workspace.register_action({
-            move |_, _: &lsp_button::ToggleMenu, window, cx| {
-                lsp_button_menu_handle.toggle(window, cx);
-            }
-        });
-
-        let cursor_position =
-            cx.new(|_| go_to_line::cursor_position::CursorPosition::new(workspace));
-        let line_ending_indicator =
-            cx.new(|_| line_ending_selector::LineEndingIndicator::default());
-        let git_blame_status = cx.new(|_| git_ui::GitBlameStatus::default());
-        workspace.status_bar().update(cx, |status_bar, cx| {
-            status_bar.add_left_item(lsp_button, window, cx);
-            status_bar.add_left_item(diagnostic_summary, window, cx);
-            status_bar.add_left_item(active_file_name, window, cx);
-            status_bar.add_left_item(git_blame_status, window, cx);
-            status_bar.add_left_item(activity_indicator, window, cx);
-            status_bar.add_right_item(active_buffer_encoding, window, cx);
-            status_bar.add_right_item(active_buffer_language, window, cx);
-            status_bar.add_right_item(active_toolchain_language, window, cx);
-            status_bar.add_right_item(line_ending_indicator, window, cx);
-            status_bar.add_right_item(cursor_position, window, cx);
-            status_bar.add_right_item(image_info, window, cx);
-        });
-
-        let panels_task = initialize_panels(window, cx);
+        let panels_task = workspace_spi::initialize_panels(window, cx);
         workspace.set_panels_task(panels_task);
         register_actions(app_state.clone(), workspace, window, cx);
 
@@ -623,51 +573,6 @@ fn show_software_emulation_warning_if_needed(
         })
         .detach()
     }
-}
-
-fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<anyhow::Result<()>> {
-    cx.spawn_in(window, async move |workspace_handle, cx| {
-        let project_panel = ProjectPanel::load(workspace_handle.clone(), cx.clone());
-        let outline_panel = OutlinePanel::load(workspace_handle.clone(), cx.clone());
-        let search_panel = SearchPanel::load(workspace_handle.clone(), cx.clone());
-        let terminal_panel = TerminalPanel::load(workspace_handle.clone(), cx.clone());
-        let git_panel = GitPanel::load(workspace_handle.clone(), cx.clone());
-        let agent_panel = agent_chat::AgentPanel::load(workspace_handle.clone(), cx.clone());
-        let chat_panel = agent_chat::ChatPanel::load(workspace_handle.clone(), cx.clone());
-        let debug_panel = DebugPanel::load(workspace_handle.clone(), cx);
-
-        async fn add_panel_when_ready(
-            panel_task: impl Future<Output = anyhow::Result<Entity<impl workspace::Panel>>> + 'static,
-            workspace_handle: WeakEntity<Workspace>,
-            mut cx: gpui::AsyncWindowContext,
-        ) {
-            if let Some(panel) = panel_task.await.context("failed to load panel").log_err()
-            {
-                workspace_handle
-                    .update_in(&mut cx, |workspace, window, cx| {
-                        workspace.add_panel(panel, window, cx);
-                    })
-                    .log_err();
-            }
-        }
-
-        futures::join!(
-            add_panel_when_ready(project_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(outline_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(search_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(terminal_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(git_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(debug_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(agent_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(chat_panel, workspace_handle.clone(), cx.clone()),
-        );
-
-        workspace_handle.update(cx, |workspace, cx| {
-            workspace.finish_dock_restoration(cx);
-        })?;
-
-        anyhow::Ok(())
-    })
 }
 
 fn register_actions(
@@ -1167,58 +1072,7 @@ fn initialize_pane(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    pane.update(cx, |pane, cx| {
-        pane.toolbar().update(cx, |toolbar, cx| {
-            let multibuffer_hint = cx.new(|_| MultibufferHint::new());
-            toolbar.add_item(multibuffer_hint, window, cx);
-            let solo_diff_style_toolbar = cx.new(SoloDiffStyleToolbar::new);
-            toolbar.add_item(solo_diff_style_toolbar, window, cx);
-            let file_diff_style_toolbar = cx.new(FileDiffStyleToolbar::new);
-            toolbar.add_item(file_diff_style_toolbar, window, cx);
-            let breadcrumbs = cx.new(|_| Breadcrumbs::new());
-            toolbar.add_item(breadcrumbs, window, cx);
-            let buffer_search_bar = cx.new(|cx| {
-                search::BufferSearchBar::new(
-                    Some(workspace.project().read(cx).languages().clone()),
-                    window,
-                    cx,
-                )
-            });
-            toolbar.add_item(buffer_search_bar.clone(), window, cx);
-            let quick_action_bar =
-                cx.new(|cx| QuickActionBar::new(buffer_search_bar, workspace, cx));
-            toolbar.add_item(quick_action_bar, window, cx);
-            let diagnostic_editor_controls = cx.new(|_| diagnostics::ToolbarControls::new());
-            toolbar.add_item(diagnostic_editor_controls, window, cx);
-            let project_search_bar = cx.new(|_| ProjectSearchBar::new());
-            toolbar.add_item(project_search_bar, window, cx);
-            let lsp_log_item = cx.new(|_| LspLogToolbarItemView::new());
-            toolbar.add_item(lsp_log_item, window, cx);
-            let dap_log_item = cx.new(|_| debugger_tools::DapLogToolbarItemView::new());
-            toolbar.add_item(dap_log_item, window, cx);
-            let syntax_tree_item = cx.new(|_| language_tools::SyntaxTreeToolbarItemView::new());
-            toolbar.add_item(syntax_tree_item, window, cx);
-            let highlights_tree_item =
-                cx.new(|_| language_tools::HighlightsTreeToolbarItemView::new());
-            toolbar.add_item(highlights_tree_item, window, cx);
-            let project_diff_toolbar = cx.new(|cx| ProjectDiffToolbar::new(workspace, cx));
-            toolbar.add_item(project_diff_toolbar, window, cx);
-            let staged_diff_toolbar = cx.new(|cx| StagedDiffToolbar::new(workspace, cx));
-            toolbar.add_item(staged_diff_toolbar, window, cx);
-            let unstaged_diff_toolbar = cx.new(|cx| UnstagedDiffToolbar::new(workspace, cx));
-            toolbar.add_item(unstaged_diff_toolbar, window, cx);
-            let branch_diff_toolbar = cx.new(BranchDiffToolbar::new);
-            toolbar.add_item(branch_diff_toolbar, window, cx);
-            let solo_diff_git_toolbar = cx.new(SoloDiffGitToolbar::new);
-            toolbar.add_item(solo_diff_git_toolbar, window, cx);
-            let commit_view_toolbar = cx.new(|_| CommitViewToolbar::new());
-            toolbar.add_item(commit_view_toolbar, window, cx);
-            let basedpyright_banner = cx.new(|cx| BasedPyrightBanner::new(workspace, cx));
-            toolbar.add_item(basedpyright_banner, window, cx);
-            let image_view_toolbar = cx.new(|_| image_viewer::ImageViewToolbarControls::new());
-            toolbar.add_item(image_view_toolbar, window, cx);
-        })
-    });
+    workspace_spi::initialize_lazy_toolbar(workspace, pane, window, cx);
 }
 
 fn open_about_window(cx: &mut App) {
@@ -3353,6 +3207,158 @@ mod tests {
                 });
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    async fn plain_editor_installs_only_core_toolbar_items(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        cx.update(|cx| {
+            open_new(
+                Default::default(),
+                app_state,
+                cx,
+                |workspace, window, cx| {
+                    Editor::new_file(workspace, &Default::default(), window, cx)
+                },
+            )
+        })
+        .await
+        .unwrap();
+        cx.run_until_parked();
+
+        let window = cx
+            .windows()
+            .first()
+            .unwrap()
+            .downcast::<MultiWorkspace>()
+            .unwrap();
+        window
+            .update(cx, |multi_workspace, _, cx| {
+                let workspace = multi_workspace.workspace().read(cx);
+                let toolbar = workspace.active_pane().read(cx).toolbar().read(cx);
+                assert!(toolbar.item_count() <= 4);
+                let status = workspace.status_bar().read(cx);
+                assert_eq!(
+                    [
+                        status.position_of_item::<language_tools::lsp_button::LspButton>(),
+                        status.position_of_item::<diagnostics::items::DiagnosticIndicator>(),
+                        status.position_of_item::<workspace::active_file_name::ActiveFileName>(),
+                        status.position_of_item::<git_ui::GitBlameStatus>(),
+                        status.position_of_item::<activity_indicator::ActivityIndicator>(),
+                        status.position_of_item::<encoding_selector::ActiveBufferEncoding>(),
+                        status.position_of_item::<language_selector::ActiveBufferLanguage>(),
+                        status.position_of_item::<toolchain_selector::ActiveToolchain>(),
+                        status.position_of_item::<line_ending_selector::LineEndingIndicator>(),
+                        status.position_of_item::<go_to_line::cursor_position::CursorPosition>(),
+                        status.position_of_item::<image_viewer::ImageInfo>(),
+                    ],
+                    [
+                        Some(1),
+                        Some(2),
+                        Some(3),
+                        Some(4),
+                        Some(5),
+                        Some(8),
+                        Some(9),
+                        Some(10),
+                        Some(11),
+                        Some(12),
+                        Some(13)
+                    ]
+                );
+                assert!(toolbar.item_of_type::<search::BufferSearchBar>().is_some());
+                assert!(
+                    toolbar
+                        .item_of_type::<git_ui::project_diff::ProjectDiffToolbar>()
+                        .is_none()
+                );
+                assert!(
+                    toolbar
+                        .item_of_type::<image_viewer::ImageViewToolbarControls>()
+                        .is_none()
+                );
+                assert!(
+                    toolbar
+                        .item_of_type::<language_tools::lsp_log_view::LspLogToolbarItemView>()
+                        .is_none()
+                );
+            })
+            .unwrap();
+        cx.dispatch_action(
+            window.into(),
+            language_tools::lsp_log_view::OpenLanguageServerLogs,
+        );
+        cx.run_until_parked();
+        window
+            .update(cx, |multi_workspace, _, cx| {
+                let workspace = multi_workspace.workspace().read(cx);
+                let log_pane = workspace
+                    .panes()
+                    .iter()
+                    .find(|pane| {
+                        pane.read(cx).active_item().is_some_and(|item| {
+                            item.downcast::<language_tools::LspLogView>().is_some()
+                        })
+                    })
+                    .expect("language server log pane");
+                assert!(
+                    log_pane
+                        .read(cx)
+                        .toolbar()
+                        .read(cx)
+                        .item_of_type::<language_tools::lsp_log_view::LspLogToolbarItemView>()
+                        .is_some()
+                );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    async fn panel_contribution_can_be_reloaded_in_an_existing_workspace(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        cx.update(|cx| {
+            open_new(
+                Default::default(),
+                app_state,
+                cx,
+                |workspace, window, cx| {
+                    Editor::new_file(workspace, &Default::default(), window, cx)
+                },
+            )
+        })
+        .await
+        .unwrap();
+        cx.run_until_parked();
+        let window = cx
+            .windows()
+            .first()
+            .unwrap()
+            .downcast::<MultiWorkspace>()
+            .unwrap();
+        let has_panel = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |multi_workspace, _, cx| {
+                    multi_workspace
+                        .workspace()
+                        .read(cx)
+                        .panel::<ProjectPanel>(cx)
+                        .is_some()
+                })
+                .unwrap()
+        };
+        assert!(has_panel(cx));
+        let registry = cx.update(wu_kernel::init);
+        let plugin_id = wu_kernel::PluginId::new_static("wu.project_panel.panels");
+        cx.update(|cx| registry.deactivate_plugin(&plugin_id, cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.refresh().unwrap();
+        assert!(!has_panel(cx));
+        cx.update(|cx| registry.activate_plugin(&plugin_id, cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(has_panel(cx));
+        cx.refresh().unwrap();
     }
 
     #[gpui::test]
@@ -5729,6 +5735,15 @@ mod tests {
             agent_chat::init(None, cx);
             terminal_view::init(cx);
             image_viewer::init(cx);
+            diagnostics::init(cx);
+            debugger_tools::init(cx);
+            language_tools::init(cx);
+            onboarding::init(cx);
+            encoding_selector::init(cx);
+            language_selector::init(cx);
+            toolchain_selector::init(cx);
+            line_ending_selector::init(cx);
+            go_to_line::init(cx);
             tasks_ui::init(cx);
             project::debugger::breakpoint_store::BreakpointStore::init(
                 &app_state.client.clone().into(),

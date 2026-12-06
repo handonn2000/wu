@@ -1,5 +1,6 @@
 use db::kvp::Dismissable;
 use editor::Editor;
+use gpui::AppContext as _;
 use gpui::{Context, EventEmitter, Subscription};
 use i18n::t;
 use ui::{Banner, FluentBuilder as _, prelude::*};
@@ -25,9 +26,14 @@ impl BasedPyrightBanner {
             }
         });
         let dismissed = Self::dismissed(cx);
+        let have_basedpyright = workspace
+            .project()
+            .read(cx)
+            .language_server_statuses(cx)
+            .any(|(_, status)| status.name.0.as_ref() == "basedpyright");
         Self {
             dismissed,
-            have_basedpyright: false,
+            have_basedpyright,
             _subscriptions: [subscription],
         }
     }
@@ -98,4 +104,20 @@ impl ToolbarItemView for BasedPyrightBanner {
 
         ToolbarItemLocation::Hidden
     }
+}
+
+pub fn init(cx: &mut gpui::App) {
+    workspace_spi::activate_contributions(
+        "wu.language_onboarding.toolbar",
+        |effects, cx| {
+            workspace_spi::register_lazy_toolbar_item::<BasedPyrightBanner>(
+                effects,
+                cx,
+                18,
+                |_, _| true,
+                |workspace, _, cx| cx.new(|cx| BasedPyrightBanner::new(workspace, cx)),
+            );
+        },
+        cx,
+    );
 }

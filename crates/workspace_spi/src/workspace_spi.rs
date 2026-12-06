@@ -10,19 +10,71 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)
 )]
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    cell::RefCell, collections::BTreeMap, future::Future, path::PathBuf, pin::Pin, rc::Rc,
+    sync::Arc,
+};
 
 use anyhow::Result;
 use collections::HashSet;
-use gpui::{App, Entity, EntityId, SharedString, Task, TaskExt as _, Window, WindowHandle};
+use futures::{
+    FutureExt as _,
+    future::{LocalBoxFuture, Shared},
+};
+use gpui::{
+    App, AppContext as _, AsyncWindowContext, Context, Entity, EntityId, Global, SharedString,
+    Task, TaskExt as _, WeakEntity, Window, WindowHandle,
+};
 use language::LanguageRegistry;
 use ui::ContextMenu;
 use util::ResultExt as _;
 use workspace::{
-    AgentActivity, Item, ModalView, MultiWorkspace, Pane, PaneSearchBarContributor, SaveIntent,
-    Workspace, dock::Panel,
+    AgentActivity, Item, ItemHandle, ModalView, MultiWorkspace, Pane, PaneSearchBarContributor,
+    SaveIntent, StatusItemView, ToolbarItemView, Workspace, dock::Panel,
 };
-use wu_kernel::{EffectScope, PluginRegistry, SharedServiceKey};
+use wu_kernel::{
+    EffectScope, KernelError, Plugin, PluginContext, PluginId, PluginManifest, PluginRegistry,
+    SharedServiceKey,
+};
+
+struct ContributionPlugin {
+    id: &'static str,
+    register: fn(&mut EffectScope, &mut App),
+}
+
+impl Plugin for ContributionPlugin {
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest::new(
+            PluginId::new_static(self.id),
+            SharedString::new_static(self.id),
+        )
+    }
+
+    fn activate(&self, context: &mut PluginContext<'_>, cx: &mut App) -> Result<()> {
+        (self.register)(context.effects(), cx);
+        Ok(())
+    }
+}
+
+/// Activates a built-in feature's workspace contributions for the lifetime of its plugin.
+pub fn activate_contributions(
+    id: &'static str,
+    register: fn(&mut EffectScope, &mut App),
+    cx: &mut App,
+) {
+    let registry = wu_kernel::init(cx);
+    match registry.register(ContributionPlugin { id, register }) {
+        Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
+        Err(error) => {
+            log::error!("failed to register {id}: {error}");
+            return;
+        }
+    }
+    let plugin_id = PluginId::new_static(id);
+    if !registry.is_active(&plugin_id) {
+        registry.activate_plugin(&plugin_id, cx).log_err();
+    }
+}
 
 /// Shared service key for AI-assisted text generation (for example, commit message drafting).
 pub const TEXT_GENERATION_SERVICE: SharedServiceKey<dyn TextGenerationService> =
@@ -101,6 +153,415 @@ fn workspace_windows(cx: &App) -> Vec<WindowHandle<MultiWorkspace>> {
         .into_iter()
         .filter_map(|window| window.downcast::<MultiWorkspace>())
         .collect()
+}
+
+type PanelLoad = Pin<Box<dyn Future<Output = ()> + 'static>>;
+type PanelFactory = Rc<dyn Fn(WeakEntity<Workspace>, AsyncWindowContext) -> PanelLoad>;
+
+#[derive(Default)]
+struct PanelFactories {
+    next_id: usize,
+    factories: BTreeMap<usize, PanelFactory>,
+}
+
+struct PanelFactoryRegistry(Rc<RefCell<PanelFactories>>);
+
+impl Global for PanelFactoryRegistry {}
+
+type StatusFactory = Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
+
+#[derive(Default)]
+struct StatusFactories {
+    next_id: usize,
+    factories: BTreeMap<(i32, usize), StatusFactory>,
+}
+
+struct StatusFactoryRegistry(Rc<RefCell<StatusFactories>>);
+impl Global for StatusFactoryRegistry {}
+
+type ToolbarPredicate = Rc<dyn Fn(&dyn ItemHandle, &App) -> bool>;
+type ToolbarFactory =
+    Rc<dyn Fn(&Workspace, &Entity<Pane>, usize, &mut Window, &mut Context<Workspace>) -> bool>;
+
+#[derive(Clone)]
+struct ToolbarContribution {
+    priority: i32,
+    id: usize,
+    active: Rc<std::cell::Cell<bool>>,
+    matches: Option<ToolbarPredicate>,
+    build: ToolbarFactory,
+}
+
+#[derive(Default)]
+struct ToolbarFactories {
+    next_id: usize,
+    factories: BTreeMap<(i32, usize), ToolbarContribution>,
+}
+
+struct ToolbarFactoryRegistry(Rc<RefCell<ToolbarFactories>>);
+impl Global for ToolbarFactoryRegistry {}
+
+/// Registers a toolbar item created the first time a matching pane item becomes active.
+pub fn register_lazy_toolbar_item<T: ToolbarItemView>(
+    effects: &mut EffectScope,
+    cx: &mut App,
+    priority: i32,
+    matches: impl Fn(&dyn ItemHandle, &App) -> bool + 'static,
+    build: impl Fn(&Workspace, &mut Window, &mut Context<Workspace>) -> Entity<T> + 'static,
+) {
+    register_toolbar_item(
+        effects,
+        cx,
+        priority,
+        Some(Rc::new(matches)),
+        move |workspace, _, window, cx| Some(build(workspace, window, cx)),
+    );
+}
+
+/// Registers a toolbar item created as each pane is initialized.
+pub fn register_eager_toolbar_item<T: ToolbarItemView>(
+    effects: &mut EffectScope,
+    cx: &mut App,
+    priority: i32,
+    build: impl Fn(&Workspace, &Entity<Pane>, &mut Window, &mut Context<Workspace>) -> Option<Entity<T>>
+    + 'static,
+) {
+    register_toolbar_item(effects, cx, priority, None, build);
+}
+
+fn register_toolbar_item<T: ToolbarItemView>(
+    effects: &mut EffectScope,
+    cx: &mut App,
+    priority: i32,
+    matches: Option<ToolbarPredicate>,
+    build: impl Fn(&Workspace, &Entity<Pane>, &mut Window, &mut Context<Workspace>) -> Option<Entity<T>>
+    + 'static,
+) {
+    let registry = if let Some(registry) = cx.try_global::<ToolbarFactoryRegistry>() {
+        registry.0.clone()
+    } else {
+        let registry = Rc::new(RefCell::new(ToolbarFactories::default()));
+        cx.set_global(ToolbarFactoryRegistry(registry.clone()));
+        registry
+    };
+    let active = Rc::new(std::cell::Cell::new(true));
+    let key = {
+        let mut registry = registry.borrow_mut();
+        let id = registry.next_id;
+        registry.next_id += 1;
+        let contribution = ToolbarContribution {
+            priority,
+            id,
+            active: active.clone(),
+            matches,
+            build: Rc::new(move |workspace, pane, position, window, cx| {
+                let Some(item) = build(workspace, pane, window, cx) else {
+                    return false;
+                };
+                let toolbar = pane.read(cx).toolbar().clone();
+                toolbar.update(cx, |toolbar, cx| {
+                    toolbar.insert_item(position, item, window, cx)
+                });
+                true
+            }),
+        };
+        let key = (priority, id);
+        registry.factories.insert(key, contribution);
+        key
+    };
+    effects.effect(move |cx| {
+        active.set(false);
+        registry.borrow_mut().factories.remove(&key);
+        for window in workspace_windows(cx) {
+            window
+                .update(cx, |multi_workspace, _, cx| {
+                    for workspace in multi_workspace.workspaces() {
+                        let panes = workspace.read(cx).panes().to_vec();
+                        for pane in panes {
+                            let toolbar = pane.read(cx).toolbar().clone();
+                            toolbar.update(cx, |toolbar, cx| toolbar.remove_item::<T>(cx));
+                        }
+                    }
+                })
+                .log_err();
+        }
+    });
+}
+
+fn refresh_toolbar(
+    workspace: &Workspace,
+    pane: &Entity<Pane>,
+    installed: &mut Vec<ToolbarContribution>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    installed.retain(|contribution| contribution.active.get());
+    let item = pane.read(cx).active_item();
+    let factories: Vec<_> = cx
+        .try_global::<ToolbarFactoryRegistry>()
+        .map(|registry| registry.0.borrow().factories.values().cloned().collect())
+        .unwrap_or_default();
+    for contribution in factories {
+        if installed
+            .iter()
+            .any(|current| current.id == contribution.id)
+            || contribution
+                .matches
+                .as_ref()
+                .is_some_and(|matches| !item.as_deref().is_some_and(|item| matches(item, cx)))
+        {
+            continue;
+        }
+        let position = installed
+            .iter()
+            .filter(|current| {
+                (current.priority, current.id) < (contribution.priority, contribution.id)
+            })
+            .count();
+        if (contribution.build)(workspace, pane, position, window, cx) {
+            installed.push(contribution);
+        }
+    }
+}
+
+/// Initializes a center pane's contributions and watches for item changes.
+pub fn initialize_lazy_toolbar(
+    workspace: &Workspace,
+    pane: &Entity<Pane>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let installed = Rc::new(RefCell::new(Vec::new()));
+    refresh_toolbar(workspace, pane, &mut installed.borrow_mut(), window, cx);
+    cx.subscribe_in(pane, window, {
+        let installed = installed.clone();
+        move |workspace, pane, event, window, cx| {
+            if matches!(event, workspace::pane::Event::ActivateItem { .. }) {
+                refresh_toolbar(workspace, pane, &mut installed.borrow_mut(), window, cx);
+            }
+        }
+    })
+    .detach();
+    let workspace_handle = cx.entity();
+    let pane = pane.downgrade();
+    cx.subscribe_in(
+        &workspace_handle,
+        window,
+        move |workspace, _, event, window, cx| {
+            if matches!(event, workspace::Event::ActiveItemChanged)
+                && let Some(pane) = pane.upgrade()
+                && pane == *workspace.active_pane()
+            {
+                refresh_toolbar(workspace, &pane, &mut installed.borrow_mut(), window, cx);
+            }
+        },
+    )
+    .detach();
+}
+
+#[derive(Clone, Copy)]
+pub enum StatusSide {
+    Left,
+    Right,
+}
+
+pub fn register_core_status_items(cx: &mut App) {
+    activate_contributions(
+        "wu.workspace.status",
+        |effects, cx| {
+            register_status_item(effects, cx, 20, StatusSide::Left, |_, _, cx| {
+                cx.new(|_| workspace::active_file_name::ActiveFileName::new())
+            });
+        },
+        cx,
+    );
+}
+
+/// Registers an ordered status item and removes its instances when the scope ends.
+pub fn register_status_item<T: StatusItemView>(
+    effects: &mut EffectScope,
+    cx: &mut App,
+    priority: i32,
+    side: StatusSide,
+    build: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> Entity<T> + 'static,
+) {
+    let registry = if let Some(registry) = cx.try_global::<StatusFactoryRegistry>() {
+        registry.0.clone()
+    } else {
+        let registry = Rc::new(RefCell::new(StatusFactories::default()));
+        cx.set_global(StatusFactoryRegistry(registry.clone()));
+        registry
+    };
+    let factory: StatusFactory = Rc::new(move |workspace, window, cx| {
+        let item = build(workspace, window, cx);
+        workspace.status_bar().update(cx, |status, cx| match side {
+            StatusSide::Left => status.add_left_item(item, window, cx),
+            StatusSide::Right => status.add_right_item(item, window, cx),
+        });
+    });
+    let key = {
+        let mut registry = registry.borrow_mut();
+        let key = (priority, registry.next_id);
+        registry.next_id += 1;
+        registry.factories.insert(key, factory);
+        key
+    };
+    effects.effect(move |cx| {
+        registry.borrow_mut().factories.remove(&key);
+        for window in workspace_windows(cx) {
+            window
+                .update(cx, |multi_workspace, _, cx| {
+                    for workspace in multi_workspace.workspaces() {
+                        let status_bar = workspace.read(cx).status_bar().clone();
+                        status_bar.update(cx, |status, cx| {
+                            if let Some(position) = status.position_of_item::<T>() {
+                                status.remove_item_at(position, cx);
+                            }
+                        });
+                    }
+                })
+                .log_err();
+        }
+    });
+}
+
+pub fn initialize_status_items(
+    workspace: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let factories: Vec<_> = cx
+        .try_global::<StatusFactoryRegistry>()
+        .map(|registry| registry.0.borrow().factories.values().cloned().collect())
+        .unwrap_or_default();
+    for factory in factories {
+        factory(workspace, window, cx);
+    }
+}
+
+/// Registers a dock panel loader for subsequently created workspaces.
+/// The panel is closed and its loader removed when the effect scope is disposed.
+pub fn register_panel<P, F, Fut>(effects: &mut EffectScope, cx: &mut App, load: F)
+where
+    P: Panel,
+    F: Fn(WeakEntity<Workspace>, AsyncWindowContext) -> Fut + 'static,
+    Fut: Future<Output = Result<Entity<P>>> + 'static,
+{
+    let registry = if let Some(registry) = cx.try_global::<PanelFactoryRegistry>() {
+        registry.0.clone()
+    } else {
+        let registry = Rc::new(RefCell::new(PanelFactories::default()));
+        cx.set_global(PanelFactoryRegistry(registry.clone()));
+        registry
+    };
+    let active = Rc::new(std::cell::Cell::new(true));
+    let loading: Rc<
+        RefCell<std::collections::HashMap<EntityId, Shared<LocalBoxFuture<'static, ()>>>>,
+    > = Rc::new(RefCell::new(std::collections::HashMap::new()));
+    let factory: PanelFactory = Rc::new({
+        let active = active.clone();
+        let loading = loading.clone();
+        move |workspace, mut cx| {
+            let workspace_id = workspace.entity_id();
+            if !active.get() {
+                return Box::pin(async {});
+            }
+            if let Some(future) = loading.borrow().get(&workspace_id).cloned() {
+                return Box::pin(future);
+            }
+            let future = load(workspace.clone(), cx.clone());
+            let active = active.clone();
+            let weak_loading = Rc::downgrade(&loading);
+            let future = async move {
+                if let Some(panel) = future.await.log_err() {
+                    if active.get() {
+                        workspace
+                            .update_in(&mut cx, |workspace, window, cx| {
+                                workspace.add_panel(panel, window, cx);
+                            })
+                            .log_err();
+                    }
+                }
+                if let Some(loading) = weak_loading.upgrade() {
+                    loading.borrow_mut().remove(&workspace_id);
+                }
+            }
+            .boxed_local()
+            .shared();
+            loading.borrow_mut().insert(workspace_id, future.clone());
+            Box::pin(future)
+        }
+    });
+    let id = {
+        let mut registry = registry.borrow_mut();
+        let id = registry.next_id;
+        registry.next_id += 1;
+        registry.factories.insert(id, factory.clone());
+        id
+    };
+    cx.defer({
+        let active = active.clone();
+        move |cx| {
+            if !active.get() {
+                return;
+            }
+            for window in workspace_windows(cx) {
+                window
+                    .update(cx, |multi_workspace, window, cx| {
+                        let workspaces: Vec<_> = multi_workspace.workspaces().cloned().collect();
+                        for workspace in workspaces {
+                            if workspace.read(cx).panel::<P>(cx).is_some() {
+                                continue;
+                            }
+                            workspace.update(cx, |_, cx| {
+                                let factory = factory.clone();
+                                cx.spawn_in(window, async move |workspace, cx| {
+                                    factory(workspace, cx.clone()).await;
+                                })
+                                .detach();
+                            });
+                        }
+                    })
+                    .log_err();
+            }
+        }
+    });
+    effects.effect(move |cx| {
+        active.set(false);
+        registry.borrow_mut().factories.remove(&id);
+        for window in workspace_windows(cx) {
+            window
+                .update(cx, |multi_workspace, window, cx| {
+                    let workspaces: Vec<_> = multi_workspace.workspaces().cloned().collect();
+                    for workspace in workspaces {
+                        workspace.update(cx, |workspace, cx| {
+                            if let Some(panel) = workspace.panel::<P>(cx) {
+                                workspace.remove_panel(&panel, window, cx);
+                            }
+                        });
+                    }
+                })
+                .log_err();
+        }
+    });
+}
+
+/// Loads registered panels concurrently, then completes dock restoration.
+pub fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<Result<()>> {
+    let factories: Vec<_> = cx
+        .try_global::<PanelFactoryRegistry>()
+        .map(|registry| registry.0.borrow().factories.values().cloned().collect())
+        .unwrap_or_default();
+    cx.spawn_in(window, async move |workspace, cx| {
+        futures::future::join_all(
+            factories
+                .into_iter()
+                .map(|factory| factory(workspace.clone(), cx.clone())),
+        )
+        .await;
+        workspace.update(cx, |workspace, cx| workspace.finish_dock_restoration(cx))?;
+        Ok(())
+    })
 }
 
 /// Ensures active modals of type `M` across all workspace windows are dismissed when `effects`
@@ -186,6 +647,49 @@ mod tests {
     use gpui::TestAppContext;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use wu_kernel::{Plugin, PluginContext, PluginId, PluginManifest, verify_plugin_reversibility};
+
+    #[gpui::test]
+    fn panel_registrations_are_removed_with_their_effect_scopes(cx: &mut TestAppContext) {
+        let mut first = EffectScope::default();
+        let mut second = EffectScope::default();
+        cx.update(|cx| {
+            register_panel::<workspace::dock::test::TestPanel, _, _>(
+                &mut first,
+                cx,
+                |_, _| async { Err(anyhow::anyhow!("unused test loader")) },
+            );
+            register_panel::<workspace::dock::test::TestPanel, _, _>(
+                &mut second,
+                cx,
+                |_, _| async { Err(anyhow::anyhow!("unused test loader")) },
+            );
+            assert_eq!(
+                cx.global::<PanelFactoryRegistry>()
+                    .0
+                    .borrow()
+                    .factories
+                    .len(),
+                2
+            );
+            first.dispose(cx);
+            assert_eq!(
+                cx.global::<PanelFactoryRegistry>()
+                    .0
+                    .borrow()
+                    .factories
+                    .len(),
+                1
+            );
+            second.dispose(cx);
+            assert!(
+                cx.global::<PanelFactoryRegistry>()
+                    .0
+                    .borrow()
+                    .factories
+                    .is_empty()
+            );
+        });
+    }
 
     struct QuitGuardPlugin {
         id: &'static str,

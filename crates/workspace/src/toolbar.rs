@@ -246,6 +246,18 @@ impl Toolbar {
     where
         T: 'static + ToolbarItemView,
     {
+        self.insert_item(self.items.len(), item, window, cx);
+    }
+
+    pub fn insert_item<T>(
+        &mut self,
+        position: usize,
+        item: Entity<T>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) where
+        T: 'static + ToolbarItemView,
+    {
         let location = item.set_active_pane_item(self.active_item.as_deref(), window, cx);
         cx.subscribe(&item, |this, item, event, cx| {
             if let Some((_, current_location)) = this
@@ -264,7 +276,14 @@ impl Toolbar {
             }
         })
         .detach();
-        self.items.push((Box::new(item), location));
+        self.items
+            .insert(position.min(self.items.len()), (Box::new(item), location));
+        cx.notify();
+    }
+
+    pub fn remove_item<T: ToolbarItemView>(&mut self, cx: &mut Context<Self>) {
+        self.items
+            .retain(|(item, _)| item.to_any().downcast::<T>().is_err());
         cx.notify();
     }
 
@@ -300,6 +319,11 @@ impl Toolbar {
         self.items
             .iter()
             .find_map(|(item, _)| item.to_any().downcast().ok())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn item_count(&self) -> usize {
+        self.items.len()
     }
 
     pub fn hidden(&self) -> bool {

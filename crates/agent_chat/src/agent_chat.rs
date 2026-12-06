@@ -164,6 +164,8 @@ impl Plugin for AgentChatPlugin {
             &workspace_spi::TEXT_GENERATION_SERVICE,
             Arc::new(AgentChatTextGeneration),
         )?;
+        workspace_spi::register_panel(plugin_context.effects(), cx, AgentPanel::load);
+        workspace_spi::register_panel(plugin_context.effects(), cx, ChatPanel::load);
         workspace_spi::register_quit_guard(plugin_context.effects(), cx, session::quit_warning);
         workspace_spi::register_agent_activity_provider(
             plugin_context.effects(),

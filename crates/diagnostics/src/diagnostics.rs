@@ -1,3 +1,4 @@
+use gpui::AppContext as _;
 pub mod items;
 mod toolbar_controls;
 
@@ -68,6 +69,37 @@ pub(crate) struct IncludeWarnings(bool);
 impl Global for IncludeWarnings {}
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.diagnostics.toolbar",
+        |effects, cx| {
+            workspace_spi::register_lazy_toolbar_item::<ToolbarControls>(
+                effects,
+                cx,
+                6,
+                |item, _| {
+                    item.downcast::<ProjectDiagnosticsEditor>().is_some()
+                        || item.downcast::<BufferDiagnosticsEditor>().is_some()
+                },
+                |_, _, cx| cx.new(|_| ToolbarControls::new()),
+            );
+        },
+        cx,
+    );
+    workspace_spi::activate_contributions(
+        "wu.diagnostics.status",
+        |effects, cx| {
+            workspace_spi::register_status_item(
+                effects,
+                cx,
+                10,
+                workspace_spi::StatusSide::Left,
+                |workspace, _window, cx| {
+                    cx.new(|cx| items::DiagnosticIndicator::new(workspace, cx))
+                },
+            );
+        },
+        cx,
+    );
     editor::set_diagnostic_renderer(diagnostic_renderer::DiagnosticRenderer {}, cx);
     cx.observe_new(ProjectDiagnosticsEditor::register).detach();
     cx.observe_new(BufferDiagnosticsEditor::register).detach();

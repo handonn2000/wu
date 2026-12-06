@@ -1,3 +1,4 @@
+use gpui::AppContext as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -113,4 +114,20 @@ pub fn open_file_history(
         return;
     };
     opener(workspace, path, window, cx);
+}
+
+pub fn init_toolbar_contributions(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.git_ui_core.toolbar",
+        |effects, cx| {
+            workspace_spi::register_lazy_toolbar_item::<file_diff_view::FileDiffStyleToolbar>(
+                effects,
+                cx,
+                2,
+                |item, cx| item.act_as::<file_diff_view::FileDiffView>(cx).is_some(),
+                |_workspace, _window, cx| cx.new(file_diff_view::FileDiffStyleToolbar::new),
+            );
+        },
+        cx,
+    );
 }

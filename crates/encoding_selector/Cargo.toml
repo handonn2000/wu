@@ -13,6 +13,7 @@ path = "src/encoding_selector.rs"
 doctest = false
 
 [dependencies]
+workspace_spi.workspace = true
 editor.workspace = true
 encoding_rs.workspace = true
 fuzzy.workspace = true

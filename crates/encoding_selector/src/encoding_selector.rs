@@ -25,6 +25,19 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.encoding_selector.status",
+        |effects, cx| {
+            workspace_spi::register_status_item(
+                effects,
+                cx,
+                50,
+                workspace_spi::StatusSide::Right,
+                |workspace, _window, cx| cx.new(|_| ActiveBufferEncoding::new(workspace)),
+            );
+        },
+        cx,
+    );
     cx.observe_new(EncodingSelector::register).detach();
 }
 

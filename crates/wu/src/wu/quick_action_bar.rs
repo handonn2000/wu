@@ -9,9 +9,9 @@ use editor::actions::{
 use editor::code_context_menus::{CodeContextMenu, ContextMenuOrigin};
 use editor::{Editor, EditorSettings};
 use gpui::{
-    Action, Anchor, AnchoredPositionMode, ClickEvent, Context, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement, ParentElement, Render, Styled, Subscription,
-    WeakEntity, Window, anchored, deferred, point,
+    Action, Anchor, AnchoredPositionMode, AppContext as _, ClickEvent, Context, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, InteractiveElement, ParentElement, Render, Styled,
+    Subscription, WeakEntity, Window, anchored, deferred, point,
 };
 use i18n::t;
 use project::project_settings::{DiagnosticSeverity, ProjectSettings};
@@ -28,6 +28,20 @@ use workspace::{
 use wu_actions::outline::ToggleOutline;
 
 const MAX_CODE_ACTION_MENU_LINES: u32 = 16;
+
+pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.quick_action.toolbar",
+        |effects, cx| {
+            workspace_spi::register_eager_toolbar_item(effects, cx, 5, |workspace, pane, _, cx| {
+                let toolbar = pane.read(cx).toolbar().clone();
+                let search_bar = toolbar.read(cx).item_of_type::<BufferSearchBar>()?;
+                Some(cx.new(|cx| QuickActionBar::new(search_bar, workspace, cx)))
+            });
+        },
+        cx,
+    );
+}
 
 pub struct QuickActionBar {
     _inlay_hints_enabled_subscription: Option<Subscription>,

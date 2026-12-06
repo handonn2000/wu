@@ -41,7 +41,7 @@ enum View {
     InitializationSequence,
 }
 
-struct DapLogView {
+pub(crate) struct DapLogView {
     editor: Entity<Editor>,
     focus_handle: FocusHandle,
     log_store: Entity<LogStore>,

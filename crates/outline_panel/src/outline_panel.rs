@@ -1003,6 +1003,13 @@ struct SerializedOutlinePanel {
 }
 
 pub fn init(cx: &mut App) {
+    workspace_spi::activate_contributions(
+        "wu.outline_panel.panels",
+        |effects, cx| {
+            workspace_spi::register_panel(effects, cx, OutlinePanel::load);
+        },
+        cx,
+    );
     cx.observe_new(|workspace: &mut Workspace, _, _| {
         workspace.register_action(|workspace, _: &ToggleFocus, window, cx| {
             workspace.toggle_panel_focus::<OutlinePanel>(window, cx);

@@ -57,6 +57,7 @@ path = "src/visual_test_runner.rs"
 required-features = ["visual-tests"]
 
 [dependencies]
+workspace_spi.workspace = true
 activity_indicator.workspace = true
 agent_chat.workspace = true
 anyhow.workspace = true
