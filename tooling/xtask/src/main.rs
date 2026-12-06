@@ -13,6 +13,8 @@ struct Args {
 
 #[derive(Subcommand)]
 enum CliCommand {
+    /// Checks workspace crate ring boundaries and plugin effect hygiene.
+    CheckRings(tasks::check_rings::CheckRingsArgs),
     /// Runs `cargo clippy`.
     Clippy(tasks::clippy::ClippyArgs),
     Licenses(tasks::licenses::LicensesArgs),
@@ -34,6 +36,7 @@ fn main() -> Result<()> {
     let args = Args::parse();
 
     match args.command {
+        CliCommand::CheckRings(args) => tasks::check_rings::run_check_rings(args),
         CliCommand::Clippy(args) => tasks::clippy::run_clippy(args),
         CliCommand::Licenses(args) => tasks::licenses::run_licenses(args),
         CliCommand::PackageConformity(args) => {

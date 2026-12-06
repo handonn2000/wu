@@ -1,0 +1,28 @@
+[package]
+name = "wu_kernel"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/wu_kernel.rs"
+doctest = false
+
+[features]
+default = []
+test-support = ["gpui/test-support"]
+
+[dependencies]
+anyhow.workspace = true
+collections.workspace = true
+gpui.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+util.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

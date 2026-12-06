@@ -187,6 +187,7 @@ watch.workspace = true
 workspace.workspace = true
 wu_actions.workspace = true
 wu_env_vars.workspace = true
+wu_kernel.workspace = true
 zlog.workspace = true
 zlog_settings.workspace = true
 ztracing.workspace = true

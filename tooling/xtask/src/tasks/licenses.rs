@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use clap::Parser;
 
-use crate::workspace::load_workspace;
+use crate::workspace::load_workspace_packages;
 
 #[derive(Parser)]
 pub struct LicensesArgs {}
@@ -11,7 +11,7 @@ pub struct LicensesArgs {}
 pub fn run_licenses(_args: LicensesArgs) -> Result<()> {
     const LICENSE_FILES: &[&str] = &["LICENSE-APACHE", "LICENSE-GPL"];
 
-    let workspace = load_workspace()?;
+    let workspace = load_workspace_packages()?;
 
     for package in workspace.workspace_packages() {
         let crate_dir = package

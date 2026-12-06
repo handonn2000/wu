@@ -1,3 +1,4 @@
+pub mod check_rings;
 pub mod clippy;
 pub mod licenses;
 pub mod package_conformity;

@@ -15901,6 +15901,7 @@ dependencies = [
  "workspace",
  "wu_actions",
  "wu_env_vars",
+ "wu_kernel",
  "zed-reqwest",
  "zlog",
  "zlog_settings",
@@ -15922,6 +15923,18 @@ name = "wu_env_vars"
 version = "0.1.0"
 dependencies = [
  "env_var",
+]
+
+[[package]]
+name = "wu_kernel"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "collections",
+ "gpui",
+ "parking_lot",
+ "thiserror 2.0.17",
+ "util",
 ]
 
 [[package]]

@@ -6,13 +6,13 @@ use anyhow::{Context as _, Result};
 use cargo_toml::{Dependency, Manifest};
 use clap::Parser;
 
-use crate::workspace::load_workspace;
+use crate::workspace::load_workspace_packages;
 
 #[derive(Parser)]
 pub struct PackageConformityArgs {}
 
 pub fn run_package_conformity(_args: PackageConformityArgs) -> Result<()> {
-    let workspace = load_workspace()?;
+    let workspace = load_workspace_packages()?;
 
     let mut non_workspace_dependencies = BTreeMap::new();
 

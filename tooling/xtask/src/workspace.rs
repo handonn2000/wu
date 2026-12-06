@@ -1,11 +1,20 @@
 use anyhow::{Context as _, Result};
 use cargo_metadata::{Metadata, MetadataCommand};
 
-/// Returns the Cargo workspace.
+/// Returns the Cargo workspace including resolved external dependencies.
 pub fn load_workspace() -> Result<Metadata> {
     MetadataCommand::new()
         .exec()
         .context("failed to load cargo metadata")
+}
+
+/// Returns only the workspace package manifests and their declared dependencies without resolving
+/// or fetching external registry crates.
+pub fn load_workspace_packages() -> Result<Metadata> {
+    MetadataCommand::new()
+        .no_deps()
+        .exec()
+        .context("failed to load workspace cargo metadata")
 }
 
 #[cfg(test)]
@@ -14,7 +23,7 @@ mod tests {
 
     use cargo_metadata::DependencyKind;
 
-    use super::load_workspace;
+    use super::load_workspace_packages;
 
     /// Crates that must not depend on each other, directly or transitively:
     /// such edges chain large UI crates one after another and serialize the
@@ -37,7 +46,7 @@ mod tests {
 
     #[test]
     fn no_forbidden_dependencies_between_feature_crates() {
-        let workspace = load_workspace().expect("failed to load cargo metadata");
+        let workspace = load_workspace_packages().expect("failed to load cargo metadata");
         let packages = workspace.workspace_packages();
         let member_names = packages
             .iter()
