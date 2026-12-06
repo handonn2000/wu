@@ -1,5 +1,5 @@
 use crate::{
-    AgentChatSettings, AgentKind, MoveChatToPanel, MoveChatToTab, ToggleChatPanel,
+    AgentChatSettings, AgentProfileId, MoveChatToPanel, MoveChatToTab, ToggleChatPanel,
     agent_panel::{agent_chat_enabled, create_session, store_for},
     chat_view::ChatView,
     session::{AgentSession, AgentStore},
@@ -217,15 +217,15 @@ pub(crate) fn move_chat_to_tab(
 
 fn new_chat_in_panel(
     workspace: &mut Workspace,
-    kind: AgentKind,
+    kind: AgentProfileId,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
-    let Some(session) = create_session(workspace, kind, cx) else {
+    let Some(session) = create_session(workspace, kind.clone(), cx) else {
         return;
     };
     let store = store_for(workspace, cx);
-    store.update(cx, |store, cx| store.update_agent_if_due(kind, cx));
+    store.update(cx, |store, cx| store.update_agent_if_due(&kind, cx));
     let project = workspace.project().clone();
     let weak_workspace = cx.entity().downgrade();
     let view = cx.new(|cx| ChatView::new(session, store, project, weak_workspace, window, cx));
@@ -261,11 +261,14 @@ fn new_chat_menu(workspace: WeakEntity<Workspace>) -> impl IntoElement {
         .anchor(gpui::Anchor::TopLeft)
         .menu(move |window, cx| {
             let workspace = workspace.clone();
-            let agents = AgentChatSettings::get_global(cx).agents().to_vec();
+            let registry = agent_spi::agent_registry(cx);
+            let agents = AgentChatSettings::get_global(cx).visible_agents(cx);
             Some(ContextMenu::build(window, cx, move |menu, _, _| {
                 agents.into_iter().fold(menu, |menu, kind| {
                     let workspace = workspace.clone();
-                    menu.entry(kind.label(), None, move |window, cx| {
+                    let label = registry.display_name(&kind);
+                    menu.entry(label, None, move |window, cx| {
+                        let kind = kind.clone();
                         workspace
                             .update(cx, |workspace, cx| {
                                 new_chat_in_panel(workspace, kind, window, cx)
@@ -538,8 +541,8 @@ impl ChatPanel {
         if shown_in_tab || chat_in_pane(&self.pane, &session, cx).is_some() {
             return;
         }
-        let kind = session.read(cx).kind();
-        store.update(cx, |store, cx| store.update_agent_if_due(kind, cx));
+        let kind = session.read(cx).kind().clone();
+        store.update(cx, |store, cx| store.update_agent_if_due(&kind, cx));
         let project = center.read(cx).project().clone();
         let workspace = self.workspace.clone();
         let view =
@@ -784,7 +787,11 @@ mod tests {
 
     fn new_session(setup: &Setup, cx: &mut VisualTestContext) -> Entity<AgentSession> {
         setup.store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, setup.directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                setup.directory.path().to_path_buf(),
+                cx,
+            )
         })
     }
 

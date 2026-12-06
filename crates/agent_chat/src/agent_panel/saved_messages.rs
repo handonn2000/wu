@@ -132,7 +132,7 @@ impl AgentPanel {
         let subline = colors.text_muted.opacity(0.7);
         let group = SharedString::from(format!("agent-saved-{position}"));
         let author = if message.from_agent {
-            SharedString::new_static(chat.kind.label())
+            agent_spi::agent_registry(cx).display_name(&chat.kind)
         } else {
             t!("You")
         };

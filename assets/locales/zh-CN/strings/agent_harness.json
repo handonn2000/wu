@@ -7,6 +7,7 @@
   "Access {paths} outside the project?": "要访问项目之外的 {paths} 吗？",
   "Agent": "智能体",
   "Agent control: {tool}": "智能体控制：{tool}",
+  "Agent profile is unavailable: {profile}": "智能体配置不可用：{profile}",
   "Allow": "允许",
   "Allow for this chat": "在此对话中允许",
   "Allow {permission} for {paths}?": "要对 {paths} 允许 {permission} 吗？",

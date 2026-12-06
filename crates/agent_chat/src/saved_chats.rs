@@ -14,7 +14,7 @@ use util::ResultExt as _;
 use workspace::{ModalView, Toast, Workspace, notifications::NotificationId};
 
 use crate::{
-    AgentChatSettings, AgentKind,
+    AgentChatSettings, AgentProfileId,
     agent_panel::{chat_roots, format_time_ago, open_chat, store_for},
     model_picker::agent_icon,
     session::AgentStore,
@@ -53,7 +53,8 @@ impl SavedChatPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let agents = AgentChatSettings::get_global(cx).agents().to_vec();
+        let agents = AgentChatSettings::get_global(cx).visible_agents(cx);
+        let registry = agent_spi::agent_registry(cx);
         let delegate = SavedChatDelegate {
             modal: cx.entity().downgrade(),
             workspace,
@@ -70,11 +71,13 @@ impl SavedChatPicker {
         let picker = cx.new(|cx| {
             let mut picker = Picker::uniform_list(delegate, window, cx);
             for root in roots {
-                for kind in agents.iter().copied() {
+                for kind in &agents {
                     let listing = store.update(cx, |store, cx| {
                         store.external_sessions(kind, root.clone(), cx)
                     });
                     let root = root.clone();
+                    let label = registry.display_name(kind);
+                    let kind = kind.clone();
                     let load = cx.spawn_in(window, async move |picker, cx| {
                         let result = listing.await;
                         picker
@@ -85,7 +88,7 @@ impl SavedChatPicker {
                                     Ok(sessions) => {
                                         delegate.chats.extend(sessions.into_iter().map(
                                             |session| SavedChat {
-                                                kind,
+                                                kind: kind.clone(),
                                                 root: root.clone(),
                                                 session,
                                             },
@@ -95,10 +98,7 @@ impl SavedChatPicker {
                                         });
                                     }
                                     Err(error) => {
-                                        log::info!(
-                                            "{} saved chats unavailable: {error:#}",
-                                            kind.label()
-                                        )
+                                        log::info!("{label} saved chats unavailable: {error:#}")
                                     }
                                 }
                                 picker.refresh(window, cx);
@@ -131,7 +131,7 @@ impl ModalView for SavedChatPicker {}
 
 #[derive(Clone)]
 struct SavedChat {
-    kind: AgentKind,
+    kind: AgentProfileId,
     root: PathBuf,
     session: ExternalSession,
 }
@@ -272,7 +272,7 @@ impl PickerDelegate for SavedChatDelegate {
         index: usize,
         selected: bool,
         _: &mut Window,
-        _: &mut Context<Picker<Self>>,
+        cx: &mut Context<Picker<Self>>,
     ) -> Option<Self::ListItem> {
         let chat = self.chats.get(*self.matches.get(index)?)?;
         let folder = self
@@ -285,7 +285,7 @@ impl PickerDelegate for SavedChatDelegate {
                 .inset(true)
                 .spacing(ListItemSpacing::Sparse)
                 .toggle_state(selected)
-                .start_slot(agent_icon(chat.kind).size(IconSize::Small))
+                .start_slot(agent_icon(&chat.kind, cx).size(IconSize::Small))
                 .child(
                     h_flex()
                         .gap_2()

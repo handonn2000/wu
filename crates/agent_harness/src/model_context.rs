@@ -1,41 +1,29 @@
 //! Credential bytes are hashed locally and never included in diagnostics or disk catalogs.
-use crate::HarnessId;
 use crate::{HarnessError, ModelContext};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn root(variable: &str, fallback: PathBuf) -> PathBuf {
     std::env::var_os(variable)
-        .filter(|v| !v.is_empty())
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or(fallback)
 }
 
-pub(crate) fn context(
-    id: HarnessId,
+pub(crate) struct ModelContextSpec<'a> {
+    pub files: &'a [PathBuf],
+    pub env_prefixes: &'a [&'a str],
+    pub ignore_schema_only_json: bool,
+}
+
+pub(crate) fn compute(
     binary: &Path,
-    extra: &[PathBuf],
+    spec: ModelContextSpec<'_>,
 ) -> Result<ModelContext, HarnessError> {
-    let home = crate::executable::home_or_current_dir();
-    let files = match id {
-        HarnessId::Codex => vec![root("CODEX_HOME", home.join(".codex")).join("auth.json")],
-        HarnessId::ClaudeCode => {
-            let root = root("CLAUDE_CONFIG_DIR", home.join(".claude"));
-            vec![root.join("settings.json"), root.join(".credentials.json")]
-        }
-        HarnessId::Opencode => opencode_files(&home),
-        HarnessId::Antigravity => {
-            let root = home.join(".gemini");
-            vec![
-                root.join("config").join("config.json"),
-                root.join("antigravity-cli").join("installation_id"),
-            ]
-        }
-    };
     let binary = binary
         .canonicalize()
         .unwrap_or_else(|_| binary.to_path_buf());
-    let version = crate::executable::binary_version(&binary).map(|v| v.to_string());
+    let version = crate::executable::binary_version(&binary).map(|version| version.to_string());
     let mut hash = Sha256::new();
     field(&mut hash, binary.as_os_str().as_encoded_bytes());
     field(
@@ -49,20 +37,14 @@ pub(crate) fn context(
             format!("{:?}:{}", metadata.modified().ok(), metadata.len()).as_bytes(),
         );
     }
-    if id == HarnessId::Opencode {
-        hash_opencode_files(&mut hash, files.iter().chain(extra));
+    if spec.ignore_schema_only_json {
+        hash_opencode_files(&mut hash, spec.files.iter());
     } else {
-        hash_files(&mut hash, files.iter().chain(extra))?;
+        hash_files(&mut hash, spec.files.iter())?;
     }
-    let prefixes: &[&str] = match id {
-        HarnessId::Codex => &["CODEX_", "OPENAI_"],
-        HarnessId::ClaudeCode => &["CLAUDE_", "ANTHROPIC_", "AWS_"],
-        HarnessId::Opencode => &["OPENCODE_", "OPENAI_", "ANTHROPIC_", "GOOGLE_"],
-        HarnessId::Antigravity => &["AGY_", "GEMINI_", "GOOGLE_"],
-    };
     let mut env: Vec<_> = std::env::vars_os()
         .filter(|(key, _)| {
-            prefixes
+            spec.env_prefixes
                 .iter()
                 .any(|prefix| key.to_string_lossy().starts_with(prefix))
         })
@@ -80,7 +62,7 @@ pub(crate) fn context(
 }
 
 /// The files that shape opencode's discovery run, which boots in Wu's scratch folder.
-fn opencode_files(home: &Path) -> Vec<PathBuf> {
+pub(crate) fn opencode_files(home: &Path) -> Vec<PathBuf> {
     let data = root("XDG_DATA_HOME", home.join(".local").join("share"));
     let config = root("XDG_CONFIG_HOME", home.join(".config")).join("opencode");
     let mut files = vec![
@@ -146,6 +128,7 @@ fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_le_bytes());
     hash.update(bytes);
 }
+
 fn hash_files<'a>(
     hash: &mut Sha256,
     files: impl Iterator<Item = &'a PathBuf>,
@@ -157,19 +140,29 @@ fn hash_files<'a>(
                 hash.update([1]);
                 field(hash, &bytes);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => hash.update([0]),
-            Err(e) => return Err(e.into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => hash.update([0]),
+            Err(error) => return Err(error.into()),
         }
     }
     Ok(())
 }
 
-impl ModelContext {
-    pub(crate) fn key(&self) -> [u8; 32] {
+pub(crate) trait ModelContextExt {
+    fn key(&self) -> [u8; 32];
+    fn log(&self);
+}
+
+impl ModelContextExt for ModelContext {
+    fn key(&self) -> [u8; 32] {
         Sha256::digest(self.hash.as_bytes()).into()
     }
-    pub(crate) fn log(&self) {
-        tracing::info!(binary_path = %self.binary_path.display(), binary_version = self.binary_version.as_deref().unwrap_or("unknown"), "Model discovery binary");
+
+    fn log(&self) {
+        tracing::info!(
+            binary_path = %self.binary_path.display(),
+            binary_version = self.binary_version.as_deref().unwrap_or("unknown"),
+            "Model discovery binary"
+        );
     }
 }
 

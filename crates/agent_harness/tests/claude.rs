@@ -1,4 +1,3 @@
-
 #![cfg(unix)]
 
 use std::path::PathBuf;
@@ -9,7 +8,7 @@ use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 
 use agent_harness::{
-    AgentEvent, DoneStatus, HarnessId, PermissionMode, RunRequest, ToolCall, UserInputAnswer,
+    AgentEvent, AgentProfileId, DoneStatus, PermissionMode, RunRequest, ToolCall, UserInputAnswer,
     UserInputQuestion,
 };
 use agent_harness::{
@@ -202,7 +201,7 @@ async fn happy_path_normalizes_events_and_tags_subagents() {
         .collect();
     assert_eq!(starts.len(), 1, "init must be deduped: {events:?}");
     let (h, model, tools, session_id) = starts[0];
-    assert_eq!(*h, HarnessId::ClaudeCode);
+    assert_eq!(*h, AgentProfileId::CLAUDE_CODE);
     assert_eq!(model, "claude-fable-5");
     assert_eq!(tools, &vec!["Bash".to_string(), "Read".to_string()]);
     assert_eq!(session_id, "sess-1");
@@ -763,7 +762,6 @@ async fn live_real_cli_single_turn() {
     ));
 }
 
-
 #[tokio::test]
 async fn a_replay_confirms_superseded_steers_and_the_turn_ends() {
     let (controls, steer, _token) = controls("A");
@@ -972,7 +970,10 @@ async fn denied_tool_permissions_reach_the_cli_as_deny() {
 async fn slash_commands_come_from_initialize_in_the_chat_folder() {
     let cwd = tempfile::tempdir().expect("temporary directory");
     let commands = harness().commands(cwd.path()).await.expect("commands");
-    let names: Vec<&str> = commands.iter().map(|command| command.name.as_str()).collect();
+    let names: Vec<&str> = commands
+        .iter()
+        .map(|command| command.name.as_str())
+        .collect();
     assert_eq!(names, ["review", "compact"]);
     assert_eq!(commands[0].description, "Review a pull request");
     assert_eq!(commands[0].input_hint.as_deref(), Some("[pr number]"));

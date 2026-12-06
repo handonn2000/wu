@@ -1,6 +1,7 @@
 {
   "%b %-d, %-I:%M %p": "%-m月%-d日 %H:%M",
   "/{name} only works in Claude Code in the terminal.": "/{name} 只能在终端里的 Claude Code 中使用。",
+  "Account provider unavailable": "账号提供程序不可用",
   "Add to favorites": "加星标",
   "Agent Chats": "智能体对话",
   "Agent chats only work in local projects for now.": "智能体对话目前仅支持本地项目。",
@@ -185,6 +186,7 @@
   "Type your answer…": "输入你的回答…",
   "Untangling": "梳理中",
   "Updating {agent}…": "正在更新 {agent}…",
+  "Usage provider unavailable": "用量提供程序不可用",
   "Usage unavailable: unexpected response": "无法获取用量：响应异常",
   "Usage unavailable: {error}": "无法获取用量：{error}",
   "Waiting for context usage": "正在等待上下文用量",

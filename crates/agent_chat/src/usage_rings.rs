@@ -1,5 +1,5 @@
 use crate::{
-    AgentKind,
+    AgentProfileId,
     chat_style::{accent, hairline, popover_card, selected_row, text_faint, ui, wash},
     session::{AgentStore, ContextSnapshot},
 };
@@ -347,16 +347,16 @@ impl Render for ContextCard {
 
 pub struct UsageCard {
     store: Entity<AgentStore>,
-    kind: AgentKind,
+    kind: AgentProfileId,
     focus_handle: FocusHandle,
     _subscription: Subscription,
 }
 
 impl UsageCard {
-    pub fn new(store: Entity<AgentStore>, kind: AgentKind, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<AgentStore>, kind: AgentProfileId, cx: &mut Context<Self>) -> Self {
         store.update(cx, |store, cx| {
-            store.refresh_plan_usage(kind, true, cx);
-            store.refresh_accounts(kind, cx);
+            store.refresh_plan_usage(&kind, true, cx);
+            store.refresh_accounts(&kind, cx);
         });
         Self {
             _subscription: cx.observe(&store, |_, _, cx| cx.notify()),
@@ -378,14 +378,15 @@ impl Focusable for UsageCard {
 impl Render for UsageCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
-        let state = self.store.read(cx).plan_usage(self.kind);
+        let state = self.store.read(cx).plan_usage(&self.kind);
         let usage = state.and_then(|state| state.usage.clone());
         let error = state.and_then(|state| state.error.clone());
         let loading = state.is_some_and(|state| state.loading);
+        let agent_label = agent_spi::agent_registry(cx).display_name(&self.kind);
         let plan_label = usage
             .as_ref()
             .and_then(|usage| usage.plan_label.clone())
-            .unwrap_or_else(|| self.kind.label().to_string());
+            .unwrap_or_else(|| agent_label.to_string());
         popover_card(cx)
             .key_context("menu")
             .track_focus(&self.focus_handle)
@@ -441,7 +442,7 @@ impl Render for UsageCard {
 
 impl UsageCard {
     fn render_accounts(&self, cx: &Context<Self>) -> Option<Vec<AnyElement>> {
-        let state = self.store.read(cx).accounts(self.kind)?;
+        let state = self.store.read(cx).accounts(&self.kind)?;
         if state.accounts.is_empty() && state.error.is_none() {
             return None;
         }
@@ -522,15 +523,16 @@ impl UsageCard {
                     this.on_click(cx.listener(move |this, _, _, cx| {
                         let account_id = account_id.clone();
                         this.store.update(cx, |store, cx| {
-                            store.activate_account(this.kind, account_id, cx)
+                            store.activate_account(&this.kind, account_id, cx)
                         });
                     }))
                 })
                 .into_any_element()
         });
+        let agent_label = agent_spi::agent_registry(cx).display_name(&self.kind);
         let mut elements = vec![
             menu_separator(cx).into_any_element(),
-            menu_heading(&t!("{agent} accounts", agent = self.kind.label()), cx).into_any_element(),
+            menu_heading(&t!("{agent} accounts", agent = agent_label), cx).into_any_element(),
         ];
         elements.extend(rows);
         if let Some(error) = state.error.clone() {
@@ -597,17 +599,22 @@ mod tests {
         });
         let cx = &mut VisualTestContext::from_window(*window, cx);
         cx.run_until_parked();
-        let chip = cx.debug_bounds("context-chip").expect("chip is drawn").center();
+        let chip = cx
+            .debug_bounds("context-chip")
+            .expect("chip is drawn")
+            .center();
         cx.simulate_click(chip, gpui::Modifiers::none());
         cx.run_until_parked();
         assert!(card.is_deployed());
 
-        let outside = cx.debug_bounds("outside").expect("outside area is drawn").center();
+        let outside = cx
+            .debug_bounds("outside")
+            .expect("outside area is drawn")
+            .center();
         cx.simulate_click(outside, gpui::Modifiers::none());
         cx.run_until_parked();
         assert!(!card.is_deployed(), "clicking elsewhere closes the card");
     }
-
 
     #[test]
     fn token_counts_are_grouped_by_thousands() {

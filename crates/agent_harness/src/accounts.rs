@@ -1,19 +1,25 @@
 //! Never refresh tokens, and never write a CLI's credential store outside `activate`.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as BASE64_URL};
+use http_client::HttpClient;
 use i18n::t;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::HarnessId;
 use crate::usage::{
-    UsageRequest, claude_plan, claude_usage_request, codex_plan, codex_usage_request,
+    ANTIGRAVITY_NO_USAGE, OPENCODE_NO_USAGE, PlanUsage, UsageRequest, claude_live_usage_request,
+    claude_plan, claude_usage_request, codex_live_usage_request, codex_plan, codex_usage_request,
+    execute_usage_request,
 };
+use crate::{AccountQuotaProvider, AccountSummary, AgentProfileId};
 
 /// Machine-shared MCP and plugin tokens stored beside `claudeAiOauth`; the live copies win on activate.
 const CLAUDE_SHARED_CREDENTIAL_KEYS: &[&str] = &[
@@ -26,66 +32,232 @@ const CLAUDE_SHARED_CREDENTIAL_KEYS: &[&str] = &[
 
 static OPERATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Account {
-    pub id: String,
-    pub harness: HarnessId,
-    pub label: String,
-    pub plan: Option<String>,
-    pub active: bool,
-}
+pub type Account = AccountSummary;
 
-const OPENCODE_NO_ACCOUNTS: &str = i18n::n!(
+pub const OPENCODE_NO_ACCOUNTS: &str = i18n::n!(
     "OpenCode manages its own provider logins (`opencode auth login`); Wu can't switch them"
 );
-const ANTIGRAVITY_NO_ACCOUNTS: &str =
+pub const ANTIGRAVITY_NO_ACCOUNTS: &str =
     i18n::n!("Antigravity manages its own Google sign-in (`agy`); Wu can't switch it");
 
-fn unmanaged(harness: HarnessId) -> Option<&'static str> {
-    match harness {
-        HarnessId::Opencode => Some(OPENCODE_NO_ACCOUNTS),
-        HarnessId::Antigravity => Some(ANTIGRAVITY_NO_ACCOUNTS),
-        HarnessId::ClaudeCode | HarnessId::Codex => None,
+#[async_trait]
+pub trait CredentialSlotBackend: Send + Sync + 'static {
+    fn profile_id(&self) -> &AgentProfileId;
+    fn slug(&self) -> &str;
+    fn live_account_key(&self, stores: &Stores) -> Option<String>;
+    async fn detect_live(&self, stores: &Stores) -> Option<Detected>;
+    async fn guard_unidentified_live_login(&self, stores: &Stores) -> Result<(), String>;
+    async fn activate_slot(&self, stores: &Stores, slot: &Slot) -> Result<(), String>;
+    fn slot_usage_request(&self, slot: &Slot) -> Result<UsageRequest, String>;
+    async fn live_usage_request(&self) -> Result<UsageRequest, String>;
+}
+
+pub struct ClaudeSlotBackend;
+
+static CLAUDE_PROFILE_ID: std::sync::LazyLock<AgentProfileId> =
+    std::sync::LazyLock::new(|| AgentProfileId::CLAUDE_CODE);
+
+#[async_trait]
+impl CredentialSlotBackend for ClaudeSlotBackend {
+    fn profile_id(&self) -> &AgentProfileId {
+        &CLAUDE_PROFILE_ID
+    }
+
+    fn slug(&self) -> &str {
+        "claude-code"
+    }
+
+    fn live_account_key(&self, stores: &Stores) -> Option<String> {
+        stores.claude_identity().map(|identity| identity.0)
+    }
+
+    async fn detect_live(&self, stores: &Stores) -> Option<Detected> {
+        stores.detect_claude().await
+    }
+
+    async fn guard_unidentified_live_login(&self, stores: &Stores) -> Result<(), String> {
+        if stores.claude_login_present().await {
+            return Err(
+                t!("Claude Code is signed in, but ~/.claude.json doesn't say which account it is, so the login can't be backed up. Not switching.")
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    async fn activate_slot(&self, stores: &Stores, slot: &Slot) -> Result<(), String> {
+        stores.activate_claude(slot).await
+    }
+
+    fn slot_usage_request(&self, slot: &Slot) -> Result<UsageRequest, String> {
+        claude_usage_request(&slot.credentials)
+    }
+
+    async fn live_usage_request(&self) -> Result<UsageRequest, String> {
+        claude_live_usage_request().await
     }
 }
 
-pub async fn list(harness: HarnessId, data_dir: &Path) -> Result<Vec<Account>, String> {
-    if unmanaged(harness).is_some() {
-        return Ok(Vec::new());
+pub struct CodexSlotBackend;
+
+static CODEX_PROFILE_ID: std::sync::LazyLock<AgentProfileId> =
+    std::sync::LazyLock::new(|| AgentProfileId::CODEX);
+
+#[async_trait]
+impl CredentialSlotBackend for CodexSlotBackend {
+    fn profile_id(&self) -> &AgentProfileId {
+        &CODEX_PROFILE_ID
     }
-    Stores::detect(data_dir)?.list(harness).await
+
+    fn slug(&self) -> &str {
+        "codex"
+    }
+
+    fn live_account_key(&self, stores: &Stores) -> Option<String> {
+        stores.detect_codex().map(|live| live.account_key)
+    }
+
+    async fn detect_live(&self, stores: &Stores) -> Option<Detected> {
+        stores.detect_codex()
+    }
+
+    async fn guard_unidentified_live_login(&self, stores: &Stores) -> Result<(), String> {
+        if stores.codex_auth_file().exists() {
+            return Err(
+                t!("Codex's auth.json holds a login that couldn't be read, so it can't be backed up. Not switching.")
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    async fn activate_slot(&self, stores: &Stores, slot: &Slot) -> Result<(), String> {
+        stores.activate_codex(slot)
+    }
+
+    fn slot_usage_request(&self, slot: &Slot) -> Result<UsageRequest, String> {
+        codex_usage_request(&slot.credentials)
+    }
+
+    async fn live_usage_request(&self) -> Result<UsageRequest, String> {
+        codex_live_usage_request().await
+    }
 }
 
-pub async fn activate(harness: HarnessId, account_id: &str, data_dir: &Path) -> Result<(), String> {
-    if let Some(reason) = unmanaged(harness) {
-        return Err(i18n::translate(reason).to_string());
+pub struct ManagedAccountQuotaProvider<B: CredentialSlotBackend>(pub B);
+
+#[async_trait]
+impl<B: CredentialSlotBackend> AccountQuotaProvider for ManagedAccountQuotaProvider<B> {
+    fn profile_id(&self) -> &AgentProfileId {
+        self.0.profile_id()
     }
-    Stores::detect(data_dir)?
-        .activate(harness, account_id)
-        .await
+
+    async fn list_accounts(&self, data_dir: &Path) -> Result<Vec<AccountSummary>, String> {
+        Stores::detect(data_dir)?.list(&self.0).await
+    }
+
+    async fn activate_account(&self, account_id: &str, data_dir: &Path) -> Result<(), String> {
+        Stores::detect(data_dir)?
+            .activate(&self.0, account_id)
+            .await
+    }
+
+    async fn remove_account(&self, account_id: &str, data_dir: &Path) -> Result<(), String> {
+        Stores::detect(data_dir)?.remove(&self.0, account_id).await
+    }
+
+    async fn fetch_plan_usage(
+        &self,
+        account_id: Option<&str>,
+        data_dir: &Path,
+        http: Arc<dyn HttpClient>,
+    ) -> Result<PlanUsage, String> {
+        let request = match account_id {
+            Some(account_id) => {
+                Stores::detect(data_dir)?
+                    .usage_request(&self.0, account_id)
+                    .await?
+            }
+            None => self.0.live_usage_request().await?,
+        };
+        execute_usage_request(request, http).await
+    }
 }
 
-pub async fn usage_request(
-    harness: HarnessId,
-    account_id: &str,
-    data_dir: &Path,
-) -> Result<UsageRequest, String> {
-    if harness == HarnessId::Opencode {
-        return Err(i18n::translate(crate::usage::OPENCODE_NO_USAGE).to_string());
-    }
-    if harness == HarnessId::Antigravity {
-        return Err(i18n::translate(crate::usage::ANTIGRAVITY_NO_USAGE).to_string());
-    }
-    Stores::detect(data_dir)?
-        .usage_request(harness, account_id)
-        .await
+pub struct UnmanagedAccountQuotaProvider {
+    profile_id: AgentProfileId,
+    no_accounts_key: &'static str,
+    no_usage_key: &'static str,
 }
 
-pub async fn remove(harness: HarnessId, account_id: &str, data_dir: &Path) -> Result<(), String> {
-    if let Some(reason) = unmanaged(harness) {
-        return Err(i18n::translate(reason).to_string());
+impl UnmanagedAccountQuotaProvider {
+    pub const fn new(
+        profile_id: AgentProfileId,
+        no_accounts_key: &'static str,
+        no_usage_key: &'static str,
+    ) -> Self {
+        Self {
+            profile_id,
+            no_accounts_key,
+            no_usage_key,
+        }
     }
-    Stores::detect(data_dir)?.remove(harness, account_id).await
+}
+
+#[async_trait]
+impl AccountQuotaProvider for UnmanagedAccountQuotaProvider {
+    fn profile_id(&self) -> &AgentProfileId {
+        &self.profile_id
+    }
+
+    fn supports_plan_usage(&self) -> bool {
+        false
+    }
+
+    async fn list_accounts(&self, _data_dir: &Path) -> Result<Vec<AccountSummary>, String> {
+        Ok(Vec::new())
+    }
+
+    async fn activate_account(&self, _account_id: &str, _data_dir: &Path) -> Result<(), String> {
+        Err(i18n::translate(self.no_accounts_key).to_string())
+    }
+
+    async fn remove_account(&self, _account_id: &str, _data_dir: &Path) -> Result<(), String> {
+        Err(i18n::translate(self.no_accounts_key).to_string())
+    }
+
+    async fn fetch_plan_usage(
+        &self,
+        _account_id: Option<&str>,
+        _data_dir: &Path,
+        _http: Arc<dyn HttpClient>,
+    ) -> Result<PlanUsage, String> {
+        Err(i18n::translate(self.no_usage_key).to_string())
+    }
+}
+
+pub fn claude_quota_provider() -> Arc<dyn AccountQuotaProvider> {
+    Arc::new(ManagedAccountQuotaProvider(ClaudeSlotBackend))
+}
+
+pub fn codex_quota_provider() -> Arc<dyn AccountQuotaProvider> {
+    Arc::new(ManagedAccountQuotaProvider(CodexSlotBackend))
+}
+
+pub fn opencode_quota_provider() -> Arc<dyn AccountQuotaProvider> {
+    Arc::new(UnmanagedAccountQuotaProvider::new(
+        AgentProfileId::OPENCODE,
+        OPENCODE_NO_ACCOUNTS,
+        OPENCODE_NO_USAGE,
+    ))
+}
+
+pub fn antigravity_quota_provider() -> Arc<dyn AccountQuotaProvider> {
+    Arc::new(UnmanagedAccountQuotaProvider::new(
+        AgentProfileId::ANTIGRAVITY,
+        ANTIGRAVITY_NO_ACCOUNTS,
+        ANTIGRAVITY_NO_USAGE,
+    ))
 }
 
 #[async_trait]
@@ -160,9 +332,9 @@ struct Profile {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Slot {
+pub struct Slot {
     id: String,
-    harness: HarnessId,
+    harness: AgentProfileId,
     account_key: String,
     profile: Profile,
     credentials: Value,
@@ -173,14 +345,14 @@ struct Slot {
     created_at: Option<i64>,
 }
 
-struct Detected {
+pub struct Detected {
     account_key: String,
     profile: Profile,
     credentials: Result<Option<Value>, String>,
     claude_config: Option<Value>,
 }
 
-struct Stores {
+pub struct Stores {
     data_dir: PathBuf,
     claude_config_dir: PathBuf,
     claude_config_file: PathBuf,
@@ -218,22 +390,22 @@ impl Stores {
         self.codex_home.join("auth.json")
     }
 
-    fn slots_dir(&self, harness: HarnessId) -> PathBuf {
-        self.data_dir
-            .join("agent-accounts")
-            .join(harness_slug(harness))
+    fn slots_dir_for_slug(&self, slug: &str) -> PathBuf {
+        self.data_dir.join("agent-accounts").join(slug)
     }
 
-    async fn list(&self, harness: HarnessId) -> Result<Vec<Account>, String> {
+    async fn list(&self, backend: &impl CredentialSlotBackend) -> Result<Vec<Account>, String> {
         let _operation = OPERATIONS.lock().await;
-        let live = self.refresh_live(harness).await?;
-        let slots = self.read_slots(harness)?;
+        let live = self.refresh_live(backend).await?;
+        let slug = backend.slug();
+        let profile_id = backend.profile_id().clone();
+        let slots = self.read_slots(slug)?;
         let live_key = live.as_ref().map(|live| live.account_key.as_str());
         let mut accounts: Vec<Account> = slots
             .iter()
             .map(|slot| Account {
                 id: slot.id.clone(),
-                harness,
+                harness: profile_id.clone(),
                 label: slot.profile.email.clone(),
                 plan: slot.profile.plan.clone(),
                 active: live_key == Some(slot.account_key.as_str()),
@@ -245,8 +417,8 @@ impl Stores {
                 .any(|slot| slot.account_key == live.account_key)
         {
             accounts.push(Account {
-                id: slot_id_for(harness, &live.account_key),
-                harness,
+                id: slot_id_for(slug, &live.account_key),
+                harness: profile_id,
                 label: live.profile.email.clone(),
                 plan: live.profile.plan.clone(),
                 active: true,
@@ -255,10 +427,14 @@ impl Stores {
         Ok(accounts)
     }
 
-    async fn activate(&self, harness: HarnessId, account_id: &str) -> Result<(), String> {
-        let slot_file = self.slot_file(harness, account_id)?;
+    async fn activate(
+        &self,
+        backend: &impl CredentialSlotBackend,
+        account_id: &str,
+    ) -> Result<(), String> {
+        let slot_file = self.slot_file(backend.slug(), account_id)?;
         let _operation = OPERATIONS.lock().await;
-        let live = self.refresh_live(harness).await?;
+        let live = self.refresh_live(backend).await?;
         match &live {
             Some(Detected {
                 credentials: Err(reason),
@@ -270,30 +446,15 @@ impl Stores {
                 )
                 .to_string());
             }
-            None if harness == HarnessId::Codex && self.codex_auth_file().exists() => {
-                return Err(
-                    t!("Codex's auth.json holds a login that couldn't be read, so it can't be backed up. Not switching.")
-                        .to_string(),
-                );
-            }
-            None if harness == HarnessId::ClaudeCode && self.claude_login_present().await => {
-                return Err(
-                    t!("Claude Code is signed in, but ~/.claude.json doesn't say which account it is, so the login can't be backed up. Not switching.")
-                        .to_string(),
-                );
+            None => {
+                backend.guard_unidentified_live_login(self).await?;
             }
             _ => {}
         }
         let slot = read_slot(&slot_file).ok_or_else(|| {
             t!("That saved login no longer exists. Refresh and try again.").to_string()
         })?;
-        match harness {
-            HarnessId::ClaudeCode => self.activate_claude(&slot).await,
-            HarnessId::Codex => self.activate_codex(&slot),
-            HarnessId::Opencode | HarnessId::Antigravity => {
-                Err(i18n::translate(unmanaged(harness).unwrap_or(OPENCODE_NO_ACCOUNTS)).to_string())
-            }
-        }
+        backend.activate_slot(self, &slot).await
     }
 
     async fn activate_claude(&self, slot: &Slot) -> Result<(), String> {
@@ -361,43 +522,36 @@ impl Stores {
 
     async fn usage_request(
         &self,
-        harness: HarnessId,
+        backend: &impl CredentialSlotBackend,
         account_id: &str,
     ) -> Result<UsageRequest, String> {
-        let slot_file = self.slot_file(harness, account_id)?;
+        let slug = backend.slug();
+        let slot_file = self.slot_file(slug, account_id)?;
         let _operation = OPERATIONS.lock().await;
-        let live_key = match harness {
-            HarnessId::ClaudeCode => self.claude_identity().map(|identity| identity.0),
-            HarnessId::Codex => self.detect_codex().map(|live| live.account_key),
-            HarnessId::Opencode | HarnessId::Antigravity => None,
-        };
-        if live_key.is_some_and(|key| slot_id_for(harness, &key) == account_id)
+        let live_key = backend.live_account_key(self);
+        if live_key.is_some_and(|key| slot_id_for(slug, &key) == account_id)
             && let Some(Detected {
                 credentials: Err(reason),
                 ..
-            }) = self.refresh_live(harness).await?
+            }) = self.refresh_live(backend).await?
         {
             return Err(reason);
         }
         let slot = read_slot(&slot_file)
             .ok_or_else(|| t!("That saved login no longer exists").to_string())?;
-        match harness {
-            HarnessId::ClaudeCode => claude_usage_request(&slot.credentials),
-            HarnessId::Codex => codex_usage_request(&slot.credentials),
-            HarnessId::Opencode => {
-                Err(i18n::translate(crate::usage::OPENCODE_NO_USAGE).to_string())
-            }
-            HarnessId::Antigravity => {
-                Err(i18n::translate(crate::usage::ANTIGRAVITY_NO_USAGE).to_string())
-            }
-        }
+        backend.slot_usage_request(&slot)
     }
 
-    async fn remove(&self, harness: HarnessId, account_id: &str) -> Result<(), String> {
-        let slot_file = self.slot_file(harness, account_id)?;
+    async fn remove(
+        &self,
+        backend: &impl CredentialSlotBackend,
+        account_id: &str,
+    ) -> Result<(), String> {
+        let slug = backend.slug();
+        let slot_file = self.slot_file(slug, account_id)?;
         let _operation = OPERATIONS.lock().await;
-        let live = self.refresh_live(harness).await?;
-        if live.is_some_and(|live| slot_id_for(harness, &live.account_key) == account_id) {
+        let live = self.refresh_live(backend).await?;
+        if live.is_some_and(|live| slot_id_for(slug, &live.account_key) == account_id) {
             return Err(t!(
                 "That account is signed in right now. Switch to another account before removing it."
             )
@@ -406,25 +560,28 @@ impl Stores {
         remove_if_exists(&slot_file)
     }
 
-    async fn refresh_live(&self, harness: HarnessId) -> Result<Option<Detected>, String> {
-        let live = match harness {
-            HarnessId::ClaudeCode => self.detect_claude().await,
-            HarnessId::Codex => self.detect_codex(),
-            HarnessId::Opencode | HarnessId::Antigravity => None,
-        };
+    async fn refresh_live(
+        &self,
+        backend: &impl CredentialSlotBackend,
+    ) -> Result<Option<Detected>, String> {
+        let live = backend.detect_live(self).await;
+        let slug = backend.slug();
         if let Some(live) = &live
             && let Ok(Some(credentials)) = &live.credentials
         {
-            self.write_slot(&Slot {
-                id: slot_id_for(harness, &live.account_key),
-                harness,
-                account_key: live.account_key.clone(),
-                profile: live.profile.clone(),
-                credentials: credentials.clone(),
-                claude_config: live.claude_config.clone(),
-                saved_at: now_ms(),
-                created_at: None,
-            })?;
+            self.write_slot(
+                slug,
+                &Slot {
+                    id: slot_id_for(slug, &live.account_key),
+                    harness: backend.profile_id().clone(),
+                    account_key: live.account_key.clone(),
+                    profile: live.profile.clone(),
+                    credentials: credentials.clone(),
+                    claude_config: live.claude_config.clone(),
+                    saved_at: now_ms(),
+                    created_at: None,
+                },
+            )?;
         }
         Ok(live)
     }
@@ -497,7 +654,7 @@ impl Stores {
         write_file_atomic(&file, json.as_bytes(), true)
     }
 
-    fn slot_file(&self, harness: HarnessId, account_id: &str) -> Result<PathBuf, String> {
+    fn slot_file(&self, slug: &str, account_id: &str) -> Result<PathBuf, String> {
         let is_slot_id = account_id.len() == 16
             && account_id
                 .bytes()
@@ -505,11 +662,13 @@ impl Stores {
         if !is_slot_id {
             return Err(t!("Unknown account").to_string());
         }
-        Ok(self.slots_dir(harness).join(format!("{account_id}.json")))
+        Ok(self
+            .slots_dir_for_slug(slug)
+            .join(format!("{account_id}.json")))
     }
 
-    fn read_slots(&self, harness: HarnessId) -> Result<Vec<Slot>, String> {
-        let dir = self.slots_dir(harness);
+    fn read_slots(&self, slug: &str) -> Result<Vec<Slot>, String> {
+        let dir = self.slots_dir_for_slug(slug);
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -544,8 +703,8 @@ impl Stores {
         Ok(slots)
     }
 
-    fn write_slot(&self, slot: &Slot) -> Result<(), String> {
-        let dir = self.slots_dir(slot.harness);
+    fn write_slot(&self, slug: &str, slot: &Slot) -> Result<(), String> {
+        let dir = self.slots_dir_for_slug(slug);
         if let Some(root) = dir.parent() {
             private_dir(root)?;
         }
@@ -554,7 +713,7 @@ impl Stores {
         let created_at = match read_slot(&file) {
             Some(existing) => existing.created_at.unwrap_or(existing.saved_at),
             None => slot.created_at.unwrap_or_else(|| {
-                self.read_slots(slot.harness)
+                self.read_slots(slug)
                     .unwrap_or_default()
                     .iter()
                     .map(|sibling| sibling.created_at.unwrap_or(sibling.saved_at) + 1)
@@ -574,17 +733,8 @@ impl Stores {
     }
 }
 
-fn harness_slug(harness: HarnessId) -> &'static str {
-    match harness {
-        HarnessId::ClaudeCode => "claude-code",
-        HarnessId::Codex => "codex",
-        HarnessId::Opencode => "opencode",
-        HarnessId::Antigravity => "antigravity",
-    }
-}
-
-fn slot_id_for(harness: HarnessId, account_key: &str) -> String {
-    let digest = Sha256::digest(format!("{}:{account_key}", harness_slug(harness)).as_bytes());
+fn slot_id_for(slug: &str, account_key: &str) -> String {
+    let digest = Sha256::digest(format!("{slug}:{account_key}").as_bytes());
     hex(&digest[..8])
 }
 
@@ -987,8 +1137,8 @@ mod tests {
             .clone()
     }
 
-    fn slot_count(stores: &Stores, harness: HarnessId) -> usize {
-        std::fs::read_dir(stores.slots_dir(harness))
+    fn slot_count(stores: &Stores, backend: &impl CredentialSlotBackend) -> usize {
+        std::fs::read_dir(stores.slots_dir_for_slug(backend.slug()))
             .unwrap()
             .flatten()
             .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
@@ -1006,16 +1156,20 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let stores = stores(tmp.path(), None);
         write_claude_login(&stores, "alice@example.com", "uuid-alice", "token-alice");
-        let alice_id = stores.list(HarnessId::ClaudeCode).await.unwrap()[0].id.clone();
+        let alice_id = stores.list(&ClaudeSlotBackend).await.unwrap()[0].id.clone();
 
-        std::fs::write(&stores.claude_config_file, json!({ "projects": {} }).to_string()).unwrap();
+        std::fs::write(
+            &stores.claude_config_file,
+            json!({ "projects": {} }).to_string(),
+        )
+        .unwrap();
         std::fs::write(
             stores.claude_credentials_file(),
             claude_oauth("token-unknown").to_string(),
         )
         .unwrap();
         let error = stores
-            .activate(HarnessId::ClaudeCode, &alice_id)
+            .activate(&ClaudeSlotBackend, &alice_id)
             .await
             .unwrap_err();
         assert!(error.contains("can't be backed up"), "{error}");
@@ -1029,7 +1183,7 @@ mod tests {
         let stores = stores(tmp.path(), None);
 
         write_claude_login(&stores, "alice@example.com", "uuid-alice", "token-alice");
-        let accounts = stores.list(HarnessId::ClaudeCode).await.unwrap();
+        let accounts = stores.list(&ClaudeSlotBackend).await.unwrap();
         assert_eq!(
             labels(&accounts),
             vec![("alice@example.com".to_string(), true)]
@@ -1039,7 +1193,7 @@ mod tests {
         assert_eq!(alice_id.len(), 16);
 
         write_claude_login(&stores, "bob@example.com", "uuid-bob", "token-bob");
-        let accounts = stores.list(HarnessId::ClaudeCode).await.unwrap();
+        let accounts = stores.list(&ClaudeSlotBackend).await.unwrap();
         assert_eq!(
             labels(&accounts),
             vec![
@@ -1050,10 +1204,10 @@ mod tests {
         assert_eq!(accounts[0].label, "alice@example.com", "creation order");
 
         stores
-            .activate(HarnessId::ClaudeCode, &alice_id)
+            .activate(&ClaudeSlotBackend, &alice_id)
             .await
             .unwrap();
-        let accounts = stores.list(HarnessId::ClaudeCode).await.unwrap();
+        let accounts = stores.list(&ClaudeSlotBackend).await.unwrap();
         assert_eq!(
             labels(&accounts),
             vec![
@@ -1067,21 +1221,16 @@ mod tests {
         assert_eq!(config["oauthAccount"]["emailAddress"], "alice@example.com");
         assert_eq!(config["userID"], "user-uuid-alice");
         assert!(config["projects"]["/keep/me"].is_object());
-        assert_eq!(slot_count(&stores, HarnessId::ClaudeCode), 2);
+        assert_eq!(slot_count(&stores, &ClaudeSlotBackend), 2);
         #[cfg(unix)]
         {
             assert_eq!(mode(&stores.claude_credentials_file()), 0o600);
-            assert_eq!(mode(&stores.slots_dir(HarnessId::ClaudeCode)), 0o700);
+            assert_eq!(mode(&stores.slots_dir_for_slug("claude-code")), 0o700);
         }
 
         std::fs::write(&stores.claude_config_file, "{ definitely not json").unwrap();
         let bob_id = id_of(&accounts, "bob@example.com");
-        assert!(
-            stores
-                .activate(HarnessId::ClaudeCode, &bob_id)
-                .await
-                .is_err()
-        );
+        assert!(stores.activate(&ClaudeSlotBackend, &bob_id).await.is_err());
         assert_eq!(
             std::fs::read_to_string(&stores.claude_config_file).unwrap(),
             "{ definitely not json"
@@ -1111,7 +1260,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let accounts = stores.list(HarnessId::ClaudeCode).await.unwrap();
+        let accounts = stores.list(&ClaudeSlotBackend).await.unwrap();
         let alice_id = id_of(&accounts, "alice@example.com");
 
         write_claude_login(&stores, "bob@example.com", "uuid-bob", "token-bob");
@@ -1128,7 +1277,7 @@ mod tests {
         .unwrap();
 
         stores
-            .activate(HarnessId::ClaudeCode, &alice_id)
+            .activate(&ClaudeSlotBackend, &alice_id)
             .await
             .unwrap();
 
@@ -1144,10 +1293,7 @@ mod tests {
 
         let bob_slot = read_slot(
             &stores
-                .slot_file(
-                    HarnessId::ClaudeCode,
-                    &slot_id_for(HarnessId::ClaudeCode, "uuid-bob"),
-                )
+                .slot_file("claude-code", &slot_id_for("claude-code", "uuid-bob"))
                 .unwrap(),
         )
         .unwrap();
@@ -1164,7 +1310,7 @@ mod tests {
         let credentials_file = stores.claude_credentials_file();
 
         write_claude_login(&stores, "alice@example.com", "uuid-alice", "token-alice");
-        let accounts = stores.list(HarnessId::ClaudeCode).await.unwrap();
+        let accounts = stores.list(&ClaudeSlotBackend).await.unwrap();
         let alice_id = accounts[0].id.clone();
 
         write_claude_login(&stores, "bob@example.com", "uuid-bob", "token-bob");
@@ -1179,7 +1325,7 @@ mod tests {
         .unwrap();
 
         stores
-            .activate(HarnessId::ClaudeCode, &alice_id)
+            .activate(&ClaudeSlotBackend, &alice_id)
             .await
             .unwrap();
 
@@ -1203,10 +1349,10 @@ mod tests {
         )
         .unwrap();
         write_claude_identity(&stores, "alice@example.com", "uuid-alice");
-        let accounts = stores.list(HarnessId::ClaudeCode).await.unwrap();
+        let accounts = stores.list(&ClaudeSlotBackend).await.unwrap();
         let alice_id = accounts[0].id.clone();
         let request = stores
-            .usage_request(HarnessId::ClaudeCode, &alice_id)
+            .usage_request(&ClaudeSlotBackend, &alice_id)
             .await
             .unwrap();
         assert!(
@@ -1218,7 +1364,7 @@ mod tests {
         keychain.0.lock().unwrap().item = Some(claude_oauth("token-bob").to_string());
         write_claude_identity(&stores, "bob@example.com", "uuid-bob");
         stores
-            .activate(HarnessId::ClaudeCode, &alice_id)
+            .activate(&ClaudeSlotBackend, &alice_id)
             .await
             .unwrap();
         assert_eq!(
@@ -1238,9 +1384,7 @@ mod tests {
         let keychain = FakeKeychain::with_item(&claude_oauth("token-alice"));
         let stores = stores(tmp.path(), Some(keychain.clone()));
         write_claude_login(&stores, "alice@example.com", "uuid-alice", "token-alice");
-        let alice_id = stores.list(HarnessId::ClaudeCode).await.unwrap()[0]
-            .id
-            .clone();
+        let alice_id = stores.list(&ClaudeSlotBackend).await.unwrap()[0].id.clone();
 
         keychain.0.lock().unwrap().item = Some(claude_oauth("token-bob").to_string());
         keychain.0.lock().unwrap().denied = true;
@@ -1250,7 +1394,7 @@ mod tests {
         )
         .unwrap();
         write_claude_identity(&stores, "bob@example.com", "uuid-bob");
-        let accounts = stores.list(HarnessId::ClaudeCode).await.unwrap();
+        let accounts = stores.list(&ClaudeSlotBackend).await.unwrap();
         assert_eq!(
             labels(&accounts),
             vec![
@@ -1258,11 +1402,11 @@ mod tests {
                 ("bob@example.com".to_string(), true),
             ]
         );
-        assert_eq!(slot_count(&stores, HarnessId::ClaudeCode), 1);
+        assert_eq!(slot_count(&stores, &ClaudeSlotBackend), 1);
         let bob_id = id_of(&accounts, "bob@example.com");
         assert_eq!(
             stores
-                .usage_request(HarnessId::ClaudeCode, &bob_id)
+                .usage_request(&ClaudeSlotBackend, &bob_id)
                 .await
                 .err()
                 .as_deref(),
@@ -1271,7 +1415,7 @@ mod tests {
 
         assert!(
             stores
-                .activate(HarnessId::ClaudeCode, &alice_id)
+                .activate(&ClaudeSlotBackend, &alice_id)
                 .await
                 .is_err()
         );
@@ -1287,7 +1431,7 @@ mod tests {
         let stores = stores(tmp.path(), None);
 
         write_codex_login(&stores, "carol@example.com", "acct-carol");
-        let accounts = stores.list(HarnessId::Codex).await.unwrap();
+        let accounts = stores.list(&CodexSlotBackend).await.unwrap();
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0].label, "carol@example.com");
         assert_eq!(accounts[0].plan.as_deref(), Some("ChatGPT Plus"));
@@ -1295,8 +1439,8 @@ mod tests {
         let carol_id = accounts[0].id.clone();
 
         write_codex_login(&stores, "dave@example.com", "acct-dave");
-        stores.activate(HarnessId::Codex, &carol_id).await.unwrap();
-        let accounts = stores.list(HarnessId::Codex).await.unwrap();
+        stores.activate(&CodexSlotBackend, &carol_id).await.unwrap();
+        let accounts = stores.list(&CodexSlotBackend).await.unwrap();
         assert_eq!(
             labels(&accounts),
             vec![
@@ -1311,7 +1455,7 @@ mod tests {
 
         let dave_id = id_of(&accounts, "dave@example.com");
         let request = stores
-            .usage_request(HarnessId::Codex, &dave_id)
+            .usage_request(&CodexSlotBackend, &dave_id)
             .await
             .unwrap();
         assert!(
@@ -1326,13 +1470,13 @@ mod tests {
         );
 
         write_codex_auth(&stores, json!({ "OPENAI_API_KEY": "sk-test-12345678abcd" }));
-        let accounts = stores.list(HarnessId::Codex).await.unwrap();
+        let accounts = stores.list(&CodexSlotBackend).await.unwrap();
         let key_account = accounts.iter().find(|account| account.active).unwrap();
         assert_eq!(key_account.plan.as_deref(), Some("API key"));
         assert_eq!(key_account.label, "API key ·…abcd");
         assert_eq!(
             stores
-                .usage_request(HarnessId::Codex, &key_account.id)
+                .usage_request(&CodexSlotBackend, &key_account.id)
                 .await
                 .err()
                 .as_deref(),
@@ -1345,9 +1489,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let stores = stores(tmp.path(), None);
         write_codex_team_login(&stores, "erin@team.com", "user-erin", "ws-team");
-        stores.list(HarnessId::Codex).await.unwrap();
+        stores.list(&CodexSlotBackend).await.unwrap();
         write_codex_team_login(&stores, "finn@team.com", "user-finn", "ws-team");
-        let accounts = stores.list(HarnessId::Codex).await.unwrap();
+        let accounts = stores.list(&CodexSlotBackend).await.unwrap();
         assert_eq!(
             labels(&accounts),
             vec![
@@ -1362,9 +1506,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let stores = stores(tmp.path(), None);
         write_codex_login(&stores, "carol@example.com", "acct-carol");
-        let carol_id = stores.list(HarnessId::Codex).await.unwrap()[0].id.clone();
+        let carol_id = stores.list(&CodexSlotBackend).await.unwrap()[0].id.clone();
         write_codex_auth(&stores, json!({ "something": "else" }));
-        assert!(stores.activate(HarnessId::Codex, &carol_id).await.is_err());
+        assert!(stores.activate(&CodexSlotBackend, &carol_id).await.is_err());
         assert_eq!(
             read_json_file(&stores.codex_auth_file()),
             json!({ "something": "else" })
@@ -1376,36 +1520,28 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let stores = stores(tmp.path(), None);
         write_claude_login(&stores, "alice@example.com", "uuid-alice", "token-alice");
-        let alice_id = stores.list(HarnessId::ClaudeCode).await.unwrap()[0]
-            .id
-            .clone();
+        let alice_id = stores.list(&ClaudeSlotBackend).await.unwrap()[0].id.clone();
 
         assert!(
             stores
-                .remove(HarnessId::ClaudeCode, "../../evil")
+                .remove(&ClaudeSlotBackend, "../../evil")
                 .await
                 .is_err()
         );
         assert!(
             stores
-                .remove(HarnessId::ClaudeCode, "ABCDEF0123456789")
+                .remove(&ClaudeSlotBackend, "ABCDEF0123456789")
                 .await
                 .is_err()
         );
         assert!(
-            stores
-                .remove(HarnessId::ClaudeCode, &alice_id)
-                .await
-                .is_err(),
+            stores.remove(&ClaudeSlotBackend, &alice_id).await.is_err(),
             "the live login is never removed"
         );
 
         write_claude_login(&stores, "bob@example.com", "uuid-bob", "token-bob");
-        stores
-            .remove(HarnessId::ClaudeCode, &alice_id)
-            .await
-            .unwrap();
-        let accounts = stores.list(HarnessId::ClaudeCode).await.unwrap();
+        stores.remove(&ClaudeSlotBackend, &alice_id).await.unwrap();
+        let accounts = stores.list(&ClaudeSlotBackend).await.unwrap();
         assert_eq!(
             labels(&accounts),
             vec![("bob@example.com".to_string(), true)]

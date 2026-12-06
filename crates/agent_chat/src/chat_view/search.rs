@@ -47,7 +47,12 @@ impl ChatView {
         markdown: &Entity<Markdown>,
         cx: &mut App,
     ) {
-        let Some(start) = self.search.matches.iter().position(|found| found.entry == entry) else {
+        let Some(start) = self
+            .search
+            .matches
+            .iter()
+            .position(|found| found.entry == entry)
+        else {
             return;
         };
         let ranges: Vec<_> = self.search.matches[start..]
@@ -60,7 +65,9 @@ impl ChatView {
             .active
             .and_then(|active| active.checked_sub(start))
             .filter(|active| *active < ranges.len());
-        markdown.update(cx, |markdown, cx| markdown.set_search_highlights(ranges, active, cx));
+        markdown.update(cx, |markdown, cx| {
+            markdown.set_search_highlights(ranges, active, cx)
+        });
         self.search.highlighted.push(markdown.clone());
     }
 
@@ -329,7 +336,7 @@ fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
 mod tests {
     use super::*;
     use crate::{
-        AgentKind,
+        AgentProfileId,
         session::tests::{feed_events, feed_user, new_store},
     };
     use agent_harness::AgentEvent;
@@ -348,7 +355,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         for turn in 0..60 {
             let question = if turn == 50 {
@@ -502,7 +513,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let reply = |text: &str| vec![AgentEvent::TextDelta { text: text.into() }];
         feed_user(&session, "find it", cx);
@@ -554,7 +569,10 @@ mod tests {
 
     #[test]
     fn hidden_ranges_merge_into_sorted_disjoint_spans() {
-        assert_eq!(merge_ranges(vec![8..12, 0..3, 2..5, 12..14]), vec![0..5, 8..14]);
+        assert_eq!(
+            merge_ranges(vec![8..12, 0..3, 2..5, 12..14]),
+            vec![0..5, 8..14]
+        );
         assert_eq!(merge_ranges(Vec::new()), Vec::<Range<usize>>::new());
     }
 }

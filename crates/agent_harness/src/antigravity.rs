@@ -1,10 +1,13 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::acp::AcpAgent;
-use crate::{HarnessId, PermissionMode, ReasoningLevel};
+use crate::{AgentProfileId, PermissionMode, ReasoningLevel};
+
+pub const MISSING_MESSAGE: &str =
+    i18n::n!("Antigravity isn't installed. Install the Antigravity CLI and try again.");
 
 pub static ANTIGRAVITY: AcpAgent = AcpAgent {
-    id: HarnessId::Antigravity,
+    id: AgentProfileId::ANTIGRAVITY,
     name: "Antigravity",
     program: "agy",
     args: &["acp"],
@@ -23,12 +26,15 @@ pub static ANTIGRAVITY: AcpAgent = AcpAgent {
     sign_in_hint: i18n::n!(
         "Antigravity isn't signed in. Run `agy` in a terminal to sign in, then try again."
     ),
+    missing_message: MISSING_MESSAGE,
     command_output,
     reasoning_levels: &[
         ReasoningLevel::Low,
         ReasoningLevel::Medium,
         ReasoningLevel::High,
     ],
+    config_files,
+    env_prefixes: &["AGY_", "GEMINI_", "GOOGLE_"],
 };
 
 fn install_paths() -> Vec<PathBuf> {
@@ -39,6 +45,14 @@ fn install_paths() -> Vec<PathBuf> {
     paths.push(PathBuf::from("/opt/homebrew/bin/agy"));
     paths.push(PathBuf::from("/usr/local/bin/agy"));
     paths
+}
+
+fn config_files(home: &Path) -> Vec<PathBuf> {
+    let root = home.join(".gemini");
+    vec![
+        root.join("config").join("config.json"),
+        root.join("antigravity-cli").join("installation_id"),
+    ]
 }
 
 /// Antigravity puts timestamps and the exit code ahead of a command's real output.

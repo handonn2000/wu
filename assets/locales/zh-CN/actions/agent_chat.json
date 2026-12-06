@@ -23,6 +23,10 @@
     "name": "新建 Antigravity 对话",
     "description": "开始新的 Antigravity 对话。"
   },
+  "agent_chat::NewAgentChat": {
+    "name": "新建智能体对话",
+    "description": "使用指定的智能体配置开始新对话。"
+  },
   "agent_chat::NewClaudeChat": {
     "name": "新建 Claude 对话",
     "description": "开始新的 Claude Code 对话。"

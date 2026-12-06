@@ -288,7 +288,7 @@ impl Render for BackgroundTasksCard {
 mod tests {
     use super::*;
     use crate::{
-        AgentKind,
+        AgentProfileId,
         session::tests::{feed_events, new_store},
     };
     use agent_harness::AgentEvent;
@@ -306,7 +306,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         feed_events(
             &session,

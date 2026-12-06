@@ -1,7 +1,7 @@
 use super::{ChatView, ui};
 use crate::{
-    AcceptCommand, AgentKind, DismissCommands, NewAntigravityChat, NewClaudeChat, NewCodexChat,
-    NewOpencodeChat, SelectNextCommand, SelectPreviousCommand, Send, ToggleFocus,
+    AcceptCommand, AgentProfileId, DismissCommands, NewAgentChat, SelectNextCommand,
+    SelectPreviousCommand, Send, ToggleFocus,
     chat_style::{MENU_ITEM_RADIUS, icon, ink, popover_card, selected_row, working_animation},
     slash_commands::{
         AppCommand, CommandItem, CommandTarget, CommandToken, TokenKind, command_items,
@@ -171,14 +171,14 @@ fn mention_item(path: PathBuf, is_dir: bool, cwd: &Path) -> MentionItem {
 }
 
 impl ChatView {
-    fn session_kind_and_cwd(&self, cx: &App) -> (AgentKind, PathBuf) {
+    fn session_kind_and_cwd(&self, cx: &App) -> (AgentProfileId, PathBuf) {
         let session = self.session.read(cx);
-        (session.kind(), session.metadata().cwd.clone())
+        (session.kind().clone(), session.metadata().cwd.clone())
     }
 
     pub(super) fn command_items(&self, cx: &App) -> Vec<CommandItem> {
         let (kind, cwd) = self.session_kind_and_cwd(cx);
-        let catalog = self.store.read(cx).commands(kind, &cwd);
+        let catalog = self.store.read(cx).commands(&kind, &cwd);
         command_items(catalog.map_or(&[], |catalog| catalog.commands.as_slice()))
     }
 
@@ -211,18 +211,29 @@ impl ChatView {
                     })
                     .collect();
                 skills.sort_by_key(|(rank, _)| *rank);
-                skills.into_iter().map(|(_, skill)| Row::Skill(skill)).collect()
+                skills
+                    .into_iter()
+                    .map(|(_, skill)| Row::Skill(skill))
+                    .collect()
             }
-            TokenKind::Mention => self.mention_results.iter().cloned().map(Row::Mention).collect(),
+            TokenKind::Mention => self
+                .mention_results
+                .iter()
+                .cloned()
+                .map(Row::Mention)
+                .collect(),
         }
     }
 
-    /// Claude Code reports its skills as slash commands.
+    /// Profiles like Claude Code report their skills as slash commands.
     fn available_skills(&self, cx: &App) -> (Vec<agent_harness::Skill>, bool) {
         let (kind, cwd) = self.session_kind_and_cwd(cx);
         let store = self.store.read(cx);
-        if kind == AgentKind::Claude {
-            let Some(catalog) = store.commands(kind, &cwd) else {
+        if agent_spi::agent_registry(cx)
+            .capabilities(&kind)
+            .skills_from_slash_commands
+        {
+            let Some(catalog) = store.commands(&kind, &cwd) else {
                 return (Vec::new(), false);
             };
             let skills = catalog
@@ -239,7 +250,7 @@ impl ChatView {
             return (skills, catalog.loaded);
         }
         store
-            .skills(kind, &cwd)
+            .skills(&kind, &cwd)
             .map_or((Vec::new(), false), |catalog| {
                 (catalog.skills.clone(), catalog.loaded)
             })
@@ -293,9 +304,12 @@ impl ChatView {
             }
             _ => {
                 let (agent, cwd) = self.session_kind_and_cwd(cx);
+                let skills_from_slash_commands = agent_spi::agent_registry(cx)
+                    .capabilities(&agent)
+                    .skills_from_slash_commands;
                 self.store.update(cx, |store, cx| match kind {
                     TokenKind::Command => store.refresh_commands(agent, cwd, cx),
-                    TokenKind::Skill if agent == AgentKind::Claude => {
+                    TokenKind::Skill if skills_from_slash_commands => {
                         store.refresh_commands(agent, cwd, cx)
                     }
                     TokenKind::Skill => store.refresh_skills(agent, cwd, cx),
@@ -525,7 +539,12 @@ impl ChatView {
         });
     }
 
-    pub(super) fn pick_command(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_command(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(row) = self.rows(cx).into_iter().nth(index) else {
             return;
         };
@@ -630,12 +649,12 @@ impl ChatView {
     ) {
         match command {
             AppCommand::Model => self.model_picker.show(window, cx),
-            AppCommand::New => match self.session.read(cx).kind() {
-                AgentKind::Claude => window.dispatch_action(Box::new(NewClaudeChat), cx),
-                AgentKind::Codex => window.dispatch_action(Box::new(NewCodexChat), cx),
-                AgentKind::Opencode => window.dispatch_action(Box::new(NewOpencodeChat), cx),
-                AgentKind::Antigravity => window.dispatch_action(Box::new(NewAntigravityChat), cx),
-            },
+            AppCommand::New => window.dispatch_action(
+                Box::new(NewAgentChat {
+                    profile_id: self.session.read(cx).kind().clone(),
+                }),
+                cx,
+            ),
             AppCommand::Resume => window.dispatch_action(Box::new(ToggleFocus), cx),
             AppCommand::Stop => self.session.update(cx, |session, cx| session.stop(cx)),
             AppCommand::Settings | AppCommand::Diff | AppCommand::Files | AppCommand::Terminal => {
@@ -659,8 +678,8 @@ impl ChatView {
         let Some((name, _)) = agent_harness::leading_command(text) else {
             return false;
         };
-        if self.session.read(cx).kind() != AgentKind::Claude
-            || !agent_harness::claude::is_hidden_command(name)
+        let capabilities = agent_spi::agent_registry(cx).capabilities(self.session.read(cx).kind());
+        if !(capabilities.is_hidden_slash_command)(name)
             || self
                 .command_items(cx)
                 .iter()
@@ -700,7 +719,7 @@ impl ChatView {
         let store = self.store.read(cx);
         let (loading, error, empty_message) = match menu.kind {
             TokenKind::Command => {
-                let catalog = store.commands(kind, &cwd);
+                let catalog = store.commands(&kind, &cwd);
                 (
                     catalog.is_none_or(|catalog| catalog.is_loading() && !catalog.loaded),
                     catalog.and_then(|catalog| catalog.error.clone()),
@@ -727,112 +746,113 @@ impl ChatView {
                 .text_color(color)
                 .child(text)
         };
-        let row_elements: Vec<AnyElement> = rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let selected = index == menu.selected;
-                let detail = row.detail();
-                let has_detail = !detail.is_empty();
-                h_flex()
-                    .id(("agent-completion", index))
-                    .flex_none()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .py(px(6.))
-                    .rounded(px(MENU_ITEM_RADIUS))
-                    .cursor_pointer()
-                    .text_size(ui(13.))
-                    .map(|this| {
-                        if selected {
-                            this.bg(selected_row(cx))
-                        } else {
-                            let hover = selected_row(cx);
-                            this.hover(move |style| style.bg(hover))
-                        }
-                    })
-                    .child(div().flex_none().size(px(16.)).child(row.icon(16., cx)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.text)
-                            .map(|this| {
-                                if has_detail {
-                                    this.flex_none().max_w(relative(0.55))
-                                } else {
-                                    this.flex_1()
-                                }
-                            })
-                            .child(row.label()),
-                    )
-                    .when(has_detail, |this| {
-                        this.child(
+        let row_elements: Vec<AnyElement> =
+            rows.into_iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    let selected = index == menu.selected;
+                    let detail = row.detail();
+                    let has_detail = !detail.is_empty();
+                    h_flex()
+                        .id(("agent-completion", index))
+                        .flex_none()
+                        .gap(px(8.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(MENU_ITEM_RADIUS))
+                        .cursor_pointer()
+                        .text_size(ui(13.))
+                        .map(|this| {
+                            if selected {
+                                this.bg(selected_row(cx))
+                            } else {
+                                let hover = selected_row(cx);
+                                this.hover(move |style| style.bg(hover))
+                            }
+                        })
+                        .child(div().flex_none().size(px(16.)).child(row.icon(16., cx)))
+                        .child(
                             div()
-                                .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(ui(12.5))
-                                .text_color(colors.text_muted)
-                                .child(detail),
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(colors.text)
+                                .map(|this| {
+                                    if has_detail {
+                                        this.flex_none().max_w(relative(0.55))
+                                    } else {
+                                        this.flex_1()
+                                    }
+                                })
+                                .child(row.label()),
                         )
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.pick_command(index, window, cx)
-                    }))
-                    .into_any_element()
-            })
-            .collect();
+                        .when(has_detail, |this| {
+                            this.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(ui(12.5))
+                                    .text_color(colors.text_muted)
+                                    .child(detail),
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.pick_command(index, window, cx)
+                        }))
+                        .into_any_element()
+                })
+                .collect();
         let empty = row_elements.is_empty();
-        let card = popover_card(cx)
-            .relative()
-            .w_full()
-            .max_h(px(320.))
-            .bg(colors.elevated_surface_background.opacity(0.85))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    |bounds, (), window, _| {
-                        window.paint_backdrop_blur(bounds, Corners::all(px(11.)), px(16.))
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .when_some(error, |this, error| {
-                this.child(message_row(error, cx.theme().status().error))
-            })
-            .map(|this| {
-                if empty && loading {
-                    this.child(v_flex().py(px(4.)).gap(px(6.)).children((0..3usize).map(
-                        |index| {
-                            div()
-                                .h(px(28.))
-                                .rounded(px(6.))
-                                .bg(ink(0.04, cx))
-                                .with_animation(
-                                    ("agent-completion-skeleton", index),
-                                    working_animation(Duration::from_millis(1400))
-                                        .with_easing(pulsating_between(0.35, 0.75)),
-                                    |this, delta| this.opacity(delta),
-                                )
+        let card =
+            popover_card(cx)
+                .relative()
+                .w_full()
+                .max_h(px(320.))
+                .bg(colors.elevated_surface_background.opacity(0.85))
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        |bounds, (), window, _| {
+                            window.paint_backdrop_blur(bounds, Corners::all(px(11.)), px(16.))
                         },
-                    )))
-                } else if empty {
-                    this.child(message_row(empty_message, colors.text_muted))
-                } else {
-                    this.child(
-                        v_flex()
-                            .id("agent-completion-list")
-                            .max_h(px(310.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.command_scroll)
-                            .gap(px(2.))
-                            .children(row_elements),
                     )
-                }
-            });
+                    .absolute()
+                    .inset_0(),
+                )
+                .when_some(error, |this, error| {
+                    this.child(message_row(error, cx.theme().status().error))
+                })
+                .map(|this| {
+                    if empty && loading {
+                        this.child(v_flex().py(px(4.)).gap(px(6.)).children((0..3usize).map(
+                            |index| {
+                                div()
+                                    .h(px(28.))
+                                    .rounded(px(6.))
+                                    .bg(ink(0.04, cx))
+                                    .with_animation(
+                                        ("agent-completion-skeleton", index),
+                                        working_animation(Duration::from_millis(1400))
+                                            .with_easing(pulsating_between(0.35, 0.75)),
+                                        |this, delta| this.opacity(delta),
+                                    )
+                            },
+                        )))
+                    } else if empty {
+                        this.child(message_row(empty_message, colors.text_muted))
+                    } else {
+                        this.child(
+                            v_flex()
+                                .id("agent-completion-list")
+                                .max_h(px(310.))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.command_scroll)
+                                .gap(px(2.))
+                                .children(row_elements),
+                        )
+                    }
+                });
         deferred(
             div()
                 .absolute()

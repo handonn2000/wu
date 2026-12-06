@@ -13,11 +13,16 @@ path = "src/agent_harness.rs"
 doctest = false
 
 [dependencies]
+agent_spi.workspace = true
+anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 chrono.workspace = true
 futures.workspace = true
+gpui.workspace = true
+http_client.workspace = true
 i18n.workspace = true
+icons.workspace = true
 indexmap.workspace = true
 log.workspace = true
 reqwest.workspace = true
@@ -31,6 +36,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "r
 tokio-util.workspace = true
 tracing = { workspace = true, features = ["log"] }
 uuid.workspace = true
+wu_kernel.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
@@ -39,5 +45,6 @@ libc.workspace = true
 security-framework = "3.5"
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }

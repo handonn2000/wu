@@ -1,10 +1,11 @@
 use crate::{
-    AgentChatSettings, AgentKind, ContinueSavedChat, NewAntigravityChat, NewClaudeChat,
+    AgentChatSettings, ContinueSavedChat, NewAgentChat, NewAntigravityChat, NewClaudeChat,
     NewCodexChat, NewOpencodeChat, ToggleFocus,
     chat_style::{accent, ink, selected_row, text_faint, ui, wash, working_animation},
     chat_view::ChatView,
     session::{AgentSession, AgentStore, ChatListPrefs, ChatOutcome, SessionSummary},
 };
+use agent_harness::AgentProfileId;
 use anyhow::Result;
 use collections::{HashMap, HashSet};
 use editor::{Editor, EditorEvent};
@@ -50,7 +51,6 @@ const HARNESS_ICON_SIZE: f32 = 13.0;
 const COMPACT_TIME_WIDTH: f32 = 30.0;
 const LABEL_FADE_BAND: f32 = 20.0;
 const LIST_FADE_BAND: f32 = 24.0;
-const CLAUDE_BRAND: u32 = 0xD97757;
 const SPINNER_PERIOD: Duration = Duration::from_millis(750);
 const SPINNER_DIM: f32 = 0.1;
 const SPINNER_CELL: f32 = 2.0;
@@ -65,24 +65,29 @@ pub fn init(cx: &mut App) {
                     workspace.toggle_panel_focus::<AgentPanel>(window, cx);
                 }
             })
+            .register_action(|workspace, action: &NewAgentChat, window, cx| {
+                if agent_chat_enabled(cx) {
+                    new_chat(workspace, action.profile_id.clone(), window, cx);
+                }
+            })
             .register_action(|workspace, _: &NewClaudeChat, window, cx| {
                 if agent_chat_enabled(cx) {
-                    new_chat(workspace, AgentKind::Claude, window, cx);
+                    new_chat(workspace, AgentProfileId::CLAUDE_CODE, window, cx);
                 }
             })
             .register_action(|workspace, _: &NewCodexChat, window, cx| {
                 if agent_chat_enabled(cx) {
-                    new_chat(workspace, AgentKind::Codex, window, cx);
+                    new_chat(workspace, AgentProfileId::CODEX, window, cx);
                 }
             })
             .register_action(|workspace, _: &NewOpencodeChat, window, cx| {
                 if agent_chat_enabled(cx) {
-                    new_chat(workspace, AgentKind::Opencode, window, cx);
+                    new_chat(workspace, AgentProfileId::OPENCODE, window, cx);
                 }
             })
             .register_action(|workspace, _: &NewAntigravityChat, window, cx| {
                 if agent_chat_enabled(cx) {
-                    new_chat(workspace, AgentKind::Antigravity, window, cx);
+                    new_chat(workspace, AgentProfileId::ANTIGRAVITY, window, cx);
                 }
             })
             .register_action(|workspace, _: &ContinueSavedChat, window, cx| {
@@ -117,7 +122,7 @@ pub(crate) fn store_for(workspace: &Workspace, cx: &mut App) -> Entity<AgentStor
 
 fn new_chat(
     workspace: &mut Workspace,
-    kind: AgentKind,
+    kind: AgentProfileId,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
@@ -128,7 +133,7 @@ fn new_chat(
 
 pub(crate) fn create_session(
     workspace: &mut Workspace,
-    kind: AgentKind,
+    kind: AgentProfileId,
     cx: &mut Context<Workspace>,
 ) -> Option<Entity<AgentSession>> {
     let project = workspace.project().clone();
@@ -184,9 +189,9 @@ fn open_chat_in(
     if !agent_chat_enabled(cx) {
         return;
     }
-    let kind = session.read(cx).kind();
+    let kind = session.read(cx).kind().clone();
     let store = store_for(workspace, cx);
-    store.update(cx, |store, cx| store.update_agent_if_due(kind, cx));
+    store.update(cx, |store, cx| store.update_agent_if_due(&kind, cx));
     if !split && crate::chat_panel::should_open_in_panel(workspace, cx) {
         crate::chat_panel::show_chat_in_panel(workspace, session, store, window, cx);
         return;
@@ -269,9 +274,14 @@ impl AgentPanel {
             });
             editor
         });
+        let registry_changes = agent_spi::ensure_agent_registry_changes(cx);
         Self {
             _subscriptions: vec![
                 cx.observe(&store, |this, _, cx| {
+                    this.list_model = None;
+                    cx.notify();
+                }),
+                cx.observe(&registry_changes, |this, _, cx| {
                     this.list_model = None;
                     cx.notify();
                 }),
@@ -553,21 +563,19 @@ impl AgentPanel {
             .anchor(gpui::Anchor::TopRight)
             .menu(move |window, cx| {
                 let workspace = workspace.clone();
-                let agents = AgentChatSettings::get_global(cx).agents().to_vec();
+                let agents = AgentChatSettings::get_global(cx).visible_agents(cx);
+                let registry = agent_spi::agent_registry(cx);
                 Some(ContextMenu::build(window, cx, move |menu, _, _| {
                     let menu = agents.into_iter().fold(menu, |menu, kind| {
                         let workspace = workspace.clone();
-                        menu.entry(
-                            kind.label(),
-                            Some(new_chat_action(kind)),
-                            move |window, cx| {
-                                workspace
-                                    .update(cx, |workspace, cx| {
-                                        new_chat(workspace, kind, window, cx)
-                                    })
-                                    .log_err();
-                            },
-                        )
+                        let label = registry.display_name(&kind);
+                        let action = new_chat_action(&kind);
+                        menu.entry(label, Some(action), move |window, cx| {
+                            let kind = kind.clone();
+                            workspace
+                                .update(cx, |workspace, cx| new_chat(workspace, kind, window, cx))
+                                .log_err();
+                        })
                     });
                     menu.separator().entry(
                         t!("Continue Saved Chat…"),
@@ -665,15 +673,17 @@ impl AgentPanel {
         let colors = cx.theme().colors();
         let text = colors.text;
         let hover = colors.element_hover;
-        let agents = AgentChatSettings::get_global(cx).agents();
+        let registry = agent_spi::agent_registry(cx);
+        let agents = AgentChatSettings::get_global(cx).visible_agents(cx);
         let only_one = agents.len() == 1;
-        let new_chat_button = |kind: AgentKind| {
+        let new_chat_button = |kind: AgentProfileId| {
             let workspace = self.workspace.clone();
+            let label = registry.display_name(&kind);
+            let icon = registry.icon(&kind);
+            let tint = registry.brand_rgb(&kind).map(|hex| rgb(hex).into());
+            let button_id = SharedString::from(format!("agent-panel-empty-{}", kind.as_str()));
             h_flex()
-                .id(SharedString::from(format!(
-                    "agent-panel-empty-{}",
-                    kind.label()
-                )))
+                .id(button_id)
                 .w_full()
                 .h(px(32.))
                 .gap(px(SPACE_SM))
@@ -687,19 +697,16 @@ impl AgentPanel {
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .on_click(move |_, window, cx| {
+                    let kind = kind.clone();
                     workspace
                         .update(cx, |workspace, cx| new_chat(workspace, kind, window, cx))
                         .log_err();
                 })
-                .child(glyph(
-                    agent_logo(kind),
-                    16.,
-                    agent_tint(kind).unwrap_or(text),
-                ))
+                .child(glyph(icon, 16., tint.unwrap_or(text)))
                 .child(if only_one {
-                    t!("New {agent} chat", agent = kind.label())
+                    t!("New {agent} chat", agent = label)
                 } else {
-                    kind.label().into()
+                    label
                 })
         };
         v_flex()
@@ -730,7 +737,7 @@ impl AgentPanel {
                     .max_w(px(220.))
                     .pt(px(16.))
                     .gap(px(6.))
-                    .children(agents.iter().map(|kind| new_chat_button(*kind))),
+                    .children(agents.iter().map(|kind| new_chat_button(kind.clone()))),
             )
     }
 
@@ -935,8 +942,10 @@ impl AgentPanel {
                 .text_color(subline)
                 .child(corner_body),
         );
-        let harness_icon = agent_logo(session.kind);
-        let harness_tint = agent_tint(session.kind);
+        let registry = agent_spi::agent_registry(cx);
+        let harness_icon = registry.icon(&session.kind);
+        let harness_tint: Option<Hsla> =
+            registry.brand_rgb(&session.kind).map(|hex| rgb(hex).into());
         let title_content = match renaming {
             Some(field) => self.rename_field(&field.editor, cx),
             None => faded_label(
@@ -1462,22 +1471,6 @@ fn disclosure_chevron(open: bool, color: Hsla) -> impl IntoElement {
     )
 }
 
-fn agent_logo(kind: AgentKind) -> IconName {
-    match kind {
-        AgentKind::Claude => IconName::AgentClaude,
-        AgentKind::Codex => IconName::AgentCodex,
-        AgentKind::Opencode => IconName::AgentOpencode,
-        AgentKind::Antigravity => IconName::AgentAntigravity,
-    }
-}
-
-fn agent_tint(kind: AgentKind) -> Option<Hsla> {
-    match kind {
-        AgentKind::Claude => Some(rgb(CLAUDE_BRAND).into()),
-        AgentKind::Codex | AgentKind::Opencode | AgentKind::Antigravity => None,
-    }
-}
-
 pub(crate) fn glyph(icon: IconName, size: f32, color: Hsla) -> Svg {
     svg()
         .path(icon.path())
@@ -1854,13 +1847,10 @@ fn project_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-pub(crate) fn new_chat_action(kind: AgentKind) -> Box<dyn Action> {
-    match kind {
-        AgentKind::Claude => Box::new(NewClaudeChat),
-        AgentKind::Codex => Box::new(NewCodexChat),
-        AgentKind::Opencode => Box::new(NewOpencodeChat),
-        AgentKind::Antigravity => Box::new(NewAntigravityChat),
-    }
+pub(crate) fn new_chat_action(kind: &AgentProfileId) -> Box<dyn Action> {
+    Box::new(NewAgentChat {
+        profile_id: kind.clone(),
+    })
 }
 
 impl EventEmitter<PanelEvent> for AgentPanel {}
@@ -2010,7 +2000,7 @@ mod tests {
     fn session(id: &str, project: &str) -> SessionSummary {
         SessionSummary {
             id: id.to_string(),
-            kind: AgentKind::Claude,
+            kind: AgentProfileId::CLAUDE_CODE,
             title: SharedString::from(id.to_string()),
             created_at: 0,
             updated_at: 0,
@@ -2164,7 +2154,7 @@ mod tests {
             cx.new(|cx| AgentPanel::new(store.clone(), project, workspace, window, cx))
         });
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, paths::home_dir().clone(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, paths::home_dir().clone(), cx)
         });
         let text = |text: &str| vec![AgentEvent::TextDelta { text: text.into() }];
         let rows = |cx: &mut gpui::VisualTestContext| {

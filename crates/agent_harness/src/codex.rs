@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 use tokio::io::AsyncBufReadExt;
 use tokio::sync::mpsc;
 
+use crate::model_context::{ModelContextExt as _, ModelContextSpec};
 use crate::{
-    AgentEvent, DoneStatus, ExternalSession, HarnessId, Model, ModelOption, ModelOptionChoice,
+    AgentEvent, AgentProfileId, DoneStatus, ExternalSession, Model, ModelOption, ModelOptionChoice,
     PermissionMode, ReasoningLevel, RunRequest, Skill, SkillRef, SlashCommand, SteeringMode,
     UserInputAnswer, UserInputQuestion,
 };
@@ -84,6 +85,17 @@ impl Default for CodexHarness {
     }
 }
 
+pub const PERMISSION_CHOICES: &[PermissionMode] = &[
+    PermissionMode::ReadOnly,
+    PermissionMode::Auto,
+    PermissionMode::ApproveForMe,
+    PermissionMode::FullAccess,
+];
+
+pub const MISSING_MESSAGE: &str = i18n::n!(
+    "Codex isn't installed. Install it, or use OpenCode to connect your own API or a local model."
+);
+
 impl CodexHarness {
     pub fn new() -> Self {
         Self::default()
@@ -112,7 +124,8 @@ impl CodexHarness {
         }
         resolve_codex_executable().ok_or_else(|| {
             HarnessError::agent_missing(
-                HarnessId::Codex,
+                AgentProfileId::CODEX,
+                MISSING_MESSAGE,
                 "searched PATH, ~/.local/bin, \
                  ~/.codex/bin, ~/.npm-global/bin, /opt/homebrew/bin, /usr/local/bin, \
                  and fnm/nvm/volta/pnpm/bun install dirs; Windows also checks USERPROFILE \
@@ -123,7 +136,17 @@ impl CodexHarness {
     }
 
     fn current_model_context(&self) -> Result<crate::ModelContext, HarnessError> {
-        crate::model_context::context(self.id(), &self.resolve_executable()?, &[])
+        let home = crate::executable::home_or_current_dir();
+        let files =
+            [crate::model_context::root("CODEX_HOME", home.join(".codex")).join("auth.json")];
+        crate::model_context::compute(
+            &self.resolve_executable()?,
+            ModelContextSpec {
+                files: &files,
+                env_prefixes: &["CODEX_", "OPENAI_"],
+                ignore_schema_only_json: false,
+            },
+        )
     }
 
     async fn probe_app_server<T, F, Fut>(
@@ -139,7 +162,9 @@ impl CodexHarness {
         let exe = self.resolve_executable()?;
         let mut cmd = crate::process::command(&exe);
         cmd.arg("app-server");
-        cmd.current_dir(cwd.map_or_else(crate::executable::scratch_dir, std::path::Path::to_path_buf));
+        cmd.current_dir(
+            cwd.map_or_else(crate::executable::scratch_dir, std::path::Path::to_path_buf),
+        );
         crate::compose_child_path(&mut cmd, &exe);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -488,8 +513,11 @@ fn parse_model_list_page(result: &Value) -> (Vec<(Model, bool)>, Option<String>)
 
 #[async_trait]
 impl Harness for CodexHarness {
-    fn id(&self) -> HarnessId {
-        HarnessId::Codex
+    fn id(&self) -> AgentProfileId {
+        AgentProfileId::CODEX
+    }
+    fn permission_choices(&self) -> &[PermissionMode] {
+        PERMISSION_CHOICES
     }
     fn display_name(&self) -> &str {
         // Must match the registry's lazy descriptor so the catalog entry stays stable.
@@ -1079,7 +1107,7 @@ async fn run_session(session: Session) {
     } = controls;
     let request_input = Arc::new(request_input);
 
-    let mut permission = request.permission.for_harness(HarnessId::Codex);
+    let mut permission = request.permission.for_choices(PERMISSION_CHOICES);
     let mut permission_open = true;
     let approvals_reviewer = (permission == PermissionMode::ApproveForMe).then_some("auto_review");
     let started_with_reviewer = approvals_reviewer.is_some();
@@ -1223,7 +1251,7 @@ async fn run_session(session: Session) {
     if !send(
         &event_tx,
         AgentEvent::SessionStarted {
-            harness: HarnessId::Codex,
+            harness: AgentProfileId::CODEX,
             model: request.model.clone().unwrap_or_default(),
             tools: Vec::new(),
             cwd: request.cwd.clone(),
@@ -1475,7 +1503,7 @@ async fn run_session(session: Session) {
 
             changed = permission_changes.changed(), if permission_open => match changed {
                 Ok(()) => {
-                    permission = permission_changes.borrow_and_update().for_harness(HarnessId::Codex);
+                    permission = permission_changes.borrow_and_update().for_choices(PERMISSION_CHOICES);
                 }
                 Err(_) => permission_open = false,
             },
@@ -2328,7 +2356,7 @@ mod tests {
             crate::SandboxLevel::DangerFullAccess
         );
         assert_eq!(
-            PermissionMode::AcceptEdits.for_harness(HarnessId::Codex),
+            PermissionMode::AcceptEdits.for_choices(PERMISSION_CHOICES),
             PermissionMode::Auto
         );
     }

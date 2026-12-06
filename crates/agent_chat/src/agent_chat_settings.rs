@@ -1,12 +1,12 @@
-use agent_harness::{PermissionMode, ReasoningLevel};
+use agent_harness::{AgentProfileId, PermissionMode, ReasoningLevel};
+use collections::{HashMap, HashSet};
+use gpui::App;
 use settings::{
     AgentChatAgent, AgentChatDefaultEffort, AgentChatWhileWorking, AntigravityPermissionDefault,
     ClaudeCodePermissionDefault, CodexPermissionDefault, ContextTokens, DockSide,
     OpencodePermissionDefault, RegisterSetting, Settings,
 };
 pub use settings::{AgentChatModelPickerLayout, AgentChatSendKey};
-
-use crate::AgentKind;
 
 #[derive(Clone, Debug, RegisterSetting)]
 pub struct AgentChatSettings {
@@ -24,8 +24,8 @@ pub struct AgentChatSettings {
     pub notify_only_in_background: bool,
     pub auto_compact_tokens: Option<u64>,
     pub default_effort: Option<ReasoningLevel>,
-    default_permissions: [(AgentKind, PermissionMode); 4],
-    agents: Vec<AgentKind>,
+    default_permissions: HashMap<AgentProfileId, PermissionMode>,
+    hidden_agents: HashSet<AgentProfileId>,
     pub steer_while_working: bool,
     pub confirm_quit_while_working: bool,
     pub prevent_idle_sleep: bool,
@@ -35,21 +35,51 @@ pub struct AgentChatSettings {
 
 #[derive(Clone, Debug, Default)]
 pub struct CommitMessageSettings {
-    pub agent: Option<AgentKind>,
+    pub agent: Option<AgentProfileId>,
     pub model: Option<String>,
     pub instructions: Option<String>,
 }
 
 impl AgentChatSettings {
-    pub fn default_permission(&self, kind: AgentKind) -> PermissionMode {
+    pub fn default_permission(&self, kind: &AgentProfileId) -> PermissionMode {
         self.default_permissions
-            .iter()
-            .find(|(agent, _)| *agent == kind)
-            .map_or(PermissionMode::Auto, |(_, mode)| *mode)
+            .get(kind)
+            .copied()
+            .unwrap_or(PermissionMode::Auto)
     }
 
-    pub fn agents(&self) -> &[AgentKind] {
-        &self.agents
+    pub fn visible_agents(&self, cx: &App) -> Vec<AgentProfileId> {
+        let all = agent_spi::agent_registry(cx).profile_ids();
+        let visible: Vec<AgentProfileId> = all
+            .iter()
+            .filter(|id| !self.hidden_agents.contains(*id))
+            .cloned()
+            .collect();
+        if visible.is_empty() { all } else { visible }
+    }
+
+    pub(crate) fn from_setting_agent(agent: AgentChatAgent) -> Option<AgentProfileId> {
+        match agent {
+            AgentChatAgent::Automatic => None,
+            AgentChatAgent::ClaudeCode => Some(AgentProfileId::CLAUDE_CODE),
+            AgentChatAgent::Codex => Some(AgentProfileId::CODEX),
+            AgentChatAgent::Opencode => Some(AgentProfileId::OPENCODE),
+            AgentChatAgent::Antigravity => Some(AgentProfileId::ANTIGRAVITY),
+        }
+    }
+
+    pub(crate) fn to_setting_agent(id: &AgentProfileId) -> Option<AgentChatAgent> {
+        if *id == AgentProfileId::CLAUDE_CODE {
+            Some(AgentChatAgent::ClaudeCode)
+        } else if *id == AgentProfileId::CODEX {
+            Some(AgentChatAgent::Codex)
+        } else if *id == AgentProfileId::OPENCODE {
+            Some(AgentChatAgent::Opencode)
+        } else if *id == AgentProfileId::ANTIGRAVITY {
+            Some(AgentChatAgent::Antigravity)
+        } else {
+            None
+        }
     }
 }
 
@@ -58,19 +88,35 @@ impl Settings for AgentChatSettings {
         let content = content.agent_chat.clone().unwrap_or_default();
         let permission = content.default_permission.clone().unwrap_or_default();
         let shown = content.agents.clone().unwrap_or_default();
-        let mut agents: Vec<AgentKind> = [
-            (AgentKind::Claude, shown.claude_code),
-            (AgentKind::Codex, shown.codex),
-            (AgentKind::Opencode, shown.opencode),
-            (AgentKind::Antigravity, shown.antigravity),
-        ]
-        .into_iter()
-        .filter(|(_, shown)| shown.unwrap_or(true))
-        .map(|(kind, _)| kind)
-        .collect();
-        if agents.is_empty() {
-            agents = AgentKind::ALL.to_vec();
+        let mut hidden_agents = HashSet::default();
+        for (id, flag) in [
+            (AgentProfileId::CLAUDE_CODE, shown.claude_code),
+            (AgentProfileId::CODEX, shown.codex),
+            (AgentProfileId::OPENCODE, shown.opencode),
+            (AgentProfileId::ANTIGRAVITY, shown.antigravity),
+        ] {
+            if flag == Some(false) {
+                hidden_agents.insert(id);
+            }
         }
+        let default_permissions = HashMap::from_iter([
+            (
+                AgentProfileId::CLAUDE_CODE,
+                claude_permission(permission.claude_code.unwrap_or_default()),
+            ),
+            (
+                AgentProfileId::CODEX,
+                codex_permission(permission.codex.unwrap_or_default()),
+            ),
+            (
+                AgentProfileId::OPENCODE,
+                opencode_permission(permission.opencode.unwrap_or_default()),
+            ),
+            (
+                AgentProfileId::ANTIGRAVITY,
+                antigravity_permission(permission.antigravity.unwrap_or_default()),
+            ),
+        ]);
         Self {
             enabled: content.enabled.unwrap_or(true),
             dock: content.dock.unwrap_or(DockSide::Left),
@@ -91,25 +137,8 @@ impl Settings for AgentChatSettings {
                     .clamped()
             }),
             default_effort: effort(content.default_effort.unwrap_or_default()),
-            default_permissions: [
-                (
-                    AgentKind::Claude,
-                    claude_permission(permission.claude_code.unwrap_or_default()),
-                ),
-                (
-                    AgentKind::Codex,
-                    codex_permission(permission.codex.unwrap_or_default()),
-                ),
-                (
-                    AgentKind::Opencode,
-                    opencode_permission(permission.opencode.unwrap_or_default()),
-                ),
-                (
-                    AgentKind::Antigravity,
-                    antigravity_permission(permission.antigravity.unwrap_or_default()),
-                ),
-            ],
-            agents,
+            default_permissions,
+            hidden_agents,
             steer_while_working: content.while_working.unwrap_or_default()
                 == AgentChatWhileWorking::Steer,
             confirm_quit_while_working: content.confirm_quit_while_working.unwrap_or(true),
@@ -118,7 +147,9 @@ impl Settings for AgentChatSettings {
             commit_message: {
                 let commit_message = content.commit_message.unwrap_or_default();
                 CommitMessageSettings {
-                    agent: commit_message.agent.and_then(AgentKind::from_setting),
+                    agent: commit_message
+                        .agent
+                        .and_then(AgentChatSettings::from_setting_agent),
                     model: commit_message
                         .model
                         .filter(|model| !model.trim().is_empty()),
@@ -177,26 +208,5 @@ fn antigravity_permission(mode: AntigravityPermissionDefault) -> PermissionMode 
         AntigravityPermissionDefault::AcceptEdits => PermissionMode::AcceptEdits,
         AntigravityPermissionDefault::Auto => PermissionMode::Auto,
         AntigravityPermissionDefault::FullAccess => PermissionMode::FullAccess,
-    }
-}
-
-impl AgentKind {
-    pub(crate) fn from_setting(agent: AgentChatAgent) -> Option<Self> {
-        match agent {
-            AgentChatAgent::Automatic => None,
-            AgentChatAgent::ClaudeCode => Some(AgentKind::Claude),
-            AgentChatAgent::Codex => Some(AgentKind::Codex),
-            AgentChatAgent::Opencode => Some(AgentKind::Opencode),
-            AgentChatAgent::Antigravity => Some(AgentKind::Antigravity),
-        }
-    }
-
-    pub(crate) fn to_setting(self) -> AgentChatAgent {
-        match self {
-            AgentKind::Claude => AgentChatAgent::ClaudeCode,
-            AgentKind::Codex => AgentChatAgent::Codex,
-            AgentKind::Opencode => AgentChatAgent::Opencode,
-            AgentKind::Antigravity => AgentChatAgent::Antigravity,
-        }
     }
 }

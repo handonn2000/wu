@@ -26,30 +26,30 @@ use crate::{
     usage_rings::{ContextCard, UsageCard, context_chip, usage_chip},
 };
 use agent_harness::{ToolCall, UserInputAnswer, UserInputQuestion, view};
-use i18n::{t, tc};
-use settings::{AgentChatSendKey, Settings as _};
-use gpui::Font;
-use theme_settings::ThemeSettings;
 use collections::{HashMap, HashSet};
 use editor::{Editor, EditorEvent};
+use gpui::ExternalPaths;
+use gpui::Font;
+#[cfg(test)]
+use gpui::ListOffset;
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, ContentMask,
-    Context, Entity, EventEmitter, FillOptions, FillRule, FocusHandle, Focusable, FontWeight,
-    Hsla, IntoElement, ParentElement, KeyContext, PathBuilder, PathStyle, Pixels, Point, Render,
-    ScrollHandle, SharedString, StyleRefinement, Styled, ObjectFit, Subscription, Svg,
-    ease_out_quint, Task, TextAlign, TextRun, TextStyleRefinement, Transformation,
-    UnderlineStyle, WeakEntity, Window, canvas, div, img, percentage, point, px, radians, size,
-    svg,
+    Context, Entity, EventEmitter, FillOptions, FillRule, FocusHandle, Focusable, FontWeight, Hsla,
+    IntoElement, KeyContext, ObjectFit, ParentElement, PathBuilder, PathStyle, Pixels, Point,
+    Render, ScrollHandle, SharedString, StyleRefinement, Styled, Subscription, Svg, Task,
+    TextAlign, TextRun, TextStyleRefinement, Transformation, UnderlineStyle, WeakEntity, Window,
+    canvas, div, ease_out_quint, img, percentage, point, px, radians, size, svg,
 };
+use gpui::{FollowMode, ListAlignment, ListState, list};
+use i18n::{t, tc};
 use markdown::{
-    CodeBlockRenderer, HeadingLevelStyles, Markdown, MarkdownElement, MarkdownFont, MarkdownOptions,
-    MarkdownStyle, TABLE_GROUP, TableActionsFn, parser::CodeBlockKind,
+    CodeBlockRenderer, HeadingLevelStyles, Markdown, MarkdownElement, MarkdownFont,
+    MarkdownOptions, MarkdownStyle, TABLE_GROUP, TableActionsFn, parser::CodeBlockKind,
 };
 use mermaid_render::{Diagram, DiagramTheme, MermaidDiagrams};
 use project::Project;
-use gpui::{FollowMode, ListAlignment, ListState, list};
-#[cfg(test)]
-use gpui::ListOffset;
+use settings::{AgentChatSendKey, Settings as _};
+use std::time::Instant;
 use std::{
     cell::Cell,
     ops::Range,
@@ -57,13 +57,9 @@ use std::{
     {sync::Arc, time::Duration},
 };
 use theme::ActiveTheme as _;
+use theme_settings::ThemeSettings;
+use ui::{Icon, IconName, IconSize, Label, PopoverMenu, PopoverMenuHandle, Tooltip, prelude::*};
 use util::ResultExt as _;
-use ui::{
-    Icon, IconName, IconSize, Label, PopoverMenu, PopoverMenuHandle,
-    Tooltip, prelude::*,
-};
-use std::time::Instant;
-use gpui::ExternalPaths;
 use workspace::{
     DraggedSelection, Workspace,
     item::{Item, ItemEvent, TabContentParams},
@@ -259,7 +255,11 @@ impl ChatView {
         let flavour = flavour_seed(&session.read(cx).metadata().id);
         let composer = cx.new(|cx| {
             let mut editor = Editor::auto_height(1, 10, window, cx);
-            editor.set_placeholder_text(&t!("Ask the agent. @ for files, / for commands"), window, cx);
+            editor.set_placeholder_text(
+                &t!("Ask the agent. @ for files, / for commands"),
+                window,
+                cx,
+            );
             editor.set_bar_cursor_width(px(1.), cx);
             editor.set_text_style_refinement(TextStyleRefinement {
                 font_size: Some(ui(14.).into()),
@@ -316,9 +316,9 @@ impl ChatView {
             cx.observe_window_activation(window, |this, window, cx| {
                 this.window_active = window.is_window_active();
                 if this.window_active && this.has_rendered && this.subagent.is_none() {
-                    let kind = this.session.read(cx).kind();
+                    let kind = this.session.read(cx).kind().clone();
                     this.store
-                        .update(cx, |store, cx| store.refresh_plan_usage(kind, false, cx));
+                        .update(cx, |store, cx| store.refresh_plan_usage(&kind, false, cx));
                 }
                 cx.notify();
             }),
@@ -433,15 +433,15 @@ impl ChatView {
     }
 
     fn start_lookups(&mut self, cx: &mut Context<Self>) {
-        let kind = self.session.read(cx).kind();
+        let kind = self.session.read(cx).kind().clone();
         let check_update = std::mem::take(&mut self.update_check_due);
         let store = self.store.clone();
         cx.defer(move |cx| {
             store.update(cx, |store, cx| {
-                store.ensure_models(kind, cx);
-                store.refresh_plan_usage(kind, false, cx);
+                store.ensure_models(kind.clone(), cx);
+                store.refresh_plan_usage(&kind, false, cx);
                 if check_update {
-                    store.update_agent_if_due(kind, cx);
+                    store.update_agent_if_due(&kind, cx);
                 }
             })
         });
@@ -450,8 +450,9 @@ impl ChatView {
                 cx.background_executor().timer(USAGE_POLL_INTERVAL).await;
                 let polled = this.update(cx, |this, cx| {
                     if this.window_active {
+                        let kind = this.session.read(cx).kind().clone();
                         this.store
-                            .update(cx, |store, cx| store.refresh_plan_usage(kind, false, cx));
+                            .update(cx, |store, cx| store.refresh_plan_usage(&kind, false, cx));
                     }
                 });
                 if polled.is_err() {
@@ -524,9 +525,8 @@ impl ChatView {
                 )
             })
             .collect();
-        self.answer_editors.retain(|question_id, _| {
-            free_text.iter().any(|(id, _, _)| id == question_id)
-        });
+        self.answer_editors
+            .retain(|question_id, _| free_text.iter().any(|(id, _, _)| id == question_id));
         if has_question && self.composer.focus_handle(cx).is_focused(window) {
             window.focus(&self.question_focus, cx);
         } else if !has_question && focus_was_in_question {
@@ -627,12 +627,7 @@ impl ChatView {
         self.docked
     }
 
-    pub(crate) fn set_docked(
-        &mut self,
-        docked: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn set_docked(&mut self, docked: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.docked = docked;
         if docked {
             self.close_side_pane(window, cx);
@@ -709,7 +704,11 @@ impl ChatView {
         match &self.subagent {
             Some(subagent) => session
                 .subagent_running(&subagent.id)
-                .then(|| session.subagent(&subagent.id).map(|subagent| subagent.started_at()))
+                .then(|| {
+                    session
+                        .subagent(&subagent.id)
+                        .map(|subagent| subagent.started_at())
+                })
                 .flatten(),
             None => session.working_since(),
         }
@@ -1215,8 +1214,10 @@ impl ChatView {
                 let is_mermaid = language.eq_ignore_ascii_case("mermaid");
                 let diagram = if is_mermaid {
                     view.upgrade().map(|chat| {
-                        let shown_source =
-                            chat.read(cx).diagram_sources_shown.contains(code.trim_end());
+                        let shown_source = chat
+                            .read(cx)
+                            .diagram_sources_shown
+                            .contains(code.trim_end());
                         let diagrams = chat.read(cx).diagrams.read(cx);
                         let diagram = diagrams.get(&code).cloned();
                         if diagrams.was_dropped(&code) {
@@ -1365,8 +1366,10 @@ impl ChatView {
                                                 cx.stop_propagation();
                                                 let key = key.clone();
                                                 let code = code.clone();
-                                                view.update(cx, |this, cx| this.copy(key, code, cx))
-                                                    .ok();
+                                                view.update(cx, |this, cx| {
+                                                    this.copy(key, code, cx)
+                                                })
+                                                .ok();
                                             }),
                                     ),
                             ),
@@ -2546,27 +2549,32 @@ impl ChatView {
         };
         let colors = cx.theme().colors();
         let danger = cx.theme().status().error;
-        let (key, icon_name, label, detail, failed): (String, IconName, SharedString, String, bool) =
-            match entry {
-                Entry::Tool(tool) => {
-                    let (label, detail) = view::tool_chip_content(&tool.call);
-                    (
-                        format!("tool-{}", tool.id),
-                        tool_icon(&tool.call),
-                        label,
-                        detail,
-                        tool.status == ToolStatus::Failed,
-                    )
-                }
-                Entry::Thinking(_) => (
-                    format!("thought-{index}"),
-                    IconName::AgentChatRoundLine,
-                    t!("Thought process"),
-                    String::new(),
-                    false,
-                ),
-                _ => return div().into_any_element(),
-            };
+        let (key, icon_name, label, detail, failed): (
+            String,
+            IconName,
+            SharedString,
+            String,
+            bool,
+        ) = match entry {
+            Entry::Tool(tool) => {
+                let (label, detail) = view::tool_chip_content(&tool.call);
+                (
+                    format!("tool-{}", tool.id),
+                    tool_icon(&tool.call),
+                    label,
+                    detail,
+                    tool.status == ToolStatus::Failed,
+                )
+            }
+            Entry::Thinking(_) => (
+                format!("thought-{index}"),
+                IconName::AgentChatRoundLine,
+                t!("Thought process"),
+                String::new(),
+                false,
+            ),
+            _ => return div().into_any_element(),
+        };
         let stats = match entry {
             Entry::Tool(tool) => tool
                 .diff
@@ -2854,27 +2862,35 @@ impl ChatView {
 
     fn subagent_activity(&self, id: &str, cx: &App) -> Option<String> {
         let subagent = self.session.read(cx).subagent(id)?;
-        subagent.entries().iter().rev().find_map(|entry| match entry {
-            Entry::Tool(tool) => {
-                let (label, detail) = view::tool_chip_content(&tool.call);
-                Some(if detail.is_empty() {
-                    label.to_string()
-                } else {
-                    format!("{label} {detail}")
-                })
-            }
-            Entry::Assistant { markdown, .. } => {
-                let text = view::single_line(markdown.read(cx).source());
-                (!text.is_empty()).then_some(text)
-            }
-            _ => None,
-        })
+        subagent
+            .entries()
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                Entry::Tool(tool) => {
+                    let (label, detail) = view::tool_chip_content(&tool.call);
+                    Some(if detail.is_empty() {
+                        label.to_string()
+                    } else {
+                        format!("{label} {detail}")
+                    })
+                }
+                Entry::Assistant { markdown, .. } => {
+                    let text = view::single_line(markdown.read(cx).source());
+                    (!text.is_empty()).then_some(text)
+                }
+                _ => None,
+            })
     }
 
     fn render_tool_detail(&self, tool: &ToolEntry, cx: &Context<Self>) -> AnyElement {
         let faint = text_faint(cx);
         let show_all = self.full_output.contains(&tool.id);
-        let max_lines = if show_all { usize::MAX } else { OUTPUT_MAX_LINES };
+        let max_lines = if show_all {
+            usize::MAX
+        } else {
+            OUTPUT_MAX_LINES
+        };
         let call_text = view::tool_call_text(&tool.call);
         let invocation = clip_lines(&call_text, CALL_WRAP_COLUMNS, max_lines);
         let output = clip_lines(tool.output.as_deref().unwrap_or(""), usize::MAX, max_lines);
@@ -3242,11 +3258,9 @@ fn shimmer_title(text: SharedString, id: ElementId, base: Hsla, peak: Hsla) -> A
         .flex_1()
         .overflow_hidden()
         .child(text.clone())
-        .with_animation(
-            id,
-            working_animation(GROUP_SHIMMER),
-            move |title, phase| title.child(shimmer_overlay(text.clone(), phase, base, peak)),
-        )
+        .with_animation(id, working_animation(GROUP_SHIMMER), move |title, phase| {
+            title.child(shimmer_overlay(text.clone(), phase, base, peak))
+        })
         .into_any_element()
 }
 
@@ -3337,12 +3351,7 @@ fn detail_separator() -> impl IntoElement {
     div().h(px(DETAIL_SEPARATOR)).flex_none()
 }
 
-fn detail_lines(
-    lines: Vec<String>,
-    hidden: usize,
-    color: Hsla,
-    font: Font,
-) -> impl IntoElement {
+fn detail_lines(lines: Vec<String>, hidden: usize, color: Hsla, font: Font) -> impl IntoElement {
     v_flex()
         .w_full()
         .min_w_0()
@@ -3919,11 +3928,13 @@ fn entry_markdown(entry: &Entry) -> Option<&Entity<Markdown>> {
 }
 
 fn column(content: impl IntoElement, gutter: f32) -> impl IntoElement {
-    h_flex()
-        .w_full()
-        .justify_center()
-        .px(px(gutter))
-        .child(div().w_full().max_w(px(CONTENT_WIDTH)).min_w_0().child(content))
+    h_flex().w_full().justify_center().px(px(gutter)).child(
+        div()
+            .w_full()
+            .max_w(px(CONTENT_WIDTH))
+            .min_w_0()
+            .child(content),
+    )
 }
 
 impl ChatView {
@@ -4067,10 +4078,12 @@ impl Render for ChatView {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_external_paths(paths, window, cx)
             }))
-            .on_drop(cx.listener(|this, selection: &DraggedSelection, window, cx| {
-                let paths = this.selection_paths(selection, cx);
-                this.drop_paths(paths, window, cx)
-            }))
+            .on_drop(
+                cx.listener(|this, selection: &DraggedSelection, window, cx| {
+                    let paths = this.selection_paths(selection, cx);
+                    this.drop_paths(paths, window, cx)
+                }),
+            )
             .children(self.render_lightbox(cx))
             .children(self.render_link_menu())
             .on_action(cx.listener(Self::send))
@@ -4259,15 +4272,14 @@ impl Item for ChatView {
         if self.subagent.is_some() {
             return Some(Icon::new(IconName::AgentBot));
         }
-        Some(agent_icon(self.session.read(cx).kind()))
+        Some(agent_icon(self.session.read(cx).kind(), cx))
     }
 
     fn tab_tooltip_text(&self, cx: &App) -> Option<SharedString> {
-        let kind = self.session.read(cx).kind();
         let kind = if self.subagent.is_some() {
             t!("Subagent")
         } else {
-            kind.label().into()
+            agent_spi::agent_registry(cx).display_name(self.session.read(cx).kind())
         };
         Some(format!("{kind} · {}", self.title(cx)).into())
     }
@@ -4330,7 +4342,7 @@ impl EventEmitter<workspace::searchable::SearchEvent> for ChatView {}
 mod tests {
     use super::*;
     use crate::{
-        AcceptCommand, AgentKind, DismissCommands, SelectNextCommand, SelectPreviousCommand,
+        AcceptCommand, AgentProfileId, DismissCommands, SelectNextCommand, SelectPreviousCommand,
         session::tests::{new_store, run_until},
     };
     use gpui::{KeyBinding, TestAppContext, VisualTestContext};
@@ -4360,7 +4372,12 @@ mod tests {
         assert_eq!(
             clip_lines(&text, 10, 4),
             ClippedLines {
-                lines: vec!["a".repeat(10), "a".repeat(10), "a".repeat(5), "short".into()],
+                lines: vec![
+                    "a".repeat(10),
+                    "a".repeat(10),
+                    "a".repeat(5),
+                    "short".into()
+                ],
                 hidden: 4,
             }
         );
@@ -4378,9 +4395,7 @@ mod tests {
     }
 
     fn matches(view: &Entity<ChatView>, cx: &mut VisualTestContext) -> Vec<String> {
-        view.read_with(cx, |view, cx| {
-            view.completion_names(cx)
-        })
+        view.read_with(cx, |view, cx| view.completion_names(cx))
     }
 
     const SHOWN_IN_FULL: RowFlags = RowFlags {
@@ -4458,7 +4473,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let working = RowFlags {
             working: true,
@@ -4582,7 +4601,11 @@ mod tests {
         assert_eq!(shown.transcript.entry_for_row(7), Some(6));
 
         let other = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         crate::session::tests::feed_events(
             &other,
@@ -4610,7 +4633,11 @@ mod tests {
         let store = new_store(directory.path(), cx);
         store.update(cx, |store, _| store.skip_plan_usage());
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         crate::session::tests::feed_user(&session, "a long task", cx);
         let paragraphs = vec!["A paragraph about this step."; 30].join("\n\n");
@@ -4707,7 +4734,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         crate::session::tests::feed_user(&session, "a long task", cx);
         for step in 0..40 {
@@ -4788,7 +4819,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
             workspace::MultiWorkspace::test_new(project.clone(), window, cx)
@@ -4834,7 +4869,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             ChatView::new(
@@ -4894,7 +4933,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         crate::session::tests::feed_subagent(&session, cx);
         let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
@@ -4904,7 +4947,14 @@ mod tests {
         let chat = workspace.update_in(cx, |workspace, window, cx| {
             let weak = cx.entity().downgrade();
             let chat = cx.new(|cx| {
-                ChatView::new(session.clone(), store.clone(), project.clone(), weak, window, cx)
+                ChatView::new(
+                    session.clone(),
+                    store.clone(),
+                    project.clone(),
+                    weak,
+                    window,
+                    cx,
+                )
             });
             workspace.add_item_to_active_pane(Box::new(chat.clone()), None, true, window, cx);
             chat
@@ -4981,7 +5031,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
             workspace::MultiWorkspace::test_new(project.clone(), window, cx)
@@ -4990,7 +5044,14 @@ mod tests {
         let chat = workspace.update_in(cx, |workspace, window, cx| {
             let weak = cx.entity().downgrade();
             let chat = cx.new(|cx| {
-                ChatView::new(session.clone(), store.clone(), project.clone(), weak, window, cx)
+                ChatView::new(
+                    session.clone(),
+                    store.clone(),
+                    project.clone(),
+                    weak,
+                    window,
+                    cx,
+                )
             });
             workspace.add_item_to_active_pane(Box::new(chat.clone()), None, true, window, cx);
             chat
@@ -4998,7 +5059,9 @@ mod tests {
         let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
         crate::session::tests::feed_events(
             &session,
-            vec![AgentEvent::TextDelta { text: "First reply with some words.".into() }],
+            vec![AgentEvent::TextDelta {
+                text: "First reply with some words.".into(),
+            }],
             cx,
         );
         let draw = |cx: &mut VisualTestContext| {
@@ -5009,14 +5072,21 @@ mod tests {
         };
         draw(cx);
         let focus_targets: Vec<(&str, FocusHandle)> = cx.update(|_, cx| {
-            let markdown = chat.read(cx).entries(cx).iter().find_map(|entry| match entry {
-                Entry::Assistant { markdown, .. } => Some(markdown.focus_handle(cx)),
-                _ => None,
-            });
-            [("composer", Some(chat.read(cx).composer.focus_handle(cx))), ("reply", markdown)]
-                .into_iter()
-                .filter_map(|(name, handle)| Some((name, handle?)))
-                .collect()
+            let markdown = chat
+                .read(cx)
+                .entries(cx)
+                .iter()
+                .find_map(|entry| match entry {
+                    Entry::Assistant { markdown, .. } => Some(markdown.focus_handle(cx)),
+                    _ => None,
+                });
+            [
+                ("composer", Some(chat.read(cx).composer.focus_handle(cx))),
+                ("reply", markdown),
+            ]
+            .into_iter()
+            .filter_map(|(name, handle)| Some((name, handle?)))
+            .collect()
         });
         for (name, target) in focus_targets {
             cx.update(|window, cx| window.focus(&target, cx));
@@ -5024,10 +5094,15 @@ mod tests {
             let mut lost = Vec::new();
             for step in 0..40 {
                 let events = match step % 5 {
-                    0 => vec![AgentEvent::ReasoningDelta { text: format!("thinking {step} ") }],
+                    0 => vec![AgentEvent::ReasoningDelta {
+                        text: format!("thinking {step} "),
+                    }],
                     1 => vec![AgentEvent::ToolCall {
                         id: format!("tool-{step}"),
-                        call: ToolCall::Unknown { name: "Bash".into(), input: None },
+                        call: ToolCall::Unknown {
+                            name: "Bash".into(),
+                            input: None,
+                        },
                     }],
                     2 => vec![AgentEvent::ToolResult {
                         id: format!("tool-{}", step - 1),
@@ -5035,8 +5110,12 @@ mod tests {
                         output: Some("ok".into()),
                         diff: None,
                     }],
-                    3 => vec![AgentEvent::TextDelta { text: format!("more text {step} ") }],
-                    _ => vec![AgentEvent::AssistantMessageCompleted { assistant_message_id: String::new() }],
+                    3 => vec![AgentEvent::TextDelta {
+                        text: format!("more text {step} "),
+                    }],
+                    _ => vec![AgentEvent::AssistantMessageCompleted {
+                        assistant_message_id: String::new(),
+                    }],
                 };
                 crate::session::tests::feed_events(&session, events, cx);
                 draw(cx);
@@ -5045,7 +5124,10 @@ mod tests {
                     lost.push(step);
                 }
             }
-            assert!(lost.is_empty(), "pane lost focus ({name} focused) at steps {lost:?}");
+            assert!(
+                lost.is_empty(),
+                "pane lost focus ({name} focused) at steps {lost:?}"
+            );
         }
     }
 
@@ -5058,12 +5140,14 @@ mod tests {
         });
         let directory = tempfile::tempdir().expect("temporary directory");
         let picture = directory.path().join("picture.png");
-        image::RgbImage::new(1024, 768).save(&picture).expect("write png");
+        image::RgbImage::new(1024, 768)
+            .save(&picture)
+            .expect("write png");
         let store = new_store(directory.path(), cx);
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Codex, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
         });
         let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
             workspace::MultiWorkspace::test_new(project.clone(), window, cx)
@@ -5072,7 +5156,14 @@ mod tests {
         let chat = workspace.update_in(cx, |workspace, window, cx| {
             let weak = cx.entity().downgrade();
             let chat = cx.new(|cx| {
-                ChatView::new(session.clone(), store.clone(), project.clone(), weak, window, cx)
+                ChatView::new(
+                    session.clone(),
+                    store.clone(),
+                    project.clone(),
+                    weak,
+                    window,
+                    cx,
+                )
             });
             workspace.add_item_to_active_pane(Box::new(chat.clone()), None, true, window, cx);
             chat
@@ -5092,9 +5183,14 @@ mod tests {
             let _ = window.draw(cx);
         });
         let turn_height = chat.read_with(cx, |chat, _| {
-            chat.list.bounds_for_item(0).map(|bounds| bounds.size.height)
+            chat.list
+                .bounds_for_item(0)
+                .map(|bounds| bounds.size.height)
         });
-        assert!(turn_height.is_some_and(|height| height >= px(384.)), "{turn_height:?}");
+        assert!(
+            turn_height.is_some_and(|height| height >= px(384.)),
+            "{turn_height:?}"
+        );
     }
 
     #[gpui::test]
@@ -5113,7 +5209,11 @@ mod tests {
         let workspace = multi_workspace.read_with(cx, |multi, _| multi.workspace().clone());
         let open_chat = |cx: &mut VisualTestContext| {
             let session = store.update(cx, |store, cx| {
-                store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+                store.create_session(
+                    AgentProfileId::CLAUDE_CODE,
+                    directory.path().to_path_buf(),
+                    cx,
+                )
             });
             session.update(cx, |session, cx| {
                 session.update_metadata(|metadata| metadata.title = "Old name".into(), cx)
@@ -5189,7 +5289,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
             workspace::MultiWorkspace::test_new(project.clone(), window, cx)
@@ -5198,7 +5302,14 @@ mod tests {
         let chat = workspace.update_in(cx, |workspace, window, cx| {
             let weak = cx.entity().downgrade();
             let chat = cx.new(|cx| {
-                ChatView::new(session.clone(), store.clone(), project.clone(), weak, window, cx)
+                ChatView::new(
+                    session.clone(),
+                    store.clone(),
+                    project.clone(),
+                    weak,
+                    window,
+                    cx,
+                )
             });
             workspace.add_item_to_active_pane(Box::new(chat.clone()), None, true, window, cx);
             chat
@@ -5236,12 +5347,23 @@ mod tests {
         });
         let first_reply = first_reply.expect("an assistant reply");
         let other_session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let other_chat = workspace.update_in(cx, |workspace, window, cx| {
             let weak = cx.entity().downgrade();
             let other = cx.new(|cx| {
-                ChatView::new(other_session, store.clone(), project.clone(), weak, window, cx)
+                ChatView::new(
+                    other_session,
+                    store.clone(),
+                    project.clone(),
+                    weak,
+                    window,
+                    cx,
+                )
             });
             workspace.split_item(
                 workspace::SplitDirection::Right,
@@ -5265,16 +5387,17 @@ mod tests {
         let mut frames = String::new();
         for _ in 0..8 {
             draw(cx);
-            frames.push(if cx.update(|window, cx| pane.read(cx).has_focus(window, cx)) {
-                '+'
-            } else {
-                '-'
-            });
+            frames.push(
+                if cx.update(|window, cx| pane.read(cx).has_focus(window, cx)) {
+                    '+'
+                } else {
+                    '-'
+                },
+            );
         }
         assert_eq!(frames, "++++++++", "pane focus per frame");
-        let composer_focused = cx.update(|window, cx| {
-            chat.read(cx).composer.focus_handle(cx).is_focused(window)
-        });
+        let composer_focused =
+            cx.update(|window, cx| chat.read(cx).composer.focus_handle(cx).is_focused(window));
         assert!(composer_focused, "focus falls back to the composer");
     }
 
@@ -5289,10 +5412,21 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
-            ChatView::new(session.clone(), store.clone(), project, WeakEntity::new_invalid(), window, cx)
+            ChatView::new(
+                session.clone(),
+                store.clone(),
+                project,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
         });
         cx.run_until_parked();
         view.update_in(cx, |view, window, cx| view.model_picker.show(window, cx));
@@ -5321,10 +5455,17 @@ mod tests {
         .await;
         let project = project::Project::test(fs, [std::path::Path::new("/proj")], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, "/proj".into(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, "/proj".into(), cx)
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
-            ChatView::new(session.clone(), store.clone(), project, WeakEntity::new_invalid(), window, cx)
+            ChatView::new(
+                session.clone(),
+                store.clone(),
+                project,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
         });
         view.update_in(cx, |view, window, cx| {
             window.focus(&view.composer.focus_handle(cx), cx)
@@ -5338,7 +5479,8 @@ mod tests {
         cx.simulate_keystrokes("enter");
         assert_eq!(composer_text(&view, cx), "look at @src/main.rs ");
         let shown = view.update(cx, |view, cx| {
-            view.composer.update(cx, |editor, cx| editor.display_text(cx))
+            view.composer
+                .update(cx, |editor, cx| editor.display_text(cx))
         });
         assert_eq!(shown, "look at ⋯ ");
         view.update_in(cx, |view, window, cx| {
@@ -5361,7 +5503,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         crate::session::tests::feed_stopped_turn(
             &session,
@@ -5434,7 +5580,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         crate::session::tests::feed_stopped_turn(
             &session,
@@ -5490,7 +5640,7 @@ mod tests {
         .await;
         let project = project::Project::test(fs, [std::path::Path::new("/proj")], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, "/proj".into(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, "/proj".into(), cx)
         });
         let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
             workspace::MultiWorkspace::test_new(project.clone(), window, cx)
@@ -5507,7 +5657,14 @@ mod tests {
         let view = workspace.update_in(cx, |workspace, window, cx| {
             let weak = cx.entity().downgrade();
             let chat = cx.new(|cx| {
-                ChatView::new(session.clone(), store.clone(), project.clone(), weak, window, cx)
+                ChatView::new(
+                    session.clone(),
+                    store.clone(),
+                    project.clone(),
+                    weak,
+                    window,
+                    cx,
+                )
             });
             workspace.add_item_to_active_pane(Box::new(chat.clone()), None, true, window, cx);
             chat
@@ -5540,7 +5697,7 @@ mod tests {
         .await;
         let project = project::Project::test(fs, [std::path::Path::new("/proj")], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, "/proj".into(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, "/proj".into(), cx)
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             ChatView::new(
@@ -5588,7 +5745,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             ChatView::new(
@@ -5608,7 +5769,7 @@ mod tests {
         run_until(cx, |cx| {
             store.read_with(cx, |store, _| {
                 store
-                    .commands(AgentKind::Claude, directory.path())
+                    .commands(&AgentProfileId::CLAUDE_CODE, directory.path())
                     .is_some_and(|catalog| catalog.loaded)
             })
         });
@@ -5638,7 +5799,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             ChatView::new(
@@ -5658,7 +5823,7 @@ mod tests {
         run_until(cx, |cx| {
             store.read_with(cx, |store, _| {
                 store
-                    .commands(AgentKind::Claude, directory.path())
+                    .commands(&AgentProfileId::CLAUDE_CODE, directory.path())
                     .is_some_and(|catalog| catalog.loaded)
             })
         });
@@ -5666,13 +5831,15 @@ mod tests {
         cx.simulate_keystrokes("down down enter");
         assert_eq!(composer_text(&view, cx), "/review ");
         let shown = view.update(cx, |view, cx| {
-            view.composer.update(cx, |editor, cx| editor.display_text(cx))
+            view.composer
+                .update(cx, |editor, cx| editor.display_text(cx))
         });
         assert_eq!(shown, "⋯ ");
         view.read_with(cx, |view, _| assert!(view.command_menu.is_none()));
 
         view.update_in(cx, |view, window, cx| {
-            view.composer.update(cx, |editor, cx| editor.clear(window, cx))
+            view.composer
+                .update(cx, |editor, cx| editor.clear(window, cx))
         });
         cx.simulate_input("/");
         assert!(matches(&view, cx).contains(&"compact".to_string()));

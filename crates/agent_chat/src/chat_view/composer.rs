@@ -1,6 +1,5 @@
 use super::*;
 use crate::{
-    AgentKind,
     chat_style::{composer_surface, icon, icon_size_px, tracked_upper, working_animation},
     session::AgentUpdateStatus,
 };
@@ -39,20 +38,23 @@ pub(super) fn tray_surface(cx: &App) -> gpui::Div {
 }
 
 impl ChatView {
-    pub(super) fn render_model_chip(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn render_model_chip(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let session = self.session.read(cx);
         let kind = session.kind();
         let settings = session.settings();
         let selection = Selection::resolve(self.store.read(cx).models(kind), settings);
-        let model_label = selection.model_label(settings, kind);
+        let model_label = selection.model_label(settings, kind, cx);
         let effort = selection.reasoning.map(view::reasoning_label);
         let fast = selection.fast_on();
         let colors = cx.theme().colors();
-        let brand = match kind {
-            AgentKind::Codex | AgentKind::Opencode | AgentKind::Antigravity => {
-                agent_icon(kind).color(Color::Muted)
-            }
-            AgentKind::Claude => agent_icon(kind),
+        let brand = if agent_spi::agent_registry(cx).brand_rgb(kind).is_some() {
+            agent_icon(kind, cx)
+        } else {
+            agent_icon(kind, cx).color(Color::Muted)
         }
         .size(icon_size_px(16., window));
         let session = self.session.clone();
@@ -111,8 +113,7 @@ impl ChatView {
         let colors = cx.theme().colors();
         let is_working = self.session.read(cx).is_working();
         let has_text = self.staging_count == 0
-            && (!self.composer.read(cx).text(cx).trim().is_empty()
-                || !self.attachments.is_empty());
+            && (!self.composer.read(cx).text(cx).trim().is_empty() || !self.attachments.is_empty());
         let focus_handle = self.composer.focus_handle(cx);
         let plate = page(cx);
         let circle = |id: &'static str| {
@@ -197,8 +198,8 @@ impl ChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
-        let show_commands = self.command_menu.is_some()
-            && self.composer.focus_handle(cx).is_focused(window);
+        let show_commands =
+            self.command_menu.is_some() && self.composer.focus_handle(cx).is_focused(window);
         let mut key_context = KeyContext::default();
         key_context.add("AgentComposer");
         if AgentChatSettings::get_global(cx).send_with == AgentChatSendKey::ModifierEnter {
@@ -238,7 +239,9 @@ impl ChatView {
                     cx.stop_propagation();
                 }
             }))
-            .when(show_commands, |this| this.child(self.render_command_menu(cx)))
+            .when(show_commands, |this| {
+                this.child(self.render_command_menu(cx))
+            })
             .w_full()
             .rounded(px(radius))
             .border_1()
@@ -306,6 +309,7 @@ impl ChatView {
     pub(super) fn render_agent_update(&self, cx: &App) -> Option<AnyElement> {
         let kind = self.session.read(cx).kind();
         let status = self.store.read(cx).agent_update(kind)?.clone();
+        let label_text = agent_spi::agent_registry(cx).display_name(kind);
         let color = Self::footer_label_color(cx);
         let label = |leading: AnyElement, text: SharedString| {
             Self::footer_label_row(leading, cx)
@@ -326,7 +330,7 @@ impl ChatView {
                         },
                     )
                     .into_any_element(),
-                t!("Updating {agent}…", agent = kind.label()),
+                t!("Updating {agent}…", agent = label_text),
             )
             .into_any_element(),
             AgentUpdateStatus::Finished(message) => {
@@ -378,6 +382,7 @@ impl ChatView {
             .plan_usage(kind)
             .and_then(|state| state.usage.as_ref())
             .and_then(|usage| usage.used_fraction());
+        let has_plan_usage = agent_spi::agent_registry(cx).has_plan_usage(kind);
         let store = self.store.clone();
         let ring_hover = ink(0.05, cx);
         h_flex()
@@ -396,7 +401,7 @@ impl ChatView {
                     .pl(px(4.))
                     .pr(px(10.))
                     .gap(px(4.))
-                    .when(kind.has_plan_usage(), |this| {
+                    .when(has_plan_usage, |this| {
                         this.child(
                             PopoverMenu::new(SharedString::from(format!(
                                 "agent-plan-usage-{}",
@@ -410,9 +415,13 @@ impl ChatView {
                                 )
                                 .hover_background(ring_hover),
                             )
-                            .menu(move |_, cx| {
-                                let store = store.clone();
-                                Some(cx.new(|cx| UsageCard::new(store, kind, cx)))
+                            .menu({
+                                let kind = kind.clone();
+                                move |_, cx| {
+                                    let store = store.clone();
+                                    let kind = kind.clone();
+                                    Some(cx.new(|cx| UsageCard::new(store, kind, cx)))
+                                }
                             })
                             .anchor(Anchor::BottomRight)
                             .attach(Anchor::TopRight)
@@ -425,12 +434,8 @@ impl ChatView {
                             cx.entity_id()
                         )))
                         .trigger(
-                            Chip::new(
-                                "agent-context-chip",
-                                6.,
-                                context_chip(context_fraction, cx),
-                            )
-                            .hover_background(ring_hover),
+                            Chip::new("agent-context-chip", 6., context_chip(context_fraction, cx))
+                                .hover_background(ring_hover),
                         )
                         .menu(move |_, cx| Some(cx.new(|cx| ContextCard::new(context, cx))))
                         .anchor(Anchor::BottomRight)
@@ -528,7 +533,12 @@ impl ChatView {
         });
     }
 
-    pub(super) fn submit_answer(&mut self, _: &SubmitAnswer, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit_answer(
+        &mut self,
+        _: &SubmitAnswer,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pending) = self.session.read(cx).pending_questions().first() else {
             return;
         };
@@ -728,7 +738,11 @@ impl ChatView {
             .into_any_element()
     }
 
-    pub(super) fn render_question_panel(&self, pending: &PendingQuestion, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn render_question_panel(
+        &self,
+        pending: &PendingQuestion,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors();
         let pending_id: SharedString = pending.id().to_string().into();
         let count = pending.questions.len();
@@ -751,9 +765,7 @@ impl ChatView {
             .answer_editors
             .get(&question.id)
             .map(|(editor, _)| editor.clone());
-        let answer_editor = typed_editor
-            .clone()
-            .filter(|_| question.options.is_empty());
+        let answer_editor = typed_editor.clone().filter(|_| question.options.is_empty());
         let options: Vec<AnyElement> = if is_permission {
             [(t!("Allow"), true), (t!("Deny"), false)]
                 .into_iter()
@@ -963,9 +975,16 @@ impl ChatView {
                                     .cursor_pointer()
                                     .text_size(ui(13.))
                                     .text_color(colors.text_muted)
-                                    .hover(move |style| style.bg(back_hover).text_color(colors.text))
+                                    .hover(move |style| {
+                                        style.bg(back_hover).text_color(colors.text)
+                                    })
                                     .tooltip(move |_, cx| {
-                                        Tooltip::for_action_in(t!("Stop"), &Stop, &question_focus, cx)
+                                        Tooltip::for_action_in(
+                                            t!("Stop"),
+                                            &Stop,
+                                            &question_focus,
+                                            cx,
+                                        )
                                     })
                                     .child(t!("Stop"))
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -989,7 +1008,12 @@ impl ChatView {
                                             this.cursor_pointer()
                                                 .hover(|style| style.opacity(0.9))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.advance_question(&pending_id, page_index, count, cx)
+                                                    this.advance_question(
+                                                        &pending_id,
+                                                        page_index,
+                                                        count,
+                                                        cx,
+                                                    )
                                                 }))
                                         })
                                         .child(if is_last_page {
@@ -998,10 +1022,9 @@ impl ChatView {
                                             t!("Next")
                                         }),
                                 )
-                            })
+                            }),
                     ),
             )
             .into_any_element()
     }
 }
-

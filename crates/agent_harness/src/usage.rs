@@ -1,53 +1,31 @@
 //! Never refresh or write credentials: the running CLI owns its single-use refresh token.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use chrono::{DateTime, Utc};
+use futures::AsyncReadExt as _;
 use i18n::t;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::HarnessId;
+pub use crate::{PlanUsage, UsageWindow};
 
 pub const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 pub const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct UsageWindow {
-    pub label: String,
-    pub used_fraction: f32,
-    pub resets_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlanUsage {
-    pub windows: Vec<UsageWindow>,
-    pub plan_label: Option<String>,
-}
-
-impl PlanUsage {
-    /// The most-used window.
-    pub fn used_fraction(&self) -> Option<f32> {
-        self.windows
-            .iter()
-            .map(|window| window.used_fraction.clamp(0.0, 1.0))
-            .reduce(f32::max)
-    }
-}
 
 pub struct UsageRequest {
     pub url: &'static str,
     pub headers: Vec<(&'static str, String)>,
     plan_label: Option<String>,
+    parse_body: fn(&Value) -> Option<PlanUsage>,
 }
 
 impl UsageRequest {
-    pub fn parse(&self, harness: HarnessId, body: &Value) -> Option<PlanUsage> {
-        let mut usage = match harness {
-            HarnessId::ClaudeCode => claude_usage_windows(body),
-            HarnessId::Codex => codex_usage_snapshot(body),
-            HarnessId::Opencode | HarnessId::Antigravity => None,
-        }?;
+    pub fn parse(&self, body: &Value) -> Option<PlanUsage> {
+        let mut usage = (self.parse_body)(body)?;
         if usage.plan_label.is_none() {
             usage.plan_label = self.plan_label.clone();
         }
@@ -55,22 +33,48 @@ impl UsageRequest {
     }
 }
 
-pub async fn usage_request(harness: HarnessId) -> Result<UsageRequest, String> {
-    match harness {
-        HarnessId::ClaudeCode => {
-            let credentials = read_claude_credentials()
-                .await?
-                .ok_or_else(|| t!("Sign in to Claude Code to see usage").to_string())?;
-            claude_usage_request(&credentials)
-        }
-        HarnessId::Codex => {
-            let auth = read_json(&codex_home().join("auth.json"))
-                .ok_or_else(|| t!("Sign in to Codex to see usage").to_string())?;
-            codex_usage_request(&auth)
-        }
-        HarnessId::Opencode => Err(i18n::translate(OPENCODE_NO_USAGE).to_string()),
-        HarnessId::Antigravity => Err(i18n::translate(ANTIGRAVITY_NO_USAGE).to_string()),
+pub async fn execute_usage_request(
+    request: UsageRequest,
+    http: Arc<dyn http_client::HttpClient>,
+) -> Result<PlanUsage, String> {
+    let mut builder = http_client::Request::builder()
+        .method(http_client::Method::GET)
+        .uri(request.url);
+    for (name, value) in &request.headers {
+        builder = builder.header(*name, value);
     }
+    let unavailable =
+        |error: anyhow::Error| t!("Usage unavailable: {error}", error = error).to_string();
+    let http_request = builder
+        .body(http_client::AsyncBody::empty())
+        .map_err(|error| unavailable(error.into()))?;
+    let mut response = http.send(http_request).await.map_err(unavailable)?;
+    if !response.status().is_success() {
+        return Err(status_message(response.status().as_u16()));
+    }
+    let mut body = Vec::new();
+    response
+        .body_mut()
+        .read_to_end(&mut body)
+        .await
+        .map_err(|error| unavailable(error.into()))?;
+    let json: Value = serde_json::from_slice(&body).map_err(|error| unavailable(error.into()))?;
+    request
+        .parse(&json)
+        .ok_or_else(|| t!("Usage unavailable: unexpected response").to_string())
+}
+
+pub async fn claude_live_usage_request() -> Result<UsageRequest, String> {
+    let credentials = read_claude_credentials()
+        .await?
+        .ok_or_else(|| t!("Sign in to Claude Code to see usage").to_string())?;
+    claude_usage_request(&credentials)
+}
+
+pub async fn codex_live_usage_request() -> Result<UsageRequest, String> {
+    let auth = read_json(&codex_home().join("auth.json"))
+        .ok_or_else(|| t!("Sign in to Codex to see usage").to_string())?;
+    codex_usage_request(&auth)
 }
 
 pub const OPENCODE_NO_USAGE: &str = i18n::n!("OpenCode doesn't report plan usage");
@@ -96,6 +100,7 @@ pub(crate) fn claude_usage_request(credentials: &Value) -> Result<UsageRequest, 
             ("Content-Type", "application/json".into()),
         ],
         plan_label,
+        parse_body: claude_usage_windows,
     })
 }
 
@@ -119,6 +124,7 @@ pub(crate) fn codex_usage_request(auth: &Value) -> Result<UsageRequest, String> 
             ),
         ],
         plan_label: None,
+        parse_body: codex_usage_snapshot,
     })
 }
 

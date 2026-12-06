@@ -1,0 +1,40 @@
+[package]
+name = "agent_spi"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/agent_spi.rs"
+doctest = false
+
+[features]
+default = []
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+collections.workspace = true
+futures.workspace = true
+gpui.workspace = true
+http_client.workspace = true
+i18n.workspace = true
+icons.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tokio-util.workspace = true
+wu_kernel.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+wu_kernel = { workspace = true, features = ["test-support"] }

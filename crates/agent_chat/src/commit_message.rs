@@ -1,8 +1,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use agent_harness::{
-    AgentEvent, CancellationToken, DoneStatus, Harness, Model, PermissionMode, ReasoningLevel,
-    RunControls, RunRequest,
+    AgentEvent, AgentProfileId, CancellationToken, CommitMessageConfig, DoneStatus, Harness, Model,
+    RunControls, RunRequest, SmallModelHint,
 };
 use anyhow::{Result, anyhow};
 use futures::StreamExt as _;
@@ -12,7 +12,7 @@ use language::LanguageRegistry;
 use settings::Settings as _;
 use ui::{ContextMenu, IconPosition};
 
-use crate::{AgentChatSettings, AgentKind, session::AgentStore};
+use crate::{AgentChatSettings, session::AgentStore};
 
 pub fn generate_commit_message(
     prompt: String,
@@ -22,27 +22,29 @@ pub fn generate_commit_message(
 ) -> Task<Result<String>> {
     let store = AgentStore::global(languages, cx);
     let settings = AgentChatSettings::get_global(cx);
-    let chosen = settings.commit_message.agent;
+    let chosen = settings.commit_message.agent.clone();
     let chosen_model = settings.commit_message.model.clone();
-    let kinds = match chosen {
-        Some(kind) => vec![kind],
-        None => settings.agents().to_vec(),
+    let registry = agent_spi::agent_registry(cx);
+    let kinds = match &chosen {
+        Some(kind) => vec![kind.clone()],
+        None => settings.visible_agents(cx),
     };
     let candidates: Vec<Candidate> = kinds
         .into_iter()
         .map(|kind| {
+            let config = registry.commit_message_config(&kind);
             let discovered_models = store
                 .read(cx)
-                .discovered_models(kind)
+                .discovered_models(&kind)
                 .map(<[Model]>::to_vec);
             let harness = store.update(cx, |store, cx| {
-                if matches!(kind, AgentKind::Codex | AgentKind::Antigravity) {
-                    store.ensure_models(kind, cx);
+                if matches!(config.small_model, SmallModelHint::CatalogSubstring(_)) {
+                    store.ensure_models(kind.clone(), cx);
                 }
-                store.harness(kind)
+                store.harness(&kind)
             });
             Candidate {
-                kind,
+                config,
                 harness,
                 discovered_models,
             }
@@ -64,25 +66,21 @@ pub fn generate_commit_message(
             Some(model) => Some(model),
             None => small_model(&candidate).await,
         };
-        run_once(candidate.kind, candidate.harness, model, prompt, cwd).await
+        run_once(candidate.config, candidate.harness, model, prompt, cwd).await
     });
     cx.background_spawn(async move { work.await? })
 }
 
 struct Candidate {
-    kind: AgentKind,
+    config: CommitMessageConfig,
     harness: Arc<dyn Harness>,
     discovered_models: Option<Vec<Model>>,
 }
 
 async fn small_model(candidate: &Candidate) -> Option<String> {
-    match candidate.kind {
-        AgentKind::Claude => Some("haiku".to_owned()),
-        AgentKind::Codex | AgentKind::Antigravity => {
-            let small = match candidate.kind {
-                AgentKind::Antigravity => "flash",
-                _ => "mini",
-            };
+    match &candidate.config.small_model {
+        SmallModelHint::FixedModelId(model) => Some(model.to_string()),
+        SmallModelHint::CatalogSubstring(small) => {
             let models = match &candidate.discovered_models {
                 Some(models) => models.clone(),
                 None => match candidate.harness.models().await {
@@ -92,28 +90,22 @@ async fn small_model(candidate: &Candidate) -> Option<String> {
             };
             models
                 .into_iter()
-                .find(|model| model.id.contains(small))
+                .find(|model| model.id.contains(small.as_ref()))
                 .map(|model| model.id)
         }
-        AgentKind::Opencode => None,
+        SmallModelHint::DefaultModel => None,
     }
 }
 
 async fn run_once(
-    kind: AgentKind,
+    config: CommitMessageConfig,
     harness: Arc<dyn Harness>,
     model: Option<String>,
     prompt: String,
     cwd: PathBuf,
 ) -> Result<String> {
-    let permission = match kind {
-        AgentKind::Codex => PermissionMode::ReadOnly,
-        AgentKind::Claude | AgentKind::Opencode | AgentKind::Antigravity => PermissionMode::Ask,
-    };
-    let reasoning = match kind {
-        AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity => Some(ReasoningLevel::Low),
-        AgentKind::Opencode => None,
-    };
+    let permission = config.permission;
+    let reasoning = config.reasoning;
     let request = RunRequest {
         prompt,
         model,
@@ -213,10 +205,11 @@ fn clean_reply(reply: &str) -> String {
 
 pub fn commit_message_agent_label(cx: &App) -> Option<SharedString> {
     let settings = &AgentChatSettings::get_global(cx).commit_message;
-    let kind = settings.agent?;
+    let kind = settings.agent.as_ref()?;
+    let label = agent_spi::agent_registry(cx).display_name(kind);
     Some(match &settings.model {
-        Some(model) => format!("{} · {model}", kind.label()).into(),
-        None => kind.label().into(),
+        Some(model) => format!("{label} · {model}").into(),
+        None => label,
     })
 }
 
@@ -226,10 +219,11 @@ pub fn commit_message_menu(
     cx: &mut App,
 ) -> Entity<ContextMenu> {
     let store = AgentStore::global(languages, cx);
-    let kinds = AgentChatSettings::get_global(cx).agents().to_vec();
+    let kinds = AgentChatSettings::get_global(cx).visible_agents(cx);
+    let registry = agent_spi::agent_registry(cx);
     store.update(cx, |store, cx| {
         for kind in &kinds {
-            store.ensure_models(*kind, cx);
+            store.ensure_models(kind.clone(), cx);
         }
     });
     ContextMenu::build(window, cx, move |mut menu, _, cx| {
@@ -242,31 +236,36 @@ pub fn commit_message_menu(
             |_, cx| pick(None, None, cx),
         );
         for kind in &kinds {
-            let kind = *kind;
+            let kind = kind.clone();
             let store = store.clone();
             let picked = picked.clone();
-            menu = menu.submenu(kind.label(), move |mut menu, _, cx| {
-                let this_agent = picked.agent == Some(kind);
+            let label = registry.display_name(&kind);
+            menu = menu.submenu(label, move |mut menu, _, cx| {
+                let this_agent = picked.agent.as_ref() == Some(&kind);
                 menu = menu.toggleable_entry(
                     t!("Default Model"),
                     this_agent && picked.model.is_none(),
                     IconPosition::Start,
                     None,
-                    move |_, cx| pick(Some(kind), None, cx),
+                    {
+                        let kind = kind.clone();
+                        move |_, cx| pick(Some(kind.clone()), None, cx)
+                    },
                 );
-                let models = store.read(cx).models(kind).to_vec();
+                let models = store.read(cx).models(&kind).to_vec();
                 if models.is_empty() {
                     menu = menu.label(t!("Loading models…"));
                 }
                 for model in models {
                     let selected = this_agent && picked.model.as_deref() == Some(model.id.as_str());
                     let id = model.id.clone();
+                    let kind = kind.clone();
                     menu = menu.toggleable_entry(
                         model.label.clone(),
                         selected,
                         IconPosition::Start,
                         None,
-                        move |_, cx| pick(Some(kind), Some(id.clone()), cx),
+                        move |_, cx| pick(Some(kind.clone()), Some(id.clone()), cx),
                     );
                 }
                 menu
@@ -276,14 +275,14 @@ pub fn commit_message_menu(
     })
 }
 
-fn pick(kind: Option<AgentKind>, model: Option<String>, cx: &mut App) {
+fn pick(kind: Option<AgentProfileId>, model: Option<String>, cx: &mut App) {
     settings::update_settings_file(<dyn fs::Fs>::global(cx), cx, move |content, _| {
         let commit_message = content
             .agent_chat
             .get_or_insert_default()
             .commit_message
             .get_or_insert_default();
-        commit_message.agent = kind.map(AgentKind::to_setting);
+        commit_message.agent = kind.as_ref().and_then(AgentChatSettings::to_setting_agent);
         commit_message.model = model;
     });
 }

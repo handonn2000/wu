@@ -1,8 +1,8 @@
 use agent_harness::{
-    AcpHarness, AgentEvent, CancellationToken, ClaudeHarness, CodexHarness, DoneStatus,
-    ExternalSession, Harness, HarnessId, Model, OpencodeHarness, PermissionMode, ReasoningLevel,
-    RunControls, RunRequest, SkillRef, SlashCommand, Steer, SteerMessage, ToolCall, TurnSettings,
-    UserInputAnswer, UserInputQuestion, usage::PlanUsage,
+    AgentCapabilities, AgentEvent, AgentProfileId, CancellationToken, DoneStatus, ExternalSession,
+    Harness, Model, PermissionMode, ReasoningLevel, RunControls, RunRequest, SkillRef,
+    SlashCommand, Steer, SteerMessage, ToolCall, TurnSettings, UserInputAnswer, UserInputQuestion,
+    usage::PlanUsage,
 };
 use anyhow::{Context as _, Result};
 use collections::{HashMap, HashSet};
@@ -25,7 +25,7 @@ use std::{
 };
 use util::ResultExt as _;
 
-use crate::{AgentChatSettings, AgentKind};
+use crate::AgentChatSettings;
 
 const FIRST_MESSAGE_TITLE_CHARS: usize = 20;
 const AGENT_TITLE_CHARS: usize = 60;
@@ -179,28 +179,6 @@ fn truncate_output(text: String) -> String {
     truncated
 }
 
-impl AgentKind {
-    pub(crate) fn harness_id(self) -> HarnessId {
-        match self {
-            AgentKind::Claude => HarnessId::ClaudeCode,
-            AgentKind::Codex => HarnessId::Codex,
-            AgentKind::Opencode => HarnessId::Opencode,
-            AgentKind::Antigravity => HarnessId::Antigravity,
-        }
-    }
-
-    fn new_harness(self) -> Arc<dyn Harness> {
-        match self {
-            AgentKind::Claude => Arc::new(ClaudeHarness::new()),
-            AgentKind::Codex => Arc::new(CodexHarness::new()),
-            AgentKind::Opencode => Arc::new(OpencodeHarness::new()),
-            AgentKind::Antigravity => {
-                Arc::new(AcpHarness::new(&agent_harness::antigravity::ANTIGRAVITY))
-            }
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RunSettings {
     #[serde(default)]
@@ -228,7 +206,8 @@ impl ContextSnapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionMetadata {
     pub id: String,
-    pub kind: AgentKind,
+    #[serde(with = "agent_spi::legacy_meta_serde")]
+    pub kind: AgentProfileId,
     pub title: String,
     pub cwd: PathBuf,
     pub created_at: i64,
@@ -264,7 +243,7 @@ pub struct SessionMetadata {
 }
 
 impl SessionMetadata {
-    fn new(kind: AgentKind, cwd: PathBuf, settings: RunSettings) -> Self {
+    fn new(kind: AgentProfileId, cwd: PathBuf, settings: RunSettings) -> Self {
         let created_at = now();
         Self {
             id: uuid::Uuid::new_v4().to_string(),
@@ -378,11 +357,19 @@ pub enum Entry {
         skills: Vec<SkillRef>,
         undelivered: bool,
     },
-    Assistant { markdown: Entity<Markdown>, at: i64 },
+    Assistant {
+        markdown: Entity<Markdown>,
+        at: i64,
+    },
     Thinking(Entity<Markdown>),
     Tool(ToolEntry),
-    Notice { text: SharedString, is_error: bool },
-    Image { path: PathBuf },
+    Notice {
+        text: SharedString,
+        is_error: bool,
+    },
+    Image {
+        path: PathBuf,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -603,7 +590,11 @@ struct Transcript {
 }
 
 impl Transcript {
-    fn load(entries: Vec<SerializedEntry>, languages: &Arc<LanguageRegistry>, cx: &mut App) -> Self {
+    fn load(
+        entries: Vec<SerializedEntry>,
+        languages: &Arc<LanguageRegistry>,
+        cx: &mut App,
+    ) -> Self {
         Self {
             entries: entries
                 .into_iter()
@@ -1005,7 +996,7 @@ impl PendingQuestion {
             && self
                 .questions
                 .iter()
-            .all(|question| question.header == agent_harness::claude::PERMISSION_HEADER)
+                .all(|question| question.header == agent_harness::claude::PERMISSION_HEADER)
     }
 }
 
@@ -1105,6 +1096,8 @@ pub struct AgentSession {
     working_since: Option<Instant>,
     run_failed: bool,
     harness: Arc<dyn Harness>,
+    capabilities: AgentCapabilities,
+    display_name: SharedString,
     restart_on_next_send: bool,
     unsent_settings: bool,
     runs_started: u64,
@@ -1169,11 +1162,25 @@ impl AgentSession {
                 (saved.id, subagent)
             })
             .collect();
+        let registry = agent_spi::agent_registry(cx);
+        let capabilities = registry.capabilities(&metadata.kind);
+        let display_name = registry.display_name(&metadata.kind);
+        let changes = agent_spi::ensure_agent_registry_changes(cx);
+        cx.observe(&changes, |this, _, cx| {
+            let registry = agent_spi::agent_registry(cx);
+            if registry.contains(&this.metadata.kind) {
+                this.capabilities = registry.capabilities(&this.metadata.kind);
+                this.display_name = registry.display_name(&this.metadata.kind);
+            }
+        })
+        .detach();
         Self {
             directory,
             working_since: None,
             run_failed: false,
             harness,
+            capabilities,
+            display_name,
             restart_on_next_send: false,
             unsent_settings: false,
             runs_started: 0,
@@ -1219,8 +1226,8 @@ impl AgentSession {
         &self.metadata
     }
 
-    pub fn kind(&self) -> AgentKind {
-        self.metadata.kind
+    pub fn kind(&self) -> &AgentProfileId {
+        &self.metadata.kind
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -1257,7 +1264,11 @@ impl AgentSession {
         }
     }
 
-    pub fn update_metadata(&mut self, change: impl FnOnce(&mut SessionMetadata), cx: &mut Context<Self>) {
+    pub fn update_metadata(
+        &mut self,
+        change: impl FnOnce(&mut SessionMetadata),
+        cx: &mut Context<Self>,
+    ) {
         change(&mut self.metadata);
         self.save_metadata(cx);
         cx.notify();
@@ -1332,9 +1343,8 @@ impl AgentSession {
     fn auto_compact_tokens(&self, cx: &App) -> Option<u64> {
         let limit = AgentChatSettings::get_global(cx).auto_compact_tokens?;
         let window = self.metadata.context.and_then(|context| context.window);
-        Some(match (self.metadata.kind, window) {
-            // Codex may not cap the limit at its context window, and would then never compact.
-            (AgentKind::Codex, Some(window)) if window > 0 => limit.min(window * 9 / 10),
+        Some(match (self.capabilities.caps_auto_compact_to_context_window, window) {
+            (true, Some(window)) if window > 0 => limit.min(window * 9 / 10),
             _ => limit,
         })
     }
@@ -1354,10 +1364,9 @@ impl AgentSession {
     }
 
     pub fn can_steer(&self, prompt: &Prompt) -> bool {
-        // Claude reads a slash command sent into a running turn as plain text.
         self.working
-            && !(self.metadata.kind == AgentKind::Claude
-                && agent_harness::leading_command(&prompt.text).is_some())
+            && (self.capabilities.steers_slash_commands
+                || agent_harness::leading_command(&prompt.text).is_none())
     }
 
     pub fn working_since(&self) -> Option<Instant> {
@@ -1418,8 +1427,7 @@ impl AgentSession {
             turn_settings(&before),
             turn_settings(&self.metadata.settings),
         );
-        // Codex gets its compaction limit, which is sized to the model, only at launch.
-        let compaction_limit_is_stale = self.metadata.kind == AgentKind::Codex
+        let compaction_limit_is_stale = self.capabilities.restarts_on_model_change_when_auto_compact
             && old.model != new.model
             && AgentChatSettings::get_global(cx)
                 .auto_compact_tokens
@@ -1548,12 +1556,7 @@ impl AgentSession {
         Some(prompt)
     }
 
-    pub fn finish_queued_edit(
-        &mut self,
-        id: u64,
-        edited: Option<Prompt>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn finish_queued_edit(&mut self, id: u64, edited: Option<Prompt>, cx: &mut Context<Self>) {
         if self.editing_queued == Some(id) {
             self.editing_queued = None;
         }
@@ -1836,22 +1839,17 @@ impl AgentSession {
             for id in waiting {
                 self.answer_permission(&id, true, cx);
             }
-        } else if self.working && !matches!(self.kind(), AgentKind::Claude | AgentKind::Antigravity)
-        {
+        } else if self.working && !self.capabilities.applies_permission_limits_mid_turn {
             let notice = i18n::format(
                 SharedString::new_static(KEEPS_LIMITS_NOTICE),
-                &[("agent", &self.kind().label())],
+                &[("agent", &self.display_name)],
             );
             self.push_notice(notice.to_string(), false, cx);
         }
     }
 
     fn skips_prompts(&self) -> bool {
-        self.metadata
-            .settings
-            .permission
-            .for_harness(self.kind().harness_id())
-            .skips_prompts()
+        self.metadata.settings.permission.skips_prompts()
     }
 
     pub fn answer_permission(&mut self, id: &str, allow: bool, cx: &mut Context<Self>) {
@@ -2155,7 +2153,7 @@ impl AgentSession {
                 }
             }
             AgentEvent::PermissionModeReported { mode } => {
-                let asked_for_auto = self.metadata.kind == AgentKind::Claude
+                let asked_for_auto = self.capabilities.reports_unavailable_auto_permission
                     && self.metadata.settings.permission == PermissionMode::Auto;
                 if asked_for_auto && mode != "auto" && !self.noticed_auto_unavailable {
                     self.noticed_auto_unavailable = true;
@@ -2185,7 +2183,9 @@ impl AgentSession {
             AgentEvent::ToolCall { id, call } => {
                 self.resume_working();
                 if call.is_subagent_spawn() {
-                    self.subagents.entry(id.clone()).or_insert_with(Subagent::new);
+                    self.subagents
+                        .entry(id.clone())
+                        .or_insert_with(Subagent::new);
                 }
                 self.transcript.start_tool(id, call);
                 self.save_entries(cx);
@@ -2264,7 +2264,9 @@ impl AgentSession {
             AgentEvent::TitleChanged { title } => self.adopt_agent_title(&title, cx),
             AgentEvent::GeneratedImage { path, .. } => {
                 self.transcript.text_block_open = false;
-                self.transcript.entries.push(Entry::Image { path: path.into() });
+                self.transcript
+                    .entries
+                    .push(Entry::Image { path: path.into() });
                 self.save_entries(cx);
             }
             AgentEvent::Compacting { active } => {
@@ -2328,7 +2330,9 @@ impl AgentSession {
                             tool_use_id: known.and_then(|task| task.tool_use_id.clone()),
                             started_at: known.map_or_else(Instant::now, |task| task.started_at),
                             description: if info.description.trim().is_empty() {
-                                known.map(|task| task.description.clone()).unwrap_or_default()
+                                known
+                                    .map(|task| task.description.clone())
+                                    .unwrap_or_default()
                             } else {
                                 info.description
                             },
@@ -2340,8 +2344,7 @@ impl AgentSession {
             }
             AgentEvent::Compacted { tokens, manual } => {
                 self.compacting = false;
-                // After /compact the Claude process keeps the old history in memory; a resume loads the new one.
-                if manual && self.metadata.kind == AgentKind::Claude {
+                if manual && self.capabilities.restarts_after_manual_compact {
                     self.restart_on_next_send = true;
                 }
                 let mut context = self.metadata.context.unwrap_or_default();
@@ -2575,7 +2578,11 @@ impl AgentSession {
         SavedTranscript::Current {
             entries: self.transcript.serialize(cx),
             subagents,
-            queue: self.queue.iter().map(|queued| (&queued.prompt).into()).collect(),
+            queue: self
+                .queue
+                .iter()
+                .map(|queued| (&queued.prompt).into())
+                .collect(),
         }
     }
 
@@ -2673,7 +2680,7 @@ impl AgentSession {
 #[derive(Clone)]
 pub struct SessionSummary {
     pub id: String,
-    pub kind: AgentKind,
+    pub kind: AgentProfileId,
     pub title: SharedString,
     pub created_at: i64,
     pub updated_at: i64,
@@ -2723,13 +2730,13 @@ pub struct SavedMessage {
 }
 
 impl ChatListPrefs {
-    pub fn favorite_key(kind: AgentKind, model_id: &str) -> String {
-        format!("{}:{model_id}", kind.label())
+    pub fn favorite_key(label: &str, model_id: &str) -> String {
+        format!("{label}:{model_id}")
     }
 
-    pub fn is_favorite(&self, kind: AgentKind, model_id: &str) -> bool {
+    pub fn is_favorite(&self, label: &str, model_id: &str) -> bool {
         self.favorite_models
-            .contains(&Self::favorite_key(kind, model_id))
+            .contains(&Self::favorite_key(label, model_id))
     }
 }
 
@@ -2792,7 +2799,9 @@ pub(crate) struct ShellEnvLoaded(
 impl Global for ShellEnvLoaded {}
 
 pub(crate) fn shell_env_loaded(cx: &App) -> impl std::future::Future<Output = ()> + Send + 'static {
-    let loaded = cx.try_global::<ShellEnvLoaded>().map(|loaded| loaded.0.clone());
+    let loaded = cx
+        .try_global::<ShellEnvLoaded>()
+        .map(|loaded| loaded.0.clone());
     async move {
         if let Some(loaded) = loaded {
             loaded.await.ok();
@@ -2828,21 +2837,27 @@ impl Global for GlobalAgentStore {}
 impl EventEmitter<StoreEvent> for AgentStore {}
 
 /// Keeps chats with an agent or unsaved changes alive, so an agent keeps running after its tab is closed.
+#[derive(Default, Serialize, Deserialize)]
+struct PersistedProfileMap<V: Serialize + serde::de::DeserializeOwned>(
+    #[serde(with = "agent_spi::legacy_meta_map_serde")] HashMap<AgentProfileId, V>,
+);
+
 pub struct AgentStore {
+    registry: Arc<agent_spi::AgentRegistry>,
     directory: Arc<Path>,
     sessions: Vec<SessionMetadata>,
     live: HashMap<String, Entity<AgentSession>>,
     released: HashMap<String, WeakEntity<AgentSession>>,
     idle_watch: Option<Task<()>>,
     languages: Arc<LanguageRegistry>,
-    harnesses: HashMap<AgentKind, Arc<dyn Harness>>,
-    catalogs: HashMap<AgentKind, ModelCatalog>,
-    unlisted_models: HashMap<AgentKind, Vec<String>>,
-    defaults: HashMap<AgentKind, RunSettings>,
-    plan_usage: HashMap<AgentKind, PlanUsageState>,
-    commands: HashMap<(AgentKind, PathBuf), CommandCatalog>,
-    skills: HashMap<(AgentKind, PathBuf), SkillCatalog>,
-    accounts: HashMap<AgentKind, AccountsState>,
+    harnesses: HashMap<AgentProfileId, Arc<dyn Harness>>,
+    catalogs: HashMap<AgentProfileId, ModelCatalog>,
+    unlisted_models: HashMap<AgentProfileId, Vec<String>>,
+    defaults: HashMap<AgentProfileId, RunSettings>,
+    plan_usage: HashMap<AgentProfileId, PlanUsageState>,
+    commands: HashMap<(AgentProfileId, PathBuf), CommandCatalog>,
+    skills: HashMap<(AgentProfileId, PathBuf), SkillCatalog>,
+    accounts: HashMap<AgentProfileId, AccountsState>,
     list_prefs: ChatListPrefs,
     save_list_prefs_task: Task<()>,
     saved_messages: Vec<SavedMessage>,
@@ -2850,7 +2865,7 @@ pub struct AgentStore {
     metadata_writes: HashMap<String, Task<()>>,
     save_defaults_task: Task<()>,
     load_task: Option<Shared<Task<()>>>,
-    agent_updates: HashMap<AgentKind, AgentUpdate>,
+    agent_updates: HashMap<AgentProfileId, AgentUpdate>,
     idle_sleep_guard: Option<Task<()>>,
 }
 
@@ -2937,7 +2952,7 @@ fn agent_updates_path(directory: &Path) -> PathBuf {
 }
 
 /// Recorded before updating, so an update that never finishes isn't retried on every new chat.
-fn claim_update_attempt(path: &Path, kind: AgentKind) -> bool {
+fn claim_update_attempt(path: &Path, kind: &AgentProfileId) -> bool {
     static ATTEMPTS_FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _locked = ATTEMPTS_FILE
         .lock()
@@ -2945,18 +2960,20 @@ fn claim_update_attempt(path: &Path, kind: AgentKind) -> bool {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    let mut attempts: HashMap<AgentKind, u64> = std::fs::read(path)
+    let mut attempts: HashMap<AgentProfileId, u64> = std::fs::read(path)
         .ok()
-        .and_then(|json| serde_json::from_slice(&json).log_err())
+        .and_then(|json| serde_json::from_slice::<PersistedProfileMap<u64>>(&json).log_err())
+        .map(|persisted| persisted.0)
         .unwrap_or_default();
     if attempts
-        .get(&kind)
+        .get(kind)
         .is_some_and(|last| now.saturating_sub(*last) < AGENT_UPDATE_INTERVAL.as_secs())
     {
         return false;
     }
-    attempts.insert(kind, now);
-    let saved = serde_json::to_vec(&attempts)
+    attempts.insert(kind.clone(), now);
+    let persisted = PersistedProfileMap(attempts);
+    let saved = serde_json::to_vec(&persisted)
         .map_err(anyhow::Error::from)
         .and_then(|json| {
             if let Some(directory) = path.parent() {
@@ -3097,7 +3114,16 @@ impl AgentStore {
     }
 
     fn new(directory: Arc<Path>, languages: Arc<LanguageRegistry>, cx: &mut Context<Self>) -> Self {
+        let registry_missing = wu_kernel::PluginRegistry::try_global(cx)
+            .and_then(|kernel| kernel.try_shared(&agent_spi::AGENT_REGISTRY_SERVICE))
+            .is_none();
+        if registry_missing
+            && let Err(error) = agent_harness::profiles::init(cx)
+        {
+            log::error!("failed to initialize built-in agent profiles: {error}");
+        }
         let mut store = Self {
+            registry: agent_spi::agent_registry(cx),
             directory,
             sessions: Vec::new(),
             live: HashMap::default(),
@@ -3122,7 +3148,13 @@ impl AgentStore {
             agent_updates: HashMap::default(),
             idle_sleep_guard: None,
         };
-        cx.observe_self(|store, cx| store.update_idle_sleep_guard(cx)).detach();
+        let registry_changes = agent_spi::ensure_agent_registry_changes(cx);
+        cx.observe(&registry_changes, |store, _, cx| {
+            store.prune_unloaded_profiles(cx);
+        })
+        .detach();
+        cx.observe_self(|store, cx| store.update_idle_sleep_guard(cx))
+            .detach();
         cx.on_app_quit(|store, cx| {
             for harness in store.harnesses.values() {
                 harness.app_quitting();
@@ -3130,10 +3162,8 @@ impl AgentStore {
             store.finish_saving(cx)
         })
         .detach();
-        cx.observe_global::<settings::SettingsStore>(|store, cx| {
-            store.update_idle_sleep_guard(cx)
-        })
-        .detach();
+        cx.observe_global::<settings::SettingsStore>(|store, cx| store.update_idle_sleep_guard(cx))
+            .detach();
         if AgentChatSettings::get_global(cx).enabled {
             store.load_saved_chats(cx);
         }
@@ -3261,8 +3291,9 @@ impl AgentStore {
                 let (sessions, defaults, list_prefs, saved_messages) = cx
                     .background_spawn(async move {
                         let defaults = std::fs::read(&defaults_file).ok().and_then(|json| {
-                            serde_json::from_slice::<HashMap<AgentKind, RunSettings>>(&json)
+                            serde_json::from_slice::<PersistedProfileMap<RunSettings>>(&json)
                                 .log_err()
+                                .map(|persisted| persisted.0)
                         });
                         let list_prefs = std::fs::read(&list_file).ok().and_then(|json| {
                             serde_json::from_slice::<ChatListPrefs>(&json).log_err()
@@ -3324,10 +3355,38 @@ impl AgentStore {
         })
     }
 
-    pub(crate) fn harness(&mut self, kind: AgentKind) -> Arc<dyn Harness> {
+    fn prune_unloaded_profiles(&mut self, cx: &mut Context<Self>) {
+        self.registry = agent_spi::agent_registry(cx);
+        self.harnesses.retain(|id, _| self.registry.contains(id));
+        self.catalogs.retain(|id, _| self.registry.contains(id));
+        self.accounts.retain(|id, _| self.registry.contains(id));
+        self.plan_usage.retain(|id, _| self.registry.contains(id));
+        self.commands.retain(|(id, _), _| self.registry.contains(id));
+        self.skills.retain(|(id, _), _| self.registry.contains(id));
+        let unloaded_live: Vec<_> = self
+            .live
+            .values()
+            .filter(|session| !self.registry.contains(session.read(cx).kind()))
+            .cloned()
+            .collect();
+        for session in unloaded_live {
+            session.update(cx, |session, cx| session.stop(cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn harness(&mut self, kind: &AgentProfileId) -> Arc<dyn Harness> {
+        if !self.registry.contains(kind) {
+            self.harnesses.remove(kind);
+            return Arc::new(agent_harness::profiles::UnavailableHarness(kind.clone()));
+        }
         self.harnesses
-            .entry(kind)
-            .or_insert_with(|| kind.new_harness())
+            .entry(kind.clone())
+            .or_insert_with(|| {
+                self.registry.instantiate_harness(kind).unwrap_or_else(|| {
+                    Arc::new(agent_harness::profiles::UnavailableHarness(kind.clone()))
+                })
+            })
             .clone()
     }
 
@@ -3335,8 +3394,8 @@ impl AgentStore {
         &self.languages
     }
 
-    pub fn models(&self, kind: AgentKind) -> &[Model] {
-        match self.catalogs.get(&kind) {
+    pub fn models(&self, kind: &AgentProfileId) -> &[Model] {
+        match self.catalogs.get(kind) {
             Some(catalog) if !catalog.models.is_empty() => &catalog.models,
             Some(catalog) => &catalog.fallback,
             None => &[],
@@ -3344,9 +3403,9 @@ impl AgentStore {
     }
 
     /// The catalog plus models chats used that it doesn't list, so a switch away can be undone.
-    pub fn picker_models(&self, kind: AgentKind, selected: Option<&str>) -> Vec<Model> {
+    pub fn picker_models(&self, kind: &AgentProfileId, selected: Option<&str>) -> Vec<Model> {
         let mut models = self.models(kind).to_vec();
-        let remembered = self.unlisted_models.get(&kind).into_iter().flatten();
+        let remembered = self.unlisted_models.get(kind).into_iter().flatten();
         for id in selected.into_iter().chain(remembered.map(String::as_str)) {
             if agent_harness::view::selected_catalog_model(&models, Some(id)).is_none() {
                 models.push(Model {
@@ -3361,27 +3420,28 @@ impl AgentStore {
         models
     }
 
-    pub fn remember_unlisted_model(&mut self, kind: AgentKind, id: &str) {
+    pub fn remember_unlisted_model(&mut self, kind: &AgentProfileId, id: &str) {
         if agent_harness::view::selected_catalog_model(self.models(kind), Some(id)).is_some() {
             return;
         }
-        let remembered = self.unlisted_models.entry(kind).or_default();
+        let remembered = self.unlisted_models.entry(kind.clone()).or_default();
         if !remembered.iter().any(|remembered| remembered == id) {
             remembered.push(id.to_owned());
         }
     }
 
-    pub(crate) fn discovered_models(&self, kind: AgentKind) -> Option<&[Model]> {
+    pub(crate) fn discovered_models(&self, kind: &AgentProfileId) -> Option<&[Model]> {
         self.catalogs
-            .get(&kind)
+            .get(kind)
             .filter(|catalog| catalog.loaded)
             .map(|catalog| catalog.models.as_slice())
     }
 
-    pub fn ensure_models(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
-        let harness = self.harness(kind);
+    pub fn ensure_models(&mut self, kind: AgentProfileId, cx: &mut Context<Self>) {
+        let harness = self.harness(&kind);
+        let label = self.registry.display_name(&kind);
         let env_loaded = shell_env_is_loaded(cx);
-        let catalog = self.catalogs.entry(kind).or_default();
+        let catalog = self.catalogs.entry(kind.clone()).or_default();
         if catalog.fallback.is_empty() && env_loaded {
             catalog.fallback = harness.fallback_models();
         }
@@ -3389,48 +3449,51 @@ impl AgentStore {
             return;
         }
         let discovery = spawn_agent_work(cx, async move { harness.models().await });
-        let task = cx.spawn(async move |this, cx| {
-            let models = match discovery.await {
-                Ok(Ok(models)) => {
-                    log::info!(
-                        "{} model discovery found {} models, starting with {:?}",
-                        kind.label(),
-                        models.len(),
-                        models.first().map(|model| &model.id)
-                    );
-                    models
-                }
-                Ok(Err(error)) => {
-                    log::info!("{} model discovery failed: {error}", kind.label());
-                    Vec::new()
-                }
-                Err(error) => {
-                    log::error!("{} model discovery stopped: {error}", kind.label());
-                    Vec::new()
-                }
-            };
-            this.update(cx, |this, cx| {
-                let fallback = this.harness(kind).fallback_models();
-                let catalog = this.catalogs.entry(kind).or_default();
-                catalog.fallback = fallback;
-                catalog.loaded = !models.is_empty();
-                catalog.models = models;
-                catalog._task = None;
-                cx.notify();
-            })
-            .log_err();
+        let task = cx.spawn({
+            let kind = kind.clone();
+            async move |this, cx| {
+                let models = match discovery.await {
+                    Ok(Ok(models)) => {
+                        log::info!(
+                            "{} model discovery found {} models, starting with {:?}",
+                            label,
+                            models.len(),
+                            models.first().map(|model| &model.id)
+                        );
+                        models
+                    }
+                    Ok(Err(error)) => {
+                        log::info!("{} model discovery failed: {error}", label);
+                        Vec::new()
+                    }
+                    Err(error) => {
+                        log::error!("{} model discovery stopped: {error}", label);
+                        Vec::new()
+                    }
+                };
+                this.update(cx, |this, cx| {
+                    let fallback = this.harness(&kind).fallback_models();
+                    let catalog = this.catalogs.entry(kind).or_default();
+                    catalog.fallback = fallback;
+                    catalog.loaded = !models.is_empty();
+                    catalog.models = models;
+                    catalog._task = None;
+                    cx.notify();
+                })
+                .log_err();
+            }
         });
         if let Some(catalog) = self.catalogs.get_mut(&kind) {
             catalog._task = Some(task);
         }
     }
 
-    pub fn skills(&self, kind: AgentKind, cwd: &Path) -> Option<&SkillCatalog> {
-        self.skills.get(&(kind, cwd.to_path_buf()))
+    pub fn skills(&self, kind: &AgentProfileId, cwd: &Path) -> Option<&SkillCatalog> {
+        self.skills.get(&(kind.clone(), cwd.to_path_buf()))
     }
 
-    pub fn refresh_skills(&mut self, kind: AgentKind, cwd: PathBuf, cx: &mut Context<Self>) {
-        let key = (kind, cwd.clone());
+    pub fn refresh_skills(&mut self, kind: AgentProfileId, cwd: PathBuf, cx: &mut Context<Self>) {
+        let key = (kind.clone(), cwd.clone());
         if self.skills.get(&key).is_some_and(|catalog| {
             catalog._task.is_some()
                 || catalog
@@ -3439,7 +3502,8 @@ impl AgentStore {
         }) {
             return;
         }
-        let harness = self.harness(kind);
+        let harness = self.harness(&kind);
+        let label = self.registry.display_name(&kind);
         let discovery = spawn_agent_work(cx, async move { harness.skills(&cwd).await });
         let task = cx.spawn({
             let key = key.clone();
@@ -3447,11 +3511,11 @@ impl AgentStore {
                 let skills = match discovery.await {
                     Ok(Ok(skills)) => skills,
                     Ok(Err(error)) => {
-                        log::info!("{} skill discovery failed: {error}", kind.label());
+                        log::info!("{} skill discovery failed: {error}", label);
                         Vec::new()
                     }
                     Err(error) => {
-                        log::error!("{} skill discovery stopped: {error}", kind.label());
+                        log::error!("{} skill discovery stopped: {error}", label);
                         Vec::new()
                     }
                 };
@@ -3469,12 +3533,12 @@ impl AgentStore {
         self.skills.entry(key).or_default()._task = Some(task);
     }
 
-    pub fn commands(&self, kind: AgentKind, cwd: &Path) -> Option<&CommandCatalog> {
-        self.commands.get(&(kind, cwd.to_path_buf()))
+    pub fn commands(&self, kind: &AgentProfileId, cwd: &Path) -> Option<&CommandCatalog> {
+        self.commands.get(&(kind.clone(), cwd.to_path_buf()))
     }
 
-    pub fn refresh_commands(&mut self, kind: AgentKind, cwd: PathBuf, cx: &mut Context<Self>) {
-        let key = (kind, cwd.clone());
+    pub fn refresh_commands(&mut self, kind: AgentProfileId, cwd: PathBuf, cx: &mut Context<Self>) {
+        let key = (kind.clone(), cwd.clone());
         if self.commands.get(&key).is_some_and(|catalog| {
             catalog.is_loading()
                 || catalog
@@ -3483,7 +3547,8 @@ impl AgentStore {
         }) {
             return;
         }
-        let harness = self.harness(kind);
+        let harness = self.harness(&kind);
+        let label = self.registry.display_name(&kind);
         let discovery = spawn_agent_work(cx, async move { harness.commands(&cwd).await });
         let task = cx.spawn({
             let key = key.clone();
@@ -3503,7 +3568,7 @@ impl AgentStore {
                             catalog.error = None;
                         }
                         Err(error) => {
-                            log::info!("{} command discovery failed: {error}", kind.label());
+                            log::info!("{} command discovery failed: {error}", label);
                             catalog.error = Some(error.into());
                         }
                     }
@@ -3518,203 +3583,232 @@ impl AgentStore {
 
     #[cfg(test)]
     pub(crate) fn skip_plan_usage(&mut self) {
-        for kind in AgentKind::ALL {
+        for kind in self.registry.profile_ids() {
             self.plan_usage.entry(kind).or_default().loading = true;
         }
     }
 
-    pub fn accounts(&self, kind: AgentKind) -> Option<&AccountsState> {
-        self.accounts.get(&kind)
+    pub fn accounts(&self, kind: &AgentProfileId) -> Option<&AccountsState> {
+        self.accounts.get(kind)
     }
 
-    pub fn refresh_accounts(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
-        if !kind.has_plan_usage() {
+    pub fn refresh_accounts(&mut self, kind: &AgentProfileId, cx: &mut Context<Self>) {
+        if !self.registry.has_plan_usage(kind) {
             return;
         }
-        let state = self.accounts.entry(kind).or_default();
+        let Some(provider) = self.registry.quota_provider(kind) else {
+            self.accounts.entry(kind.clone()).or_default().error =
+                Some(t!("Account provider unavailable"));
+            cx.notify();
+            return;
+        };
+        let state = self.accounts.entry(kind.clone()).or_default();
         if state.loading {
             return;
         }
         state.loading = true;
-        let harness_id = kind.harness_id();
-        let listing = spawn_agent_work(cx, async move {
-            agent_harness::accounts::list(harness_id, &accounts_dir()).await
+        let listing = spawn_agent_work(cx, {
+            let provider = provider.clone();
+            async move { provider.list_accounts(&accounts_dir()).await }
         });
         let http = cx.http_client();
-        let task = cx.spawn(async move |this, cx| {
-            let accounts = match listing.await {
-                Ok(result) => result,
-                Err(error) => Err(error.to_string()),
-            };
-            let others: Vec<String> = accounts
-                .as_ref()
-                .map(|accounts| {
-                    accounts
-                        .iter()
-                        .filter(|account| !account.active)
-                        .map(|account| account.id.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            this.update(cx, |this, cx| {
-                let state = this.accounts.entry(kind).or_default();
-                state.loading = false;
-                match accounts {
-                    Ok(accounts) => {
-                        state.accounts = accounts;
-                        state.error = None;
-                    }
-                    Err(error) => state.error = Some(error.into()),
-                }
-                cx.notify();
-            })
-            .log_err();
-            for account_id in others {
-                let request = {
-                    let account_id = account_id.clone();
-                    let Ok(request) = this.update(cx, |_, cx| {
-                        spawn_agent_work(cx, async move {
-                            agent_harness::accounts::usage_request(
-                                harness_id,
-                                &account_id,
-                                &accounts_dir(),
-                            )
-                            .await
-                        })
-                    }) else {
-                        return;
-                    };
-                    request
+        let task = cx.spawn({
+            let kind = kind.clone();
+            async move |this, cx| {
+                let accounts = match listing.await {
+                    Ok(result) => result,
+                    Err(error) => Err(error.to_string()),
                 };
-                let usage = fetch_plan_usage(harness_id, request, http.clone()).await;
+                let others: Vec<String> = accounts
+                    .as_ref()
+                    .map(|accounts| {
+                        accounts
+                            .iter()
+                            .filter(|account| !account.active)
+                            .map(|account| account.id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 this.update(cx, |this, cx| {
-                    this.accounts
-                        .entry(kind)
-                        .or_default()
-                        .usage
-                        .insert(account_id, usage);
+                    let state = this.accounts.entry(kind.clone()).or_default();
+                    state.loading = false;
+                    match accounts {
+                        Ok(accounts) => {
+                            state.accounts = accounts;
+                            state.error = None;
+                        }
+                        Err(error) => state.error = Some(error.into()),
+                    }
                     cx.notify();
                 })
                 .log_err();
+                for account_id in others {
+                    let usage = {
+                        let account_id = account_id.clone();
+                        let provider = provider.clone();
+                        let http = http.clone();
+                        let Ok(request) = this.update(cx, |_, cx| {
+                            spawn_agent_work(cx, async move {
+                                provider
+                                    .fetch_plan_usage(Some(&account_id), &accounts_dir(), http)
+                                    .await
+                            })
+                        }) else {
+                            return;
+                        };
+                        request
+                            .await
+                            .map_err(|error| error.to_string())
+                            .and_then(|result| result)
+                    };
+                    this.update(cx, |this, cx| {
+                        this.accounts
+                            .entry(kind.clone())
+                            .or_default()
+                            .usage
+                            .insert(account_id, usage);
+                        cx.notify();
+                    })
+                    .log_err();
+                }
             }
         });
-        if let Some(state) = self.accounts.get_mut(&kind) {
+        if let Some(state) = self.accounts.get_mut(kind) {
             state._listing = Some(task);
         }
         cx.notify();
     }
 
-    pub fn activate_account(&mut self, kind: AgentKind, account_id: String, cx: &mut Context<Self>) {
-        let state = self.accounts.entry(kind).or_default();
+    pub fn activate_account(
+        &mut self,
+        kind: &AgentProfileId,
+        account_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(provider) = self.registry.quota_provider(kind) else {
+            self.accounts.entry(kind.clone()).or_default().error =
+                Some(t!("Account provider unavailable"));
+            cx.notify();
+            return;
+        };
+        let state = self.accounts.entry(kind.clone()).or_default();
         if state.switching.is_some() {
             return;
         }
         state.switching = Some(account_id.clone());
-        let harness_id = kind.harness_id();
         let activation = spawn_agent_work(cx, async move {
-            agent_harness::accounts::activate(harness_id, &account_id, &accounts_dir()).await
+            provider
+                .activate_account(&account_id, &accounts_dir())
+                .await
         });
-        let task = cx.spawn(async move |this, cx| {
-            let result = match activation.await {
-                Ok(result) => result,
-                Err(error) => Err(error.to_string()),
-            };
-            this.update(cx, |this, cx| {
-                let state = this.accounts.entry(kind).or_default();
-                state.switching = None;
-                if let Err(error) = result {
-                    state.error = Some(error.into());
-                }
-                if let Some(usage) = this.plan_usage.get_mut(&kind) {
-                    usage.fetched_at = None;
-                }
-                if let Some(catalog) = this.catalogs.get_mut(&kind) {
-                    catalog.loaded = false;
-                }
-                this.refresh_plan_usage(kind, true, cx);
-                this.ensure_models(kind, cx);
-                this.refresh_accounts(kind, cx);
-            })
-            .log_err();
+        let task = cx.spawn({
+            let kind = kind.clone();
+            async move |this, cx| {
+                let result = match activation.await {
+                    Ok(result) => result,
+                    Err(error) => Err(error.to_string()),
+                };
+                this.update(cx, |this, cx| {
+                    let state = this.accounts.entry(kind.clone()).or_default();
+                    state.switching = None;
+                    if let Err(error) = result {
+                        state.error = Some(error.into());
+                    }
+                    if let Some(usage) = this.plan_usage.get_mut(&kind) {
+                        usage.fetched_at = None;
+                    }
+                    if let Some(catalog) = this.catalogs.get_mut(&kind) {
+                        catalog.loaded = false;
+                    }
+                    this.refresh_plan_usage(&kind, true, cx);
+                    this.ensure_models(kind.clone(), cx);
+                    this.refresh_accounts(&kind, cx);
+                })
+                .log_err();
+            }
         });
-        if let Some(state) = self.accounts.get_mut(&kind) {
+        if let Some(state) = self.accounts.get_mut(kind) {
             state._activation = Some(task);
         }
         cx.notify();
     }
 
-    pub fn agent_update(&self, kind: AgentKind) -> Option<&AgentUpdateStatus> {
-        self.agent_updates.get(&kind)?.status.as_ref()
+    pub fn agent_update(&self, kind: &AgentProfileId) -> Option<&AgentUpdateStatus> {
+        self.agent_updates.get(kind)?.status.as_ref()
     }
 
-    pub fn update_agent_if_due(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+    pub fn update_agent_if_due(&mut self, kind: &AgentProfileId, cx: &mut Context<Self>) {
         if self
             .agent_updates
-            .get(&kind)
+            .get(kind)
             .is_some_and(|update| update.checked_at.elapsed() < AGENT_UPDATE_INTERVAL)
         {
             return;
         }
         let harness = self.harness(kind);
+        let label = self.registry.display_name(kind);
         let attempts = agent_updates_path(&self.directory);
         let claim = spawn_agent_work(cx, {
             let harness = harness.clone();
+            let kind = kind.clone();
             async move {
                 let args = harness.update_args();
                 let executable = harness.executable_path().filter(|_| !args.is_empty())?;
-                claim_update_attempt(&attempts, kind).then_some((executable, args))
+                claim_update_attempt(&attempts, &kind).then_some((executable, args))
             }
         });
-        let task = cx.spawn(async move |this, cx| {
-            let Ok(Some((executable, args))) = claim.await else {
-                return;
-            };
-            let Some(run) = this
-                .update(cx, |this, cx| {
-                    this.set_agent_update(kind, Some(AgentUpdateStatus::Updating), cx);
-                    spawn_agent_work(
-                        cx,
-                        agent_harness::update::update_cli(executable, args, move || {
-                            harness.executable_path()
-                        }),
-                    )
-                })
-                .log_err()
-            else {
-                return;
-            };
-            let label = kind.label();
-            let failed = |reason: String| AgentUpdateStatus::Failed {
-                message: t!("Couldn't update {agent}", agent = label),
-                reason: reason.into(),
-            };
-            let status = match run.await {
-                Ok(Ok(agent_harness::update::UpdateOutcome::Updated(Some(version)))) => {
-                    AgentUpdateStatus::Finished(t!(
-                        "{agent} updated to {version}",
-                        agent = label,
-                        version = version
-                    ))
-                }
-                Ok(Ok(agent_harness::update::UpdateOutcome::Updated(None))) => {
-                    AgentUpdateStatus::Finished(t!("{agent} updated", agent = label))
-                }
-                Ok(Ok(agent_harness::update::UpdateOutcome::UpToDate)) => {
-                    AgentUpdateStatus::Finished(t!("{agent} is up to date", agent = label))
-                }
-                Ok(Err(error)) => failed(error.0),
-                Err(error) => failed(error.to_string()),
-            };
-            this.update(cx, |this, cx| this.set_agent_update(kind, Some(status), cx))
-                .log_err();
-            cx.background_executor()
-                .timer(AGENT_UPDATE_STATUS_SHOWN_FOR)
-                .await;
-            this.update(cx, |this, cx| this.set_agent_update(kind, None, cx))
-                .log_err();
+        let task = cx.spawn({
+            let kind = kind.clone();
+            async move |this, cx| {
+                let Ok(Some((executable, args))) = claim.await else {
+                    return;
+                };
+                let Some(run) = this
+                    .update(cx, |this, cx| {
+                        this.set_agent_update(&kind, Some(AgentUpdateStatus::Updating), cx);
+                        spawn_agent_work(
+                            cx,
+                            agent_harness::update::update_cli(executable, args, move || {
+                                harness.executable_path()
+                            }),
+                        )
+                    })
+                    .log_err()
+                else {
+                    return;
+                };
+                let failed = |reason: String| AgentUpdateStatus::Failed {
+                    message: t!("Couldn't update {agent}", agent = label),
+                    reason: reason.into(),
+                };
+                let status = match run.await {
+                    Ok(Ok(agent_harness::update::UpdateOutcome::Updated(Some(version)))) => {
+                        AgentUpdateStatus::Finished(t!(
+                            "{agent} updated to {version}",
+                            agent = label,
+                            version = version
+                        ))
+                    }
+                    Ok(Ok(agent_harness::update::UpdateOutcome::Updated(None))) => {
+                        AgentUpdateStatus::Finished(t!("{agent} updated", agent = label))
+                    }
+                    Ok(Ok(agent_harness::update::UpdateOutcome::UpToDate)) => {
+                        AgentUpdateStatus::Finished(t!("{agent} is up to date", agent = label))
+                    }
+                    Ok(Err(error)) => failed(error.0),
+                    Err(error) => failed(error.to_string()),
+                };
+                this.update(cx, |this, cx| this.set_agent_update(&kind, Some(status), cx))
+                    .log_err();
+                cx.background_executor()
+                    .timer(AGENT_UPDATE_STATUS_SHOWN_FOR)
+                    .await;
+                this.update(cx, |this, cx| this.set_agent_update(&kind, None, cx))
+                    .log_err();
+            }
         });
         self.agent_updates.insert(
-            kind,
+            kind.clone(),
             AgentUpdate {
                 status: None,
                 checked_at: Instant::now(),
@@ -3725,25 +3819,36 @@ impl AgentStore {
 
     fn set_agent_update(
         &mut self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         status: Option<AgentUpdateStatus>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(update) = self.agent_updates.get_mut(&kind) {
+        if let Some(update) = self.agent_updates.get_mut(kind) {
             update.status = status;
             cx.notify();
         }
     }
 
-    pub fn plan_usage(&self, kind: AgentKind) -> Option<&PlanUsageState> {
-        self.plan_usage.get(&kind)
+    pub fn plan_usage(&self, kind: &AgentProfileId) -> Option<&PlanUsageState> {
+        self.plan_usage.get(kind)
     }
 
-    pub fn refresh_plan_usage(&mut self, kind: AgentKind, force: bool, cx: &mut Context<Self>) {
-        if !kind.has_plan_usage() {
+    pub fn refresh_plan_usage(
+        &mut self,
+        kind: &AgentProfileId,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.registry.has_plan_usage(kind) {
             return;
         }
-        let state = self.plan_usage.entry(kind).or_default();
+        let Some(provider) = self.registry.quota_provider(kind) else {
+            self.plan_usage.entry(kind.clone()).or_default().error =
+                Some(t!("Usage provider unavailable"));
+            cx.notify();
+            return;
+        };
+        let state = self.plan_usage.entry(kind.clone()).or_default();
         let min_age = if force {
             USAGE_FORCED_MIN_INTERVAL
         } else {
@@ -3757,36 +3862,41 @@ impl AgentStore {
             return;
         }
         state.loading = true;
-        let harness_id = kind.harness_id();
-        let request = spawn_agent_work(cx, async move {
-            agent_harness::usage::usage_request(harness_id).await
-        });
         let http = cx.http_client();
-        let task = cx.spawn(async move |this, cx| {
-            let result = fetch_plan_usage(harness_id, request, http).await;
-            this.update(cx, |this, cx| {
-                let state = this.plan_usage.entry(kind).or_default();
-                state.loading = false;
-                state.fetched_at = Some(Instant::now());
-                state._task = None;
-                match result {
-                    Ok(usage) => {
-                        state.usage = Some(usage);
-                        state.error = None;
-                    }
-                    Err(error) => state.error = Some(error.into()),
-                }
-                cx.notify();
-            })
-            .log_err();
+        let request = spawn_agent_work(cx, async move {
+            provider.fetch_plan_usage(None, &accounts_dir(), http).await
         });
-        if let Some(state) = self.plan_usage.get_mut(&kind) {
+        let task = cx.spawn({
+            let kind = kind.clone();
+            async move |this, cx| {
+                let result = request
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result);
+                this.update(cx, |this, cx| {
+                    let state = this.plan_usage.entry(kind).or_default();
+                    state.loading = false;
+                    state.fetched_at = Some(Instant::now());
+                    state._task = None;
+                    match result {
+                        Ok(usage) => {
+                            state.usage = Some(usage);
+                            state.error = None;
+                        }
+                        Err(error) => state.error = Some(error.into()),
+                    }
+                    cx.notify();
+                })
+                .log_err();
+            }
+        });
+        if let Some(state) = self.plan_usage.get_mut(kind) {
             state._task = Some(task);
         }
     }
 
-    fn new_chat_settings(&self, kind: AgentKind, cx: &App) -> RunSettings {
-        let mut settings = self.defaults.get(&kind).cloned().unwrap_or_default();
+    fn new_chat_settings(&self, kind: &AgentProfileId, cx: &App) -> RunSettings {
+        let mut settings = self.defaults.get(kind).cloned().unwrap_or_default();
         let chat_settings = AgentChatSettings::get_global(cx);
         if let Some(effort) = chat_settings.default_effort {
             settings.reasoning = Some(effort);
@@ -3803,7 +3913,7 @@ impl AgentStore {
 
     fn remember_settings(
         &mut self,
-        kind: AgentKind,
+        kind: AgentProfileId,
         settings: RunSettings,
         cx: &mut Context<Self>,
     ) {
@@ -3811,7 +3921,7 @@ impl AgentStore {
             return;
         }
         self.defaults.insert(kind, settings);
-        let defaults = self.defaults.clone();
+        let defaults = PersistedProfileMap(self.defaults.clone());
         let path = defaults_path(&self.directory);
         let previous_save = std::mem::replace(&mut self.save_defaults_task, Task::ready(()));
         self.save_defaults_task = cx.background_spawn(async move {
@@ -3833,7 +3943,7 @@ impl AgentStore {
                 let live = self.live.get(&metadata.id).map(|session| session.read(cx));
                 SessionSummary {
                     id: metadata.id.clone(),
-                    kind: metadata.kind,
+                    kind: metadata.kind.clone(),
                     title: display_title(&metadata.title),
                     created_at: metadata.created_at,
                     updated_at: metadata.updated_at,
@@ -3864,7 +3974,11 @@ impl AgentStore {
         &self.list_prefs
     }
 
-    pub fn update_list_prefs(&mut self, change: impl FnOnce(&mut ChatListPrefs), cx: &mut Context<Self>) {
+    pub fn update_list_prefs(
+        &mut self,
+        change: impl FnOnce(&mut ChatListPrefs),
+        cx: &mut Context<Self>,
+    ) {
         change(&mut self.list_prefs);
         let prefs = self.list_prefs.clone();
         let path = chat_list_path(&self.directory);
@@ -4003,7 +4117,7 @@ impl AgentStore {
                         (parent.metadata.clone(), entries, parent.is_working())
                     });
                 let mut metadata = SessionMetadata::new(
-                    parent_metadata.kind,
+                    parent_metadata.kind.clone(),
                     parent_metadata.cwd.clone(),
                     parent_metadata.settings.clone(),
                 );
@@ -4049,7 +4163,7 @@ impl AgentStore {
     ) -> Entity<AgentSession> {
         let languages = self.languages.clone();
         let directory = self.directory.clone();
-        let harness = self.harness(metadata.kind);
+        let harness = self.harness(&metadata.kind);
         let session = cx.new(|cx| {
             let mut session =
                 AgentSession::new(directory, harness, metadata.clone(), saved, languages, cx);
@@ -4065,7 +4179,7 @@ impl AgentStore {
     /// Chats the agent's own app saved for `cwd`, minus the ones Wu runs itself.
     pub fn external_sessions(
         &mut self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         cwd: PathBuf,
         cx: &mut Context<Self>,
     ) -> Task<Result<Vec<ExternalSession>>> {
@@ -4090,12 +4204,13 @@ impl AgentStore {
     /// The agent copies the saved chat on the first message, so the original stays as it was.
     pub fn continue_external(
         &mut self,
-        kind: AgentKind,
+        kind: AgentProfileId,
         cwd: PathBuf,
         external: ExternalSession,
         cx: &mut Context<Self>,
     ) -> Task<Result<Entity<AgentSession>>> {
-        let harness = self.harness(kind);
+        let harness = self.harness(&kind);
+        let label = self.registry.display_name(&kind);
         let history = spawn_agent_work(cx, {
             let cwd = cwd.clone();
             let id = external.id.clone();
@@ -4104,14 +4219,14 @@ impl AgentStore {
         cx.spawn(async move |this, cx| {
             let events = history.await??;
             this.update(cx, |this, cx| {
-                let mut metadata =
-                    SessionMetadata::new(kind, cwd, this.new_chat_settings(kind, cx));
+                let settings = this.new_chat_settings(&kind, cx);
+                let mut metadata = SessionMetadata::new(kind, cwd, settings);
                 metadata.title = agent_title(&external.title);
                 metadata.fork_source = Some(external.id);
                 let session =
                     this.insert_session(metadata, SavedTranscript::EntriesOnly(Vec::new()), cx);
                 session.update(cx, |session, cx| {
-                    session.load_external_history(events, kind.label().to_owned(), cx)
+                    session.load_external_history(events, label.to_string(), cx)
                 });
                 session
             })
@@ -4120,7 +4235,7 @@ impl AgentStore {
 
     pub fn create_session(
         &mut self,
-        kind: AgentKind,
+        kind: AgentProfileId,
         cwd: PathBuf,
         cx: &mut Context<Self>,
     ) -> Entity<AgentSession> {
@@ -4129,18 +4244,19 @@ impl AgentStore {
 
     pub fn create_session_in(
         &mut self,
-        kind: AgentKind,
+        kind: AgentProfileId,
         cwd: PathBuf,
         project_root: Option<PathBuf>,
         branch: Option<String>,
         cx: &mut Context<Self>,
     ) -> Entity<AgentSession> {
-        let mut metadata = SessionMetadata::new(kind, cwd, self.new_chat_settings(kind, cx));
+        let settings = self.new_chat_settings(&kind, cx);
+        let mut metadata = SessionMetadata::new(kind.clone(), cwd, settings);
         metadata.project_root = project_root.filter(|root| *root != metadata.cwd);
         metadata.branch = branch;
         let languages = self.languages.clone();
         let directory = self.directory.clone();
-        let harness = self.harness(kind);
+        let harness = self.harness(&kind);
         let session = cx.new(|cx| {
             AgentSession::new(
                 directory,
@@ -4196,7 +4312,7 @@ impl AgentStore {
                     anyhow::bail!("chat {} was deleted", metadata.id);
                 }
                 let languages = this.languages.clone();
-                let harness = this.harness(metadata.kind);
+                let harness = this.harness(&metadata.kind);
                 let pending_write = this.metadata_writes.remove(&metadata.id);
                 let session = cx.new(|cx| {
                     let mut session =
@@ -4251,9 +4367,9 @@ impl AgentStore {
         cx.notify();
     }
 
-    pub fn models_discovered(&self, kind: AgentKind) -> Option<&[Model]> {
+    pub fn models_discovered(&self, kind: &AgentProfileId) -> Option<&[Model]> {
         self.catalogs
-            .get(&kind)
+            .get(kind)
             .filter(|catalog| catalog.loaded && !catalog.models.is_empty())
             .map(|catalog| catalog.models.as_slice())
     }
@@ -4301,7 +4417,7 @@ impl AgentStore {
             }
             SessionEvent::SettingsChanged => {
                 let session = session.read(cx);
-                let (kind, settings) = (session.kind(), session.settings().clone());
+                let (kind, settings) = (session.kind().clone(), session.settings().clone());
                 this.remember_settings(kind, settings, cx);
             }
             SessionEvent::Finished { errored } => {
@@ -4317,7 +4433,7 @@ impl AgentStore {
             }
             SessionEvent::CommandsReported(commands) => {
                 let session = session.read(cx);
-                let key = (session.kind(), session.metadata.cwd.clone());
+                let key = (session.kind().clone(), session.metadata.cwd.clone());
                 let catalog = this.commands.entry(key).or_default();
                 catalog.commands = commands.clone();
                 catalog.error = None;
@@ -4337,48 +4453,6 @@ impl AgentStore {
         self.sessions
             .sort_by_key(|metadata| std::cmp::Reverse(metadata.updated_at));
     }
-}
-
-async fn fetch_plan_usage(
-    harness_id: HarnessId,
-    request: Task<
-        std::result::Result<
-            std::result::Result<agent_harness::usage::UsageRequest, String>,
-            gpui_tokio::JoinError,
-        >,
-    >,
-    http: Arc<dyn http_client::HttpClient>,
-) -> std::result::Result<PlanUsage, String> {
-    use futures::AsyncReadExt as _;
-    let request = request.await.map_err(|error| error.to_string())??;
-    let mut builder = http_client::Request::builder()
-        .method(http_client::Method::GET)
-        .uri(request.url);
-    for (name, value) in &request.headers {
-        builder = builder.header(*name, value);
-    }
-    let unavailable =
-        |error: anyhow::Error| t!("Usage unavailable: {error}", error = error).to_string();
-    let http_request = builder
-        .body(http_client::AsyncBody::empty())
-        .map_err(|error| unavailable(error.into()))?;
-    let mut response = http.send(http_request).await.map_err(unavailable)?;
-    if !response.status().is_success() {
-        return Err(agent_harness::usage::status_message(
-            response.status().as_u16(),
-        ));
-    }
-    let mut body = Vec::new();
-    response
-        .body_mut()
-        .read_to_end(&mut body)
-        .await
-        .map_err(|error| unavailable(error.into()))?;
-    let json: serde_json::Value =
-        serde_json::from_slice(&body).map_err(|error| unavailable(error.into()))?;
-    request
-        .parse(harness_id, &json)
-        .ok_or_else(|| t!("Usage unavailable: unexpected response").to_string())
 }
 
 fn load_all_metadata(directory: &Path) -> Result<Vec<SessionMetadata>> {
@@ -4411,6 +4485,7 @@ fn load_all_metadata(directory: &Path) -> Result<Vec<SessionMetadata>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use agent_harness::ClaudeHarness;
     use gpui::TestAppContext;
 
     fn fake_claude() -> PathBuf {
@@ -4430,6 +4505,7 @@ pub(crate) mod tests {
         }
         cx.update(|cx| {
             gpui_tokio::init(cx);
+            agent_harness::profiles::init(cx).expect("initialize agent profiles");
             if !cx.has_global::<settings::SettingsStore>() {
                 let settings = settings::SettingsStore::test(cx);
                 cx.set_global(settings);
@@ -4437,6 +4513,22 @@ pub(crate) mod tests {
         });
         let languages = Arc::new(LanguageRegistry::test(cx.background_executor.clone()));
         cx.new(|cx| AgentStore::new(directory.into(), languages, cx))
+    }
+
+    #[gpui::test]
+    fn unloaded_profile_is_not_reused_for_new_harnesses(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store = new_store(directory.path(), cx);
+        let original = store.update(cx, |store, _| store.harness(&AgentProfileId::CLAUDE_CODE));
+        cx.update(|cx| {
+            wu_kernel::init(cx)
+                .deactivate_plugin(&wu_kernel::PluginId::new_static("wu.agent.claude"), cx)
+                .expect("deactivate Claude");
+        });
+        let unavailable =
+            store.update(cx, |store, _| store.harness(&AgentProfileId::CLAUDE_CODE));
+        assert!(!Arc::ptr_eq(&original, &unavailable));
+        assert!(!unavailable.installed());
     }
 
     pub(crate) fn run_until(
@@ -4458,7 +4550,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let notices = |cx: &mut TestAppContext| {
             session.read_with(cx, |session, cx| {
@@ -4485,7 +4577,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.update_settings(|settings| settings.model = Some("opus".into()), cx)
@@ -4509,9 +4601,9 @@ pub(crate) mod tests {
     fn each_agent_is_updated_at_most_once_per_interval() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let attempts = agent_updates_path(&directory.path().join("missing"));
-        assert!(claim_update_attempt(&attempts, AgentKind::Claude));
-        assert!(!claim_update_attempt(&attempts, AgentKind::Claude));
-        assert!(claim_update_attempt(&attempts, AgentKind::Codex));
+        assert!(claim_update_attempt(&attempts, &AgentProfileId::CLAUDE_CODE));
+        assert!(!claim_update_attempt(&attempts, &AgentProfileId::CLAUDE_CODE));
+        assert!(claim_update_attempt(&attempts, &AgentProfileId::CODEX));
 
         let interval_old = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -4520,8 +4612,8 @@ pub(crate) mod tests {
             - AGENT_UPDATE_INTERVAL.as_secs();
         std::fs::write(&attempts, format!(r#"{{"claude":{interval_old}}}"#))
             .expect("write attempts");
-        assert!(claim_update_attempt(&attempts, AgentKind::Claude));
-        assert!(!claim_update_attempt(&attempts, AgentKind::Claude));
+        assert!(claim_update_attempt(&attempts, &AgentProfileId::CLAUDE_CODE));
+        assert!(!claim_update_attempt(&attempts, &AgentProfileId::CLAUDE_CODE));
     }
 
     #[gpui::test]
@@ -4529,7 +4621,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.update_settings(
@@ -4555,7 +4647,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         assert_eq!(
             session.read_with(cx, |session, _| session.settings().permission),
@@ -4581,7 +4673,7 @@ pub(crate) mod tests {
             PermissionMode::FullAccess
         );
         let fresh = reopened_store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         assert_eq!(
             fresh.read_with(cx, |session, _| session.settings().permission),
@@ -4595,11 +4687,9 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
-        session.update(cx, |session, cx| {
-            session.send_message("scenario:happy", cx)
-        });
+        session.update(cx, |session, cx| session.send_message("scenario:happy", cx));
         run_until(cx, |cx| {
             session.read_with(cx, |session, _| !session.is_working())
         });
@@ -4653,7 +4743,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.send_message("scenario:askuser", cx)
@@ -4742,7 +4832,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Codex, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
         });
         let pending = |id: &str, responder| PendingQuestion {
             questions: vec![UserInputQuestion {
@@ -4805,13 +4895,13 @@ pub(crate) mod tests {
         let waiting_root = directory.path().join("waiting");
         let idle_root = directory.path().join("idle");
         let working = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, working_root.clone(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, working_root.clone(), cx)
         });
         let waiting = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, waiting_root.clone(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, waiting_root.clone(), cx)
         });
         store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, idle_root.clone(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, idle_root.clone(), cx)
         });
         working.update(cx, |session, _| session.working = true);
         waiting.update(cx, |session, _| {
@@ -4862,7 +4952,7 @@ pub(crate) mod tests {
             })
         });
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         cx.run_until_parked();
         assert_eq!(announcements.get(), 0, "a new idle chat changes nothing");
@@ -4898,7 +4988,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.send_message("scenario:askuser", cx)
@@ -4929,7 +5019,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let first = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Codex, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
         });
         first.update(cx, |session, cx| {
             session.update_settings(
@@ -4942,14 +5032,14 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
         let second = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Codex, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
         });
         second.read_with(cx, |session, _| {
             assert_eq!(session.settings().model.as_deref(), Some("gpt-5.6-sol"));
             assert_eq!(session.settings().reasoning, Some(ReasoningLevel::High));
         });
         let claude = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         claude.read_with(cx, |session, _| {
             assert_eq!(session.settings(), &RunSettings::default())
@@ -4961,7 +5051,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.apply_event(
@@ -5034,12 +5124,12 @@ done
         let store = new_store(directory.path(), cx);
         store.update(cx, |store, _| {
             store.harnesses.insert(
-                AgentKind::Claude,
+                AgentProfileId::CLAUDE_CODE,
                 Arc::new(ClaudeHarness::new().with_executable(script)),
             );
         });
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.update_settings(
@@ -5111,12 +5201,12 @@ done
         let store = new_store(directory.path(), cx);
         store.update(cx, |store, _| {
             store.harnesses.insert(
-                AgentKind::Claude,
+                AgentProfileId::CLAUDE_CODE,
                 Arc::new(ClaudeHarness::new().with_executable(script)),
             );
         });
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
 
         for (message, expected) in [
@@ -5167,7 +5257,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Opencode, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::OPENCODE, directory.path().to_path_buf(), cx)
         });
         let prompt = "Can you look at why login redirects twice after the session expires?";
         let title_changed = |title: &str| AgentEvent::TitleChanged {
@@ -5199,7 +5289,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.working = true;
@@ -5216,8 +5306,14 @@ done
                 cx,
             );
             assert!(!session.is_compacting());
-            assert!(!session.restart_on_next_send, "auto compaction keeps the process");
-            assert_eq!(session.metadata.context.and_then(|context| context.tokens), None);
+            assert!(
+                !session.restart_on_next_send,
+                "auto compaction keeps the process"
+            );
+            assert_eq!(
+                session.metadata.context.and_then(|context| context.tokens),
+                None
+            );
             session.apply_event(AgentEvent::Compacting { active: true }, cx);
             session.apply_event(
                 AgentEvent::Done {
@@ -5238,7 +5334,7 @@ done
         let store = new_store(directory.path(), cx);
         use_quick_stopping_claude(&store, cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.send_message("scenario:interrupt", cx)
@@ -5253,7 +5349,10 @@ done
             session.send_message("/compact", cx);
             session.send_message("scenario:happy", cx);
             assert_eq!(
-                session.prompt_after_stop.as_ref().map(|prompt| prompt.text.as_str()),
+                session
+                    .prompt_after_stop
+                    .as_ref()
+                    .map(|prompt| prompt.text.as_str()),
                 Some("/compact")
             );
             let queued: Vec<&str> = session
@@ -5269,7 +5368,7 @@ done
     fn use_quick_stopping_claude(store: &Entity<AgentStore>, cx: &mut TestAppContext) {
         store.update(cx, |store, _| {
             store.harnesses.insert(
-                AgentKind::Claude,
+                AgentProfileId::CLAUDE_CODE,
                 Arc::new(
                     ClaudeHarness::new()
                         .with_executable(fake_claude())
@@ -5285,7 +5384,7 @@ done
         let store = new_store(directory.path(), cx);
         use_quick_stopping_claude(&store, cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.send_message("scenario:interrupt", cx)
@@ -5310,7 +5409,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| session.send_message("scenario:stop", cx));
         run_until(cx, |cx| last_reply(&session, cx).starts_with("turn 1 in "));
@@ -5348,7 +5447,7 @@ done
         let store = new_store(directory.path(), cx);
         use_quick_stopping_claude(&store, cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.send_message("scenario:interrupt", cx)
@@ -5387,7 +5486,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Codex, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.apply_event(
@@ -5416,7 +5515,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Codex, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
         });
         let set_working = |working: bool, cx: &mut TestAppContext| {
             session.update(cx, |session, cx| {
@@ -5478,7 +5577,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let stopped_turn = |session: &Entity<AgentSession>, prompts, call, cx: &mut _| {
             feed_stopped_turn(session, "fix teh bug", prompts, call, cx)
@@ -5543,7 +5642,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let done = || AgentEvent::Done {
             status: DoneStatus::Completed,
@@ -5597,7 +5696,7 @@ done
         let store = new_store(directory.path(), cx);
         let id = store.update(cx, |store, cx| {
             let session =
-                store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx);
+                store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx);
             session.read(cx).metadata().id.clone()
         });
         store.update(cx, |store, _| store.live.clear());
@@ -5613,7 +5712,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let info = |task_id: &str, kind| BackgroundTaskInfo {
             task_id: task_id.into(),
@@ -5643,11 +5742,20 @@ done
                 session
                     .background_tasks()
                     .iter()
-                    .map(|task| (task.task_id.clone(), task.description.clone(), task.tool_use_id.clone()))
+                    .map(|task| {
+                        (
+                            task.task_id.clone(),
+                            task.description.clone(),
+                            task.tool_use_id.clone(),
+                        )
+                    })
                     .collect::<Vec<_>>()
             })
         };
-        assert!(tasks(cx).is_empty(), "started tasks are not background work by themselves");
+        assert!(
+            tasks(cx).is_empty(),
+            "started tasks are not background work by themselves"
+        );
         feed_events(
             &session,
             vec![AgentEvent::BackgroundTasksChanged {
@@ -5687,7 +5795,11 @@ done
             }],
             cx,
         );
-        assert_eq!(tasks(cx).len(), 1, "the list replaces the set even without an end message");
+        assert_eq!(
+            tasks(cx).len(),
+            1,
+            "the list replaces the set even without an end message"
+        );
         feed_events(
             &session,
             vec![AgentEvent::TaskFinished {
@@ -5713,7 +5825,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         feed_events(
             &session,
@@ -5833,7 +5945,7 @@ done
         });
     }
 
-    fn summarize(entries: &[Entry], cx: &App) -> Vec<String> {
+    pub(crate) fn summarize(entries: &[Entry], cx: &App) -> Vec<String> {
         entries
             .iter()
             .map(|entry| match entry {
@@ -5854,7 +5966,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         feed_subagent(&session, cx);
         session.read_with(cx, |session, cx| {
@@ -5915,7 +6027,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         feed_subagent(&session, cx);
         session.update(cx, |session, cx| {
@@ -5969,13 +6081,13 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
-        session.update(cx, |session, cx| {
-            session.send_message("scenario:wake", cx)
-        });
+        session.update(cx, |session, cx| session.send_message("scenario:wake", cx));
         run_until(cx, |cx| {
-            session.read_with(cx, |session, _| session.run.is_none() && !session.is_working())
+            session.read_with(cx, |session, _| {
+                session.run.is_none() && !session.is_working()
+            })
         });
         session.read_with(cx, |session, cx| {
             let subagent = session.subagent("toolu_agent").expect("subagent recorded");
@@ -6044,17 +6156,17 @@ done
             ..remembered.clone()
         };
         store.update(cx, |store, cx| {
-            store.remember_settings(AgentKind::Claude, remembered.clone(), cx);
-            store.remember_settings(AgentKind::Codex, remembered.clone(), cx);
+            store.remember_settings(AgentProfileId::CLAUDE_CODE, remembered.clone(), cx);
+            store.remember_settings(AgentProfileId::CODEX, remembered.clone(), cx);
         });
-        let new_chat_settings = |kind, cx: &mut TestAppContext| {
+        let new_chat_settings = |kind: AgentProfileId, cx: &mut TestAppContext| {
             store.update(cx, |store, cx| {
                 let session = store.create_session(kind, directory.path().to_path_buf(), cx);
                 session.read(cx).settings().clone()
             })
         };
         assert_eq!(
-            new_chat_settings(AgentKind::Claude, cx),
+            new_chat_settings(AgentProfileId::CLAUDE_CODE, cx),
             remembered_without_permission
         );
 
@@ -6065,11 +6177,11 @@ done
                 ..Default::default()
             });
         });
-        let claude = new_chat_settings(AgentKind::Claude, cx);
+        let claude = new_chat_settings(AgentProfileId::CLAUDE_CODE, cx);
         assert_eq!(claude.model.as_deref(), Some("opus"));
         assert_eq!(claude.reasoning, Some(ReasoningLevel::High));
         assert_eq!(claude.permission, PermissionMode::FullAccess);
-        let codex = new_chat_settings(AgentKind::Codex, cx);
+        let codex = new_chat_settings(AgentProfileId::CODEX, cx);
         assert_eq!(codex.reasoning, Some(ReasoningLevel::High));
         assert_eq!(codex.permission, PermissionMode::Auto);
     }
@@ -6126,7 +6238,7 @@ done
             content.while_working = Some(settings::AgentChatWhileWorking::Steer);
         });
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.send_message("scenario:interrupt", cx)
@@ -6148,10 +6260,14 @@ done
         let store = new_store(directory.path(), cx);
         use_quick_stopping_claude(&store, cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
-        session.update(cx, |session, cx| session.send_message("scenario:interrupt", cx));
-        run_until(cx, |cx| session.read_with(cx, |session, _| session.run.is_some()));
+        session.update(cx, |session, cx| {
+            session.send_message("scenario:interrupt", cx)
+        });
+        run_until(cx, |cx| {
+            session.read_with(cx, |session, _| session.run.is_some())
+        });
         session.update(cx, |session, cx| {
             session.send_message("first queued", cx);
             session.send_message("second queued", cx);
@@ -6177,7 +6293,11 @@ done
             )
         });
         let queued: Vec<String> = session.read_with(cx, |session, _| {
-            session.queue().iter().map(|queued| queued.prompt.text.clone()).collect()
+            session
+                .queue()
+                .iter()
+                .map(|queued| queued.prompt.text.clone())
+                .collect()
         });
         assert_eq!(queued, ["third queued", "first queued edited"]);
 
@@ -6208,10 +6328,14 @@ done
         let store = new_store(directory.path(), cx);
         use_quick_stopping_claude(&store, cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
-        session.update(cx, |session, cx| session.send_message("scenario:interrupt", cx));
-        run_until(cx, |cx| session.read_with(cx, |session, _| session.run.is_some()));
+        session.update(cx, |session, cx| {
+            session.send_message("scenario:interrupt", cx)
+        });
+        run_until(cx, |cx| {
+            session.read_with(cx, |session, _| session.run.is_some())
+        });
         session.update(cx, |session, cx| session.send_message("scenario:happy", cx));
         let id = session.read_with(cx, |session, _| session.queue()[0].id);
         session.update(cx, |session, cx| session.send_queued_now(id, cx));
@@ -6228,9 +6352,16 @@ done
             session.enqueue(Prompt::text("older"), cx);
             session.send_message("newer", cx);
         });
-        assert_eq!(user_texts(&session, cx).last().map(String::as_str), Some("older"));
+        assert_eq!(
+            user_texts(&session, cx).last().map(String::as_str),
+            Some("older")
+        );
         let queued: Vec<String> = session.read_with(cx, |session, _| {
-            session.queue().iter().map(|queued| queued.prompt.text.clone()).collect()
+            session
+                .queue()
+                .iter()
+                .map(|queued| queued.prompt.text.clone())
+                .collect()
         });
         assert_eq!(queued, ["newer"]);
     }
@@ -6240,7 +6371,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let done = |status| AgentEvent::Done {
             status,
@@ -6253,7 +6384,10 @@ done
             session.working = true;
             session.apply_event(done(DoneStatus::Errored), cx);
         });
-        assert_eq!(user_texts(&session, cx).last().map(String::as_str), Some("after error"));
+        assert_eq!(
+            user_texts(&session, cx).last().map(String::as_str),
+            Some("after error")
+        );
 
         session.update(cx, |session, cx| {
             session.enqueue(Prompt::text("after stop"), cx);
@@ -6283,7 +6417,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         enqueue(&session, "being edited", cx);
         enqueue(&session, "next up", cx);
@@ -6306,7 +6440,10 @@ done
                 cx,
             );
         });
-        assert_eq!(user_texts(&session, cx).last().map(String::as_str), Some("next up"));
+        assert_eq!(
+            user_texts(&session, cx).last().map(String::as_str),
+            Some("next up")
+        );
         assert_eq!(saved_queue(&session, cx), ["being edited"]);
 
         session.update(cx, |session, cx| {
@@ -6321,7 +6458,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             session.transcript.push_notice("older crash".into(), true);
@@ -6334,7 +6471,15 @@ done
             session
                 .entries()
                 .iter()
-                .position(|entry| matches!(entry, Entry::User { undelivered: true, .. }))
+                .position(|entry| {
+                    matches!(
+                        entry,
+                        Entry::User {
+                            undelivered: true,
+                            ..
+                        }
+                    )
+                })
                 .expect("undelivered message")
         });
         session.update(cx, |session, cx| session.retry_undelivered(index, cx));
@@ -6342,7 +6487,13 @@ done
             let summary = summarize(session.entries(), cx);
             assert_eq!(summary[0], "notice: older crash");
             assert!(!summary.contains(&"notice: could not start".to_string()));
-            assert_eq!(summary.iter().filter(|line| *line == "user: failed").count(), 1);
+            assert_eq!(
+                summary
+                    .iter()
+                    .filter(|line| *line == "user: failed")
+                    .count(),
+                1
+            );
         });
     }
 
@@ -6351,7 +6502,8 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let id = store.update(cx, |store, cx| {
-            let session = store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx);
+            let session =
+                store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx);
             session.update(cx, |session, cx| session.touch(cx));
             session.read(cx).metadata().id.clone()
         });
@@ -6377,7 +6529,7 @@ done
         cx.run_until_parked();
         let id = store.update(cx, |store, cx| {
             let session =
-                store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx);
+                store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx);
             session.read(cx).metadata().id.clone()
         });
         store.update(cx, |store, cx| {
@@ -6465,7 +6617,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let exec = |command: &str| ToolCall::Exec {
             command: command.into(),
@@ -6527,7 +6679,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let parent = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let parent_id = session_id(&parent, cx);
         store.update(cx, |store, cx| {
@@ -6548,7 +6700,9 @@ done
             .map(|fork| session_id(&fork, cx))
             .expect("fork");
         let fork_of_fork = store
-            .update(cx, |store, cx| store.fork_session(&fork_of_fork_id, false, cx))
+            .update(cx, |store, cx| {
+                store.fork_session(&fork_of_fork_id, false, cx)
+            })
             .await
             .expect("fork of fork");
         titles.push(fork_of_fork.read_with(cx, |fork, _| fork.metadata().title.clone()));
@@ -6563,7 +6717,7 @@ done
         let ids = |selected: &str, cx: &mut TestAppContext| {
             store.read_with(cx, |store, _| {
                 store
-                    .picker_models(AgentKind::Codex, Some(selected))
+                    .picker_models(&AgentProfileId::CODEX, Some(selected))
                     .into_iter()
                     .map(|model| model.id)
                     .collect::<Vec<_>>()
@@ -6572,7 +6726,7 @@ done
         assert_eq!(ids("gpt-6.1-sol", cx), ["gpt-6.1-sol"]);
 
         store.update(cx, |store, _| {
-            store.remember_unlisted_model(AgentKind::Codex, "gpt-6.1-sol")
+            store.remember_unlisted_model(&AgentProfileId::CODEX, "gpt-6.1-sol")
         });
         assert_eq!(ids("gpt-6-astra", cx), ["gpt-6-astra", "gpt-6.1-sol"]);
         assert_eq!(ids("gpt-6.1-sol", cx), ["gpt-6.1-sol"]);
@@ -6583,10 +6737,12 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let parent = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         parent.update(cx, |session, cx| session.send_message("scenario:happy", cx));
-        run_until(cx, |cx| parent.read_with(cx, |session, _| !session.is_working()));
+        run_until(cx, |cx| {
+            parent.read_with(cx, |session, _| !session.is_working())
+        });
         parent.update(cx, |session, cx| {
             session.update_settings(
                 |settings| settings.permission = PermissionMode::FullAccess,
@@ -6601,11 +6757,21 @@ done
             .expect("fork");
         fork.read_with(cx, |fork, cx| {
             let summary = summarize(fork.entries(), cx);
-            assert_eq!(summary.first().map(String::as_str), Some("user: scenario:happy"));
-            assert!(summary.last().is_some_and(|last| last.starts_with("notice: Forked from")));
+            assert_eq!(
+                summary.first().map(String::as_str),
+                Some("user: scenario:happy")
+            );
+            assert!(
+                summary
+                    .last()
+                    .is_some_and(|last| last.starts_with("notice: Forked from"))
+            );
             let context = fork.metadata().fork_context.clone().expect("history");
             assert!(context.contains("scenario:happy") && context.contains("Hello"));
-            assert_eq!(fork.metadata().parent_id.as_deref(), Some(parent_id.as_str()));
+            assert_eq!(
+                fork.metadata().parent_id.as_deref(),
+                Some(parent_id.as_str())
+            );
             assert!(!fork.metadata().side_chat);
             assert_eq!(fork.settings().permission, PermissionMode::FullAccess);
         });
@@ -6620,8 +6786,12 @@ done
             assert!(side.metadata().fork_context.is_some());
         });
         side.update(cx, |side, cx| side.send_message("scenario:happy", cx));
-        run_until(cx, |cx| side.read_with(cx, |session, _| !session.is_working()));
-        side.read_with(cx, |side, _| assert!(side.metadata().fork_context.is_none()));
+        run_until(cx, |cx| {
+            side.read_with(cx, |session, _| !session.is_working())
+        });
+        side.read_with(cx, |side, _| {
+            assert!(side.metadata().fork_context.is_none())
+        });
     }
 
     async fn forked_from_finished_parent(
@@ -6630,7 +6800,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let parent = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         parent.update(cx, |session, cx| session.send_message("scenario:happy", cx));
         run_until(cx, |cx| {
@@ -6671,7 +6841,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let parent = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         parent.update(cx, |session, cx| session.send_message("scenario:happy", cx));
         run_until(cx, |cx| {
@@ -6730,10 +6900,12 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| session.send_message("scenario:happy", cx));
-        run_until(cx, |cx| session.read_with(cx, |session, _| !session.is_working()));
+        run_until(cx, |cx| {
+            session.read_with(cx, |session, _| !session.is_working())
+        });
         session.read_with(cx, |session, _| {
             assert_eq!(session.metadata().outcome, Some(ChatOutcome::Completed));
             assert!(session.metadata().unseen);
@@ -6796,7 +6968,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         cx.run_until_parked();
         let (notifications, _subscription) = count_notifications(&store, cx);
@@ -6847,7 +7019,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Codex, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
         });
         cx.run_until_parked();
         let (notifications, _subscription) = count_notifications(&session, cx);
@@ -6907,7 +7079,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let user = |text: &str, at: i64| Entry::User {
             text: text.to_string().into(),
@@ -6984,7 +7156,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let edit = ToolCall::EditFile {
             path: "a.rs".into(),
@@ -7054,7 +7226,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let encode = |cx: &mut TestAppContext| {
             session.update(cx, |session, cx| {
@@ -7102,7 +7274,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Codex, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
         });
         feed_user(&session, "first", cx);
         feed_events(&session, vec![text("reply"), exec_call("t1", "ls")], cx);
@@ -7149,7 +7321,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let path = entries_path(directory.path(), &session_id(&session, cx));
         let due = |cx: &mut TestAppContext| {
@@ -7193,7 +7365,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         feed_user(&session, "question", cx);
         feed_events(&session, vec![text("answer")], cx);
@@ -7232,12 +7404,12 @@ done
         let store = new_store(directory.path(), cx);
         store.update(cx, |store, _| {
             store.harnesses.insert(
-                AgentKind::Claude,
+                AgentProfileId::CLAUDE_CODE,
                 Arc::new(ClaudeHarness::new().with_executable(script)),
             );
         });
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let id = session_id(&session, cx);
         session.update(cx, |session, cx| session.send_message("first", cx));
@@ -7289,7 +7461,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         session.update(cx, |session, cx| {
             let (steering, _) = tokio::sync::mpsc::channel(1);
@@ -7343,7 +7515,7 @@ done
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(AgentProfileId::CLAUDE_CODE, directory.path().to_path_buf(), cx)
         });
         let id = session_id(&session, cx);
         feed_user(&session, "remember me", cx);
@@ -7383,5 +7555,158 @@ done
             .await
             .expect("chat reloads");
         assert_eq!(user_texts(&reopened, cx), ["remember me"]);
+    }
+
+    #[gpui::test]
+    async fn legacy_v1_6_persistence_fixtures_load_and_preserve_disk_compatibility(
+        cx: &mut TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let root = directory.path();
+
+        std::fs::write(
+            defaults_path(root),
+            r#"{
+  "claude": { "model": "opus", "permission": "ask" },
+  "codex": { "model": "gpt-5", "permission": "auto" },
+  "opencode": { "model": "local", "permission": "ask" },
+  "antigravity": { "model": "gemini-flash", "permission": "auto" }
+}"#,
+        )
+        .expect("write defaults.json");
+
+        let legacy_updates = agent_updates_path(root);
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after 1970")
+            .as_secs();
+        std::fs::write(
+            &legacy_updates,
+            format!(r#"{{"claude":{now_secs},"codex":{now_secs}}}"#),
+        )
+        .expect("write agent_updates.json");
+        assert!(!claim_update_attempt(
+            &legacy_updates,
+            &AgentProfileId::CLAUDE_CODE
+        ));
+        assert!(!claim_update_attempt(
+            &legacy_updates,
+            &AgentProfileId::CODEX
+        ));
+
+        let custom_id = AgentProfileId::new_static("test.custom-acp");
+        assert!(claim_update_attempt(&legacy_updates, &custom_id));
+        let updates_raw = std::fs::read_to_string(&legacy_updates).expect("read agent_updates");
+        let updates_json: serde_json::Value =
+            serde_json::from_str(&updates_raw).expect("parse agent_updates");
+        assert!(updates_json.get("claude").is_some());
+        assert!(updates_json.get("claude-code").is_none());
+        assert!(updates_json.get("test.custom-acp").is_some());
+
+        let fixtures = [
+            ("v16-claude", "claude", AgentProfileId::CLAUDE_CODE, "Claude fix"),
+            ("v16-claude-alias", "claude_code", AgentProfileId::CLAUDE_CODE, "Alias fix"),
+            ("v16-codex", "codex", AgentProfileId::CODEX, "Codex fix"),
+            ("v16-opencode", "open-code", AgentProfileId::OPENCODE, "OpenCode fix"),
+            ("v16-agy", "antigravity", AgentProfileId::ANTIGRAVITY, "Antigravity fix"),
+            ("v17-custom", "test.custom-acp", custom_id.clone(), "Custom ACP fix"),
+        ];
+        for (id, raw_kind, _, title) in &fixtures {
+            let meta = serde_json::json!({
+                "id": id,
+                "kind": raw_kind,
+                "title": title,
+                "cwd": "/repo",
+                "created_at": 1000,
+                "updated_at": 1001,
+                "native_session_id": null,
+                "settings": { "permission": "ask" },
+            });
+            std::fs::write(
+                metadata_path(root, id),
+                serde_json::to_vec_pretty(&meta).expect("serialize meta"),
+            )
+            .expect("write meta");
+            std::fs::write(
+                entries_path(root, id),
+                serde_json::to_vec(&serde_json::json!([
+                    { "type": "user", "text": "hello" },
+                    { "type": "assistant", "text": "world", "at": 1001 }
+                ]))
+                .expect("serialize entries"),
+            )
+            .expect("write entries");
+        }
+
+        let store = new_store(root, cx);
+        cx.run_until_parked();
+
+        store.read_with(cx, |store, _| {
+            for (id, _, expected_kind, expected_title) in &fixtures {
+                let meta = store
+                    .sessions_metadata()
+                    .find(|meta| meta.id == *id)
+                    .expect("loaded fixture metadata");
+                assert_eq!(&meta.kind, expected_kind);
+                assert_eq!(meta.title, *expected_title);
+                let round_tripped = serde_json::to_value(meta).expect("re-serialize metadata");
+                if *expected_kind == AgentProfileId::CLAUDE_CODE {
+                    assert_eq!(round_tripped["kind"], "claude");
+                } else {
+                    assert_eq!(round_tripped["kind"], expected_kind.as_str());
+                }
+            }
+            assert_eq!(
+                store
+                    .defaults
+                    .get(&AgentProfileId::CLAUDE_CODE)
+                    .and_then(|s| s.model.as_deref()),
+                Some("opus")
+            );
+            assert_eq!(
+                store
+                    .defaults
+                    .get(&AgentProfileId::CODEX)
+                    .and_then(|s| s.model.as_deref()),
+                Some("gpt-5")
+            );
+            assert_eq!(
+                store
+                    .defaults
+                    .get(&AgentProfileId::OPENCODE)
+                    .and_then(|s| s.model.as_deref()),
+                Some("local")
+            );
+            assert_eq!(
+                store
+                    .defaults
+                    .get(&AgentProfileId::ANTIGRAVITY)
+                    .and_then(|s| s.model.as_deref()),
+                Some("gemini-flash")
+            );
+        });
+
+        let reopened_claude = store
+            .update(cx, |store, cx| store.open_session("v16-claude", cx))
+            .await
+            .expect("open v1.6 claude session");
+        assert_eq!(user_texts(&reopened_claude, cx), ["hello"]);
+
+        store.update(cx, |store, cx| {
+            store.remember_settings(
+                AgentProfileId::CLAUDE_CODE,
+                RunSettings {
+                    model: Some("sonnet".into()),
+                    ..RunSettings::default()
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let saved_defaults = std::fs::read_to_string(defaults_path(root)).expect("read defaults");
+        let saved_defaults_json: serde_json::Value =
+            serde_json::from_str(&saved_defaults).expect("parse saved defaults");
+        assert_eq!(saved_defaults_json["claude"]["model"], "sonnet");
+        assert!(saved_defaults_json.get("claude-code").is_none());
     }
 }

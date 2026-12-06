@@ -13,6 +13,7 @@ mod usage_rings;
 
 pub use agent_chat_settings::{AgentChatSettings, CommitMessageSettings};
 pub use agent_panel::AgentPanel;
+pub use agent_spi::AgentProfileId;
 pub use chat_panel::ChatPanel;
 pub use chat_view::ChatView;
 pub use commit_message::{
@@ -24,11 +25,12 @@ use std::{path::PathBuf, sync::Arc};
 use command_palette_hooks::CommandPaletteFilter;
 use futures::FutureExt as _;
 use gpui::{
-    App, Entity, PromptButton, PromptLevel, SharedString, Task, Window, WindowHandle, actions,
+    App, Entity, PromptButton, PromptLevel, SharedString, Task, TaskExt as _, Window, WindowHandle,
+    actions,
 };
 use i18n::t;
 use language::LanguageRegistry;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use settings::{Settings as _, SettingsStore};
 use ui::ContextMenu;
 use util::ResultExt as _;
@@ -41,12 +43,16 @@ actions!(
         /// Toggles focus on the agent panel.
         ToggleFocus,
         /// Starts a new Claude Code chat.
+        #[action(deprecated = "Use agent_chat::NewAgentChat instead")]
         NewClaudeChat,
         /// Starts a new Codex chat.
+        #[action(deprecated = "Use agent_chat::NewAgentChat instead")]
         NewCodexChat,
         /// Starts a new OpenCode chat.
+        #[action(deprecated = "Use agent_chat::NewAgentChat instead")]
         NewOpencodeChat,
         /// Starts a new Antigravity chat.
+        #[action(deprecated = "Use agent_chat::NewAgentChat instead")]
         NewAntigravityChat,
         /// Continues a chat started in Claude Code, Codex, OpenCode or Antigravity.
         ContinueSavedChat,
@@ -77,38 +83,11 @@ actions!(
     ]
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentKind {
-    Claude,
-    Codex,
-    Opencode,
-    Antigravity,
-}
-
-impl AgentKind {
-    pub const ALL: [AgentKind; 4] = [
-        AgentKind::Claude,
-        AgentKind::Codex,
-        AgentKind::Opencode,
-        AgentKind::Antigravity,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            AgentKind::Claude => "Claude Code",
-            AgentKind::Codex => "Codex",
-            AgentKind::Opencode => "OpenCode",
-            AgentKind::Antigravity => "Antigravity",
-        }
-    }
-
-    pub(crate) fn has_plan_usage(self) -> bool {
-        match self {
-            AgentKind::Claude | AgentKind::Codex => true,
-            AgentKind::Opencode | AgentKind::Antigravity => false,
-        }
-    }
+/// Starts a new chat with the specified agent profile.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema, gpui::Action)]
+#[action(namespace = agent_chat)]
+pub struct NewAgentChat {
+    pub profile_id: AgentProfileId,
 }
 
 const AGENT_CHAT_PLUGIN_ID: PluginId = PluginId::new_static("wu.agent_chat");
@@ -177,10 +156,60 @@ impl Plugin for AgentChatPlugin {
             .effects()
             .effect(|cx| show_commands(false, cx));
         retain_chat_teardown(plugin_context.effects());
+        let changes = agent_spi::ensure_agent_registry_changes(cx);
+        let profile_cleanup = cx.observe(&changes, |_, cx| {
+            cx.defer(close_unloaded_profile_chats);
+        });
+        plugin_context
+            .effects()
+            .retain_subscription(profile_cleanup);
         plugin_context
             .effects()
             .on_before_deactivate(confirm_deactivate_if_working);
         Ok(())
+    }
+}
+
+fn close_unloaded_profile_chats(cx: &mut App) {
+    let registry = agent_spi::agent_registry(cx);
+    for window_handle in workspace_windows(cx) {
+        window_handle
+            .update(cx, |multi_workspace, window, cx| {
+                for workspace in multi_workspace.workspaces().cloned().collect::<Vec<_>>() {
+                    workspace.update(cx, |workspace, cx| {
+                        let mut panes = workspace.panes().to_vec();
+                        if let Some(panel) = workspace.panel::<ChatPanel>(cx) {
+                            let panel_pane = panel.read(cx).pane().clone();
+                            if !panes.contains(&panel_pane) {
+                                panes.push(panel_pane);
+                            }
+                        }
+                        for pane in panes {
+                            pane.update(cx, |pane, cx| {
+                                let stale: std::collections::HashSet<_> = pane
+                                    .items_of_type::<ChatView>()
+                                    .filter(|view| {
+                                        let chat = view.read(cx);
+                                        !chat.is_subagent()
+                                            && !registry.contains(chat.session().read(cx).kind())
+                                    })
+                                    .map(|view| view.entity_id())
+                                    .collect();
+                                if !stale.is_empty() {
+                                    pane.close_items(
+                                        window,
+                                        cx,
+                                        workspace::SaveIntent::Skip,
+                                        &|id| stale.contains(&id),
+                                    )
+                                    .detach_and_log_err(cx);
+                                }
+                            });
+                        }
+                    });
+                }
+            })
+            .log_err();
     }
 }
 
@@ -206,6 +235,9 @@ pub(crate) fn close_agent_chats(cx: &mut App) {
 
 /// `shell_env_loaded` resolves once the login shell's PATH is applied, so agent CLIs can be found.
 pub fn init(shell_env_loaded: Option<futures::channel::oneshot::Receiver<()>>, cx: &mut App) {
+    if let Err(error) = agent_harness::profiles::init(cx) {
+        log::error!("failed to initialize built-in agent profiles: {error}");
+    }
     if let Some(loaded) = shell_env_loaded {
         cx.set_global(session::ShellEnvLoaded(loaded.shared()));
     }
@@ -347,7 +379,11 @@ mod tests {
         cx.update(watch_enabled);
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
             workspace::MultiWorkspace::test_new(project.clone(), window, cx)
@@ -412,7 +448,11 @@ mod tests {
 
         for _cycle in 0..10 {
             let session = store.update(cx, |store, cx| {
-                store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+                store.create_session(
+                    AgentProfileId::CLAUDE_CODE,
+                    directory.path().to_path_buf(),
+                    cx,
+                )
             });
             let weak_chat = workspace.update_in(cx, |workspace, window, cx| {
                 let weak = cx.entity().downgrade();
@@ -449,5 +489,419 @@ mod tests {
                 assert!(workspace_spi::text_generation_service(cx).is_some());
             });
         }
+    }
+
+    #[gpui::test]
+    async fn parameterized_new_agent_chat_and_legacy_actions_open_chats(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            workspace::AppState::test(cx);
+            editor::init(cx);
+            command_palette_hooks::init(cx);
+        });
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store = new_store(directory.path(), cx);
+        store.update(cx, |store, _| store.skip_plan_usage());
+        cx.update(|cx| {
+            agent_panel::init(cx);
+            chat_panel::init(cx);
+            watch_enabled(cx);
+            <settings::SettingsStore as gpui::UpdateGlobal>::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |content| {
+                    content.agent_chat.get_or_insert_default().while_working =
+                        Some(settings::AgentChatWhileWorking::Steer);
+                });
+            });
+        });
+        let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
+        let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
+            workspace::MultiWorkspace::test_new(project.clone(), window, cx)
+        });
+        let workspace = multi_workspace.read_with(cx, |multi, _| multi.workspace().clone());
+
+        let cases: Vec<(Box<dyn gpui::Action>, AgentProfileId)> = cx.update(|_, cx| {
+            vec![
+                (
+                    cx.build_action(
+                        "agent_chat::NewAgentChat",
+                        Some(serde_json::json!({ "profile_id": "claude" })),
+                    )
+                    .expect("build NewAgentChat for claude alias"),
+                    AgentProfileId::CLAUDE_CODE,
+                ),
+                (
+                    cx.build_action("agent_chat::NewClaudeChat", None)
+                        .expect("build legacy NewClaudeChat"),
+                    AgentProfileId::CLAUDE_CODE,
+                ),
+                (
+                    cx.build_action("agent_chat::NewCodexChat", None)
+                        .expect("build legacy NewCodexChat"),
+                    AgentProfileId::CODEX,
+                ),
+                (
+                    cx.build_action("agent_chat::NewOpencodeChat", None)
+                        .expect("build legacy NewOpencodeChat"),
+                    AgentProfileId::OPENCODE,
+                ),
+                (
+                    cx.build_action("agent_chat::NewAntigravityChat", None)
+                        .expect("build legacy NewAntigravityChat"),
+                    AgentProfileId::ANTIGRAVITY,
+                ),
+            ]
+        });
+
+        for (index, (action, expected_profile)) in cases.into_iter().enumerate() {
+            workspace.update_in(cx, |_, window, cx| {
+                window.dispatch_action(action, cx);
+            });
+            cx.run_until_parked();
+            workspace.read_with(cx, |workspace, cx| {
+                let chats: Vec<_> = workspace.items_of_type::<ChatView>(cx).collect();
+                assert_eq!(chats.len(), index + 1);
+                let active = workspace
+                    .active_item(cx)
+                    .and_then(|item| item.downcast::<ChatView>())
+                    .expect("active ChatView");
+                assert_eq!(active.read(cx).session().read(cx).kind(), &expected_profile);
+            });
+        }
+    }
+
+    #[gpui::test]
+    async fn fifth_agent_plugin_works_end_to_end_and_unloads_cleanly(cx: &mut TestAppContext) {
+        use agent_harness::{
+            AgentEvent, AgentProfileId, DoneStatus, Harness, HarnessDescriptor, HarnessError,
+            Model, PermissionChoice, PermissionMode, ReasoningLevel, RunControls, RunRequest,
+            Steer, SteeringMode,
+        };
+        use futures::StreamExt as _;
+        use std::sync::{Arc, Mutex};
+
+        const CUSTOM_PLUGIN_ID: PluginId = PluginId::new_static("test.plugin.custom_acp");
+        const CUSTOM_PROFILE_ID: &str = "test.custom-acp";
+
+        struct SyntheticCustomHarness {
+            profile_id: AgentProfileId,
+            observed_steers: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Harness for SyntheticCustomHarness {
+            fn id(&self) -> AgentProfileId {
+                self.profile_id.clone()
+            }
+
+            fn display_name(&self) -> &str {
+                "Custom ACP"
+            }
+
+            fn supports_steering(&self) -> bool {
+                true
+            }
+
+            fn steering_mode(&self) -> SteeringMode {
+                SteeringMode::StepBoundary
+            }
+
+            fn reasoning_levels(&self) -> &[ReasoningLevel] {
+                &[ReasoningLevel::Low, ReasoningLevel::High]
+            }
+
+            fn models<'life0, 'async_trait>(
+                &'life0 self,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = Result<Vec<Model>, HarnessError>>
+                        + std::marker::Send
+                        + 'async_trait,
+                >,
+            >
+            where
+                'life0: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async move {
+                    Ok(vec![
+                        Model {
+                            id: "custom-pro".into(),
+                            label: "Custom Pro".into(),
+                            description: None,
+                            reasoning_levels: vec![ReasoningLevel::Low, ReasoningLevel::High],
+                            options: Vec::new(),
+                        },
+                        Model {
+                            id: "custom-fast".into(),
+                            label: "Custom Fast".into(),
+                            description: None,
+                            reasoning_levels: vec![ReasoningLevel::Low],
+                            options: Vec::new(),
+                        },
+                    ])
+                })
+            }
+
+            fn run<'life0, 'async_trait>(
+                &'life0 self,
+                request: RunRequest,
+                mut controls: RunControls,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<
+                            Output = Result<
+                                futures::stream::BoxStream<
+                                    'static,
+                                    Result<AgentEvent, HarnessError>,
+                                >,
+                                HarnessError,
+                            >,
+                        > + std::marker::Send
+                        + 'async_trait,
+                >,
+            >
+            where
+                'life0: 'async_trait,
+                Self: 'async_trait,
+            {
+                let profile_id = self.profile_id.clone();
+                let observed_steers = self.observed_steers.clone();
+                Box::pin(async move {
+                    let initial_events = vec![
+                        Ok(AgentEvent::SessionStarted {
+                            harness: profile_id,
+                            model: request.model.unwrap_or_else(|| "custom-pro".into()),
+                            tools: Vec::new(),
+                            cwd: request.cwd,
+                            session_id: "custom-session-1".into(),
+                            assistant_message_id: "msg-1".into(),
+                        }),
+                        Ok(AgentEvent::TextDelta {
+                            text: "Working on initial request. ".into(),
+                        }),
+                    ];
+                    let tail = futures::stream::once(async move {
+                        let mut events = Vec::new();
+                        if let Some(Steer::Message(steer)) = controls.steering.recv().await {
+                            observed_steers
+                                .lock()
+                                .expect("lock observed steers")
+                                .push(steer.prompt.clone());
+                            events.push(Ok(AgentEvent::Steered {
+                                assistant_message_id: Some("msg-1".into()),
+                                next_assistant_message_id: Some("msg-2".into()),
+                            }));
+                            events.push(Ok(AgentEvent::TextDelta {
+                                text: format!("Steered: {}", steer.prompt),
+                            }));
+                        }
+                        events.push(Ok(AgentEvent::Done {
+                            status: DoneStatus::Completed,
+                            result: None,
+                            error: None,
+                            session_id: Some("custom-session-1".into()),
+                        }));
+                        futures::stream::iter(events)
+                    })
+                    .flatten();
+                    let stream = futures::stream::iter(initial_events).chain(tail);
+                    Ok(Box::pin(stream)
+                        as futures::stream::BoxStream<
+                            'static,
+                            Result<AgentEvent, HarnessError>,
+                        >)
+                })
+            }
+        }
+
+        struct SyntheticCustomPlugin {
+            observed_steers: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Plugin for SyntheticCustomPlugin {
+            fn manifest(&self) -> PluginManifest {
+                PluginManifest::new(
+                    CUSTOM_PLUGIN_ID,
+                    SharedString::new_static("Custom ACP Profile"),
+                )
+                .requires_shared(&agent_spi::AGENT_REGISTRY_SERVICE)
+            }
+
+            fn activate(
+                &self,
+                plugin_context: &mut PluginContext<'_>,
+                cx: &mut App,
+            ) -> anyhow::Result<()> {
+                let registry = plugin_context.shared(&agent_spi::AGENT_REGISTRY_SERVICE)?;
+                let observed_steers = self.observed_steers.clone();
+                let descriptor = HarnessDescriptor::new(
+                    AgentProfileId::new_static(CUSTOM_PROFILE_ID),
+                    "Custom ACP",
+                    move || {
+                        Arc::new(SyntheticCustomHarness {
+                            profile_id: AgentProfileId::new_static(CUSTOM_PROFILE_ID),
+                            observed_steers: observed_steers.clone(),
+                        })
+                    },
+                )
+                .with_priority(50)
+                .with_permission_choices(vec![
+                    PermissionChoice::standard(PermissionMode::Ask),
+                    PermissionChoice::standard(PermissionMode::Auto),
+                    PermissionChoice::standard(PermissionMode::FullAccess),
+                ]);
+                agent_spi::register_agent_profile_in(
+                    &registry,
+                    plugin_context.effects(),
+                    cx,
+                    descriptor,
+                );
+                Ok(())
+            }
+        }
+
+        cx.update(|cx| {
+            workspace::AppState::test(cx);
+            editor::init(cx);
+            command_palette_hooks::init(cx);
+        });
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store = new_store(directory.path(), cx);
+        store.update(cx, |store, _| store.skip_plan_usage());
+        cx.update(|cx| {
+            agent_panel::init(cx);
+            chat_panel::init(cx);
+            watch_enabled(cx);
+            <settings::SettingsStore as gpui::UpdateGlobal>::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |content| {
+                    content.agent_chat.get_or_insert_default().while_working =
+                        Some(settings::AgentChatWhileWorking::Steer);
+                });
+            });
+        });
+
+        let observed_steers = Arc::new(Mutex::new(Vec::new()));
+        let custom_id = AgentProfileId::new_static(CUSTOM_PROFILE_ID);
+        cx.update(|cx| {
+            let kernel = wu_kernel::init(cx);
+            kernel
+                .register(SyntheticCustomPlugin {
+                    observed_steers: observed_steers.clone(),
+                })
+                .expect("register custom 5th plugin");
+            kernel
+                .activate_plugin(&CUSTOM_PLUGIN_ID, cx)
+                .expect("activate custom 5th plugin");
+            assert!(
+                AgentChatSettings::get_global(cx)
+                    .visible_agents(cx)
+                    .contains(&custom_id)
+            );
+        });
+
+        let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
+        let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
+            workspace::MultiWorkspace::test_new(project.clone(), window, cx)
+        });
+        let workspace = multi_workspace.read_with(cx, |multi, _| multi.workspace().clone());
+
+        workspace.update_in(cx, |_, window, cx| {
+            window.dispatch_action(
+                Box::new(NewAgentChat {
+                    profile_id: custom_id.clone(),
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        let (chat, session, weak_chat) = workspace.read_with(cx, |workspace, cx| {
+            let chat = workspace
+                .active_item(cx)
+                .and_then(|item| item.downcast::<ChatView>())
+                .expect("5th plugin opened ChatView");
+            let session = chat.read(cx).session().clone();
+            let weak_chat = chat.downgrade();
+            (chat, session, weak_chat)
+        });
+        assert_eq!(session.read_with(cx, |s, _| s.kind().clone()), custom_id);
+
+        store.update(cx, |store, cx| store.ensure_models(custom_id.clone(), cx));
+        crate::session::tests::run_until(cx, |cx| {
+            store.read_with(cx, |store, _| !store.models(&custom_id).is_empty())
+        });
+        store.read_with(cx, |store, _| {
+            let ids: Vec<&str> = store
+                .models(&custom_id)
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect();
+            assert_eq!(ids, ["custom-pro", "custom-fast"]);
+        });
+
+        let (picker, picker_cx) = cx.add_window_view(|window, cx| {
+            crate::model_picker::ModelPicker::new(session.clone(), store.clone(), window, cx)
+        });
+        picker.update(picker_cx, |picker, cx| picker.show_permissions(cx));
+        picker_cx.run_until_parked();
+        picker.update_in(picker_cx, |picker, window, cx| {
+            picker.pick_permission(PermissionMode::FullAccess, window, cx)
+        });
+        assert_eq!(
+            session.read_with(picker_cx, |s, _| s.settings().permission),
+            PermissionMode::FullAccess
+        );
+        drop(picker);
+
+        session.update(cx, |session, cx| {
+            session.send_message("start custom work", cx);
+        });
+        crate::session::tests::run_until(cx, |cx| {
+            session.read_with(cx, |s, _| s.is_working() && s.entries().len() >= 2)
+        });
+        session.update(cx, |session, cx| {
+            session.send_message("steer mid-turn", cx);
+        });
+        crate::session::tests::run_until(cx, |cx| session.read_with(cx, |s, _| !s.is_working()));
+        assert_eq!(
+            observed_steers.lock().expect("lock steers").as_slice(),
+            ["steer mid-turn"]
+        );
+
+        let transcript_summary = session.read_with(cx, |session, cx| {
+            crate::session::tests::summarize(session.entries(), cx)
+        });
+        assert!(
+            transcript_summary
+                .iter()
+                .any(|line| line.contains("Steered: steer mid-turn")),
+            "expected steered output in transcript, got {transcript_summary:?}"
+        );
+        drop(chat);
+        drop(session);
+
+        cx.update(|_, cx| {
+            wu_kernel::init(cx)
+                .deactivate_plugin(&CUSTOM_PLUGIN_ID, cx)
+                .expect("deactivate custom plugin");
+        });
+        cx.run_until_parked();
+        weak_chat.assert_released();
+        cx.update(|_, cx| {
+            assert!(!agent_spi::agent_registry(cx).contains(&custom_id));
+            assert!(
+                !AgentChatSettings::get_global(cx)
+                    .visible_agents(cx)
+                    .contains(&custom_id)
+            );
+            wu_kernel::verify_plugin_reversibility(
+                &wu_kernel::init(cx),
+                &CUSTOM_PLUGIN_ID,
+                |_, cx| {
+                    anyhow::ensure!(agent_spi::agent_registry(cx).contains(&custom_id));
+                    Ok(())
+                },
+                cx,
+            )
+            .expect("verify 5th plugin reversibility");
+        });
     }
 }

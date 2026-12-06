@@ -7,7 +7,7 @@ use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 
 use agent_harness::{
-    AcpAgent, AcpHarness, AgentEvent, CancellationToken, DoneStatus, Harness, HarnessId,
+    AcpAgent, AcpHarness, AgentEvent, AgentProfileId, CancellationToken, DoneStatus, Harness,
     PermissionMode, ReasoningLevel, RunControls, RunRequest, Steer, SteerMessage, ToolCall,
     TurnSettings, UserInputAnswer,
 };
@@ -16,8 +16,12 @@ fn as_is(text: &str) -> &str {
     text
 }
 
+fn no_config_files(_home: &std::path::Path) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 static OLDER: AcpAgent = AcpAgent {
-    id: HarnessId::Antigravity,
+    id: AgentProfileId::ANTIGRAVITY,
     name: "Older",
     program: "fake-acp-agent.sh",
     args: &["acp", "--legacy"],
@@ -31,8 +35,11 @@ static OLDER: AcpAgent = AcpAgent {
     ],
     steers_mid_turn: false,
     sign_in_hint: "Sign in to Older.",
+    missing_message: "Older isn't installed.",
     command_output: as_is,
     reasoning_levels: &[],
+    config_files: no_config_files,
+    env_prefixes: &[],
 };
 
 fn harness() -> AcpHarness {

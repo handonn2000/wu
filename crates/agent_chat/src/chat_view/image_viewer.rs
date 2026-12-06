@@ -211,7 +211,12 @@ impl ChatImage {
 }
 
 impl ChatView {
-    pub(super) fn open_image(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_image(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let name: SharedString = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -346,7 +351,11 @@ impl ChatView {
                 .bg(hsla(0., 0., 0., 0.55))
                 .cursor_pointer()
                 .hover(|style| style.bg(hsla(0., 0., 0., 0.75)))
-                .child(Icon::new(icon).size(IconSize::Small).color(Color::Custom(gpui::white())))
+                .child(
+                    Icon::new(icon)
+                        .size(IconSize::Small)
+                        .color(Color::Custom(gpui::white())),
+                )
         };
         Some(
             deferred(
@@ -472,11 +481,9 @@ impl ChatView {
                                     },
                                 ))
                             })
-                            .child(
-                                button("agent-lightbox-zoom-out", IconName::Dash).on_click(
-                                    cx.listener(|this, _, _, cx| this.zoom_image(1. / 1.25, cx)),
-                                ),
-                            )
+                            .child(button("agent-lightbox-zoom-out", IconName::Dash).on_click(
+                                cx.listener(|this, _, _, cx| this.zoom_image(1. / 1.25, cx)),
+                            ))
                             .child(
                                 button("agent-lightbox-zoom-in", IconName::Plus).on_click(
                                     cx.listener(|this, _, _, cx| this.zoom_image(1.25, cx)),
@@ -498,7 +505,7 @@ impl ChatView {
 mod tests {
     use super::*;
     use crate::{
-        AgentKind,
+        AgentProfileId,
         session::tests::{new_store, run_until},
     };
     use gpui::{TestAppContext, WeakEntity};
@@ -515,7 +522,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let source = directory.path().join("generated.png");
         std::fs::write(&source, b"png bytes").expect("write image");
@@ -557,7 +568,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let picture = directory.path().join("small.png");
         image::RgbaImage::from_pixel(20, 20, image::Rgba([255, 0, 0, 255]))

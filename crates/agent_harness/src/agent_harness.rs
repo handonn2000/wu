@@ -1,74 +1,17 @@
 //! Portions are MIT licensed, see LICENSE-THIRD-PARTY.
 
-use async_trait::async_trait;
-use futures::stream::BoxStream;
-use tokio::sync::{mpsc, oneshot, watch};
-pub use tokio_util::sync::CancellationToken;
-
-pub use proto::*;
-
-#[derive(Debug, thiserror::Error)]
-pub enum HarnessError {
-    #[error("{}", i18n::t!("harness binary not found: {detail}", detail = .0))]
-    NotInstalled(String),
-    #[error("{}", missing_agent_message(*.0))]
-    AgentMissing(HarnessId),
-    #[error("{}", i18n::t!("harness protocol error: {detail}", detail = translated_detail(.0)))]
-    Protocol(String),
-    #[error(transparent)]
-    Discovery(#[from] CatalogFailure),
-    #[error("io: {0}")]
-    Io(#[from] std::io::Error),
-}
-
-fn missing_agent_message(agent: HarnessId) -> i18n::SharedString {
-    match agent {
-        HarnessId::ClaudeCode => i18n::t!(
-            "Claude Code isn't installed. Install it, or use OpenCode to connect your own API or a local model."
-        ),
-        HarnessId::Codex => i18n::t!(
-            "Codex isn't installed. Install it, or use OpenCode to connect your own API or a local model."
-        ),
-        HarnessId::Opencode => i18n::t!("OpenCode isn't installed. Install it and try again."),
-        HarnessId::Antigravity => {
-            i18n::t!("Antigravity isn't installed. Install the Antigravity CLI and try again.")
-        }
-    }
-}
-
-impl HarnessError {
-    pub(crate) fn agent_missing(agent: HarnessId, searched: &str) -> Self {
-        log::info!("{agent:?} executable not found: {searched}");
-        Self::AgentMissing(agent)
-    }
-}
-
-fn translated_detail(detail: &str) -> i18n::SharedString {
-    i18n::lookup(detail).unwrap_or_else(|| detail.to_owned().into())
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TurnSettings {
-    pub model: Option<String>,
-    pub reasoning: Option<ReasoningLevel>,
-    pub model_options: serde_json::Map<String, serde_json::Value>,
-}
-
-pub struct SteerMessage {
-    pub prompt: String,
-    pub message_id: Option<String>,
-    /// Absolute image file paths.
-    pub attachments: Vec<String>,
-    pub skills: Vec<SkillRef>,
-    /// Set when the settings changed since the run started; they apply from the next turn on.
-    pub settings: Option<TurnSettings>,
-}
-
-pub enum Steer {
-    Message(SteerMessage),
-    /// Stops the running turn only. The sender fires just before its `Done` if the run goes on.
-    StopTurn(oneshot::Sender<()>),
-}
+pub use agent_spi::{
+    AccountQuotaProvider, AccountSummary, AgentCapabilities, AgentEvent, AgentProfileId,
+    BackgroundTaskInfo, BackgroundTaskKind, CancellationToken, CatalogFailure, CatalogFailureCode,
+    CommitMessageConfig, DoneStatus, ExternalSession, Harness, HarnessDescriptor, HarnessError,
+    LIVE_PLAN_TOOL_ID, Model, ModelCatalog, ModelContext, ModelOption, ModelOptionChoice,
+    PermissionChoice, PermissionMode, PlanUsage, ReasoningLevel, RunControls, RunRequest,
+    SUBAGENT_INPUT_KEEP, SUBAGENT_MODEL_KEYS, SandboxLevel, Skill, SkillRef, SlashCommand,
+    SmallModelHint, Steer, SteerMessage, SteeringMode, TodoItem, TodoStatus, ToolCall, ToolDiff,
+    TurnSettings, UsageWindow, UserInputAnswer, UserInputQuestion, default_permission_description,
+    default_permission_label, standard_permission_choices,
+};
+use tokio::sync::oneshot;
 
 pub(crate) fn acknowledge_stop(stop: &mut Option<oneshot::Sender<()>>) {
     if let Some(stop) = stop.take()
@@ -94,107 +37,12 @@ pub(crate) fn confirm_stop(
     true
 }
 
-pub struct RunControls {
-    pub request_input: Box<
-        dyn Fn(Vec<UserInputQuestion>) -> oneshot::Receiver<Vec<UserInputAnswer>> + Send + Sync,
-    >,
-    pub steering: mpsc::Receiver<Steer>,
-    pub interrupt: CancellationToken,
-    /// Permission mode changes made while the run is going.
-    pub permission: watch::Receiver<PermissionMode>,
-}
-
-#[derive(Clone, Debug)]
-pub struct ModelCatalog {
-    pub models: Vec<Model>,
-    pub source: &'static str,
-}
-
-#[derive(Clone, Debug)]
-pub struct ModelContext {
-    pub hash: String,
-    pub binary_path: std::path::PathBuf,
-    pub binary_version: Option<String>,
-}
-
-#[async_trait]
-pub trait Harness: Send + Sync {
-    fn id(&self) -> HarnessId;
-    fn display_name(&self) -> &str;
-    fn supports_steering(&self) -> bool;
-    fn steering_mode(&self) -> SteeringMode;
-    fn reasoning_levels(&self) -> &[ReasoningLevel];
-    /// Whether `Steer::StopTurn` ends a turn without ending the run.
-    fn stops_turn_in_place(&self) -> bool {
-        false
-    }
-    /// Whether a running agent can switch from `before` to `after` without a restart.
-    fn applies_settings_live(&self, _before: &TurnSettings, _after: &TurnSettings) -> bool {
-        false
-    }
-    /// The app is quitting, so helper processes that outlive a closed stdin must be killed now.
-    fn app_quitting(&self) {}
-    fn installed(&self) -> bool {
-        true
-    }
-    fn executable_path(&self) -> Option<std::path::PathBuf> {
-        None
-    }
-    fn update_args(&self) -> &'static [&'static str] {
-        &[]
-    }
-    async fn models(&self) -> Result<Vec<Model>, HarnessError>;
-    fn model_context(&self) -> Result<Option<ModelContext>, HarnessError> {
-        Ok(None)
-    }
-    fn fallback_models(&self) -> Vec<Model> {
-        Vec::new()
-    }
-    async fn model_catalog(&self, _force: bool) -> Result<ModelCatalog, HarnessError> {
-        self.models().await.map(|models| ModelCatalog {
-            models,
-            source: "live",
-        })
-    }
-
-    async fn commands(&self, _cwd: &std::path::Path) -> Result<Vec<SlashCommand>, HarnessError> {
-        Ok(Vec::new())
-    }
-
-    async fn skills(&self, _cwd: &std::path::Path) -> Result<Vec<Skill>, HarnessError> {
-        Ok(Vec::new())
-    }
-
-    /// Chats saved for `cwd` by the agent's own app, newest first.
-    async fn external_sessions(
-        &self,
-        _cwd: &std::path::Path,
-    ) -> Result<Vec<ExternalSession>, HarnessError> {
-        Ok(Vec::new())
-    }
-
-    /// A saved chat replayed as events, with the user's prompts as `UserMessage`.
-    async fn external_history(
-        &self,
-        _cwd: &std::path::Path,
-        _session_id: &str,
-    ) -> Result<Vec<AgentEvent>, HarnessError> {
-        Ok(Vec::new())
-    }
-
-    async fn run(
-        &self,
-        request: RunRequest,
-        controls: RunControls,
-    ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError>;
-}
-
 pub mod accounts;
 pub mod acp;
 pub mod antigravity;
 mod catalog;
+#[cfg(test)]
 mod catalog_failure;
-pub use catalog_failure::{CatalogFailure, CatalogFailureCode};
 pub mod claude;
 pub mod codex;
 pub(crate) mod executable;
@@ -202,6 +50,8 @@ pub(crate) mod jsonrpc;
 mod model_context;
 pub mod opencode;
 pub mod process;
+pub mod profiles;
+#[cfg(test)]
 mod proto;
 pub mod update;
 pub mod usage;
@@ -388,7 +238,7 @@ pub(crate) fn crash_message(
     }
 }
 
-pub use acp::{AcpAgent, AcpHarness};
+pub use acp::{AcpAgent, AcpAgentConfig, AcpHarness};
 pub use claude::ClaudeHarness;
 pub use codex::CodexHarness;
 pub use opencode::OpencodeHarness;

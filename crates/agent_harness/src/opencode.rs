@@ -19,8 +19,9 @@ use i18n::{n, t};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::model_context::{ModelContextExt as _, ModelContextSpec};
 use crate::{
-    AgentEvent, DoneStatus, ExternalSession, HarnessId, Model, PermissionMode, ReasoningLevel,
+    AgentEvent, AgentProfileId, DoneStatus, ExternalSession, Model, PermissionMode, ReasoningLevel,
     RunRequest, Skill, SkillRef, SlashCommand, SteeringMode, TurnSettings, UserInputAnswer,
     UserInputQuestion,
 };
@@ -437,6 +438,15 @@ impl Drop for OpencodeHarness {
     }
 }
 
+pub const PERMISSION_CHOICES: &[PermissionMode] = &[
+    PermissionMode::Ask,
+    PermissionMode::AcceptEdits,
+    PermissionMode::Auto,
+    PermissionMode::FullAccess,
+];
+
+pub const MISSING_MESSAGE: &str = i18n::n!("OpenCode isn't installed. Install it and try again.");
+
 impl OpencodeHarness {
     pub fn new() -> Self {
         Self::default()
@@ -463,8 +473,9 @@ impl OpencodeHarness {
         if let Some(path) = &self.executable {
             return crate::executable::validate_native_override(path);
         }
-        resolve_opencode_executable()
-            .ok_or_else(|| HarnessError::agent_missing(HarnessId::Opencode, SEARCHED_PATHS))
+        resolve_opencode_executable().ok_or_else(|| {
+            HarnessError::agent_missing(AgentProfileId::OPENCODE, MISSING_MESSAGE, SEARCHED_PATHS)
+        })
     }
 
     fn discovery_context(&self) -> Result<crate::ModelContext, HarnessError> {
@@ -475,7 +486,16 @@ impl OpencodeHarness {
                 binary_version: None,
             });
         }
-        crate::model_context::context(self.id(), &self.resolve_executable()?, &[])
+        let home = crate::executable::home_or_current_dir();
+        let files = crate::model_context::opencode_files(&home);
+        crate::model_context::compute(
+            &self.resolve_executable()?,
+            ModelContextSpec {
+                files: &files,
+                env_prefixes: &["OPENCODE_", "OPENAI_", "ANTHROPIC_", "GOOGLE_"],
+                ignore_schema_only_json: true,
+            },
+        )
     }
 
     fn boot(&self, cwd: Option<&str>) -> Result<ServerBoot, HarnessError> {
@@ -642,8 +662,11 @@ impl OpencodeHarness {
 
 #[async_trait]
 impl Harness for OpencodeHarness {
-    fn id(&self) -> HarnessId {
-        HarnessId::Opencode
+    fn id(&self) -> AgentProfileId {
+        AgentProfileId::OPENCODE
+    }
+    fn permission_choices(&self) -> &[PermissionMode] {
+        PERMISSION_CHOICES
     }
     fn display_name(&self) -> &str {
         "OpenCode"
@@ -743,7 +766,7 @@ impl Harness for OpencodeHarness {
     ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
         let (prompt, initial_native_command_selected) =
             plan_prompt(&request.prompt, &request.skills, &request.attachments);
-        let permission = request.permission.for_harness(HarnessId::Opencode);
+        let permission = request.permission.for_choices(PERMISSION_CHOICES);
         let cwd = (!request.cwd.is_empty()).then(|| request.cwd.clone());
         let server = self.boot(cwd.as_deref())?;
         let (event_tx, event_rx) = mpsc::channel::<Result<AgentEvent, HarnessError>>(256);
@@ -1210,7 +1233,7 @@ async fn run_session(session: Session) {
     if !send(
         &event_tx,
         AgentEvent::SessionStarted {
-            harness: HarnessId::Opencode,
+            harness: AgentProfileId::OPENCODE,
             model: request.model.clone().unwrap_or_default(),
             tools: Vec::new(),
             cwd: request.cwd.clone(),
@@ -1622,7 +1645,7 @@ async fn run_session(session: Session) {
 
             changed = permission_changes.changed(), if permission_open => match changed {
                 Ok(()) => {
-                    permission = permission_changes.borrow_and_update().for_harness(HarnessId::Opencode);
+                    permission = permission_changes.borrow_and_update().for_choices(PERMISSION_CHOICES);
                 }
                 Err(_) => permission_open = false,
             },

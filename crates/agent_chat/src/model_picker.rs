@@ -1,5 +1,5 @@
 use crate::{
-    AgentChatSettings, AgentKind,
+    AgentChatSettings, AgentProfileId,
     agent_chat_settings::AgentChatModelPickerLayout,
     chat_style::{accent, hairline, ink, mix, popover_card, selected_row, ui},
     session::{AgentSession, AgentStore, ChatListPrefs, RunSettings},
@@ -10,9 +10,9 @@ use gpui::{
     AnyElement, App, Background, Bounds, BoxShadow, Context, Corners, DismissEvent, DispatchPhase,
     Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render,
-    SharedString, Stateful, Styled, Subscription, Svg, TextStyleRefinement,
-    Transformation, Window, canvas, div, hsla, linear_color_stop, linear_gradient, point, px,
-    radians, relative, rgb, size, svg,
+    SharedString, Stateful, Styled, Subscription, Svg, TextStyleRefinement, Transformation, Window,
+    canvas, div, hsla, linear_color_stop, linear_gradient, point, px, radians, relative, rgb, size,
+    svg,
 };
 use i18n::t;
 use settings::Settings as _;
@@ -52,33 +52,14 @@ const FULL_CHROME_HEIGHT: f32 = 82.;
 const FULL_LIST_HEIGHT: f32 = 216.;
 const FULL_TRAY_MAX_HEIGHT: f32 = 236.;
 const SKELETON_WIDTHS: [f32; 4] = [0.42, 0.58, 0.48, 0.66];
-const CLAUDE_BRAND: u32 = 0xD97757;
 const EFFORT_OPTION_IDS: [&str; 3] = ["effort", "reasoning", "reasoning_effort"];
 
-pub(crate) fn agent_icon(kind: AgentKind) -> Icon {
-    match kind {
-        AgentKind::Claude => {
-            Icon::new(IconName::AgentClaude).color(Color::Custom(rgb(CLAUDE_BRAND).into()))
-        }
-        AgentKind::Codex => Icon::new(IconName::AgentCodex),
-        AgentKind::Opencode => Icon::new(IconName::AgentOpencode),
-        AgentKind::Antigravity => Icon::new(IconName::AgentAntigravity),
-    }
-}
-
-fn agent_icon_name(kind: AgentKind) -> IconName {
-    match kind {
-        AgentKind::Claude => IconName::AgentClaude,
-        AgentKind::Codex => IconName::AgentCodex,
-        AgentKind::Opencode => IconName::AgentOpencode,
-        AgentKind::Antigravity => IconName::AgentAntigravity,
-    }
-}
-
-fn brand_tint(kind: AgentKind) -> Option<Hsla> {
-    match kind {
-        AgentKind::Claude => Some(rgb(CLAUDE_BRAND).into()),
-        AgentKind::Codex | AgentKind::Opencode | AgentKind::Antigravity => None,
+pub(crate) fn agent_icon(kind: &AgentProfileId, cx: &App) -> Icon {
+    let registry = agent_spi::agent_registry(cx);
+    let icon = Icon::new(registry.icon(kind));
+    match registry.brand_rgb(kind) {
+        Some(hex) => icon.color(Color::Custom(rgb(hex).into())),
+        None => icon,
     }
 }
 
@@ -90,11 +71,15 @@ fn glyph(name: IconName, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-fn brand_glyph(kind: AgentKind, size: f32, untinted: Hsla) -> Svg {
+fn brand_glyph(kind: &AgentProfileId, size: f32, untinted: Hsla, cx: &App) -> Svg {
+    let registry = agent_spi::agent_registry(cx);
     glyph(
-        agent_icon_name(kind),
+        registry.icon(kind),
         size,
-        brand_tint(kind).unwrap_or(untinted),
+        registry
+            .brand_rgb(kind)
+            .map(|hex| rgb(hex).into())
+            .unwrap_or(untinted),
     )
 }
 
@@ -191,7 +176,8 @@ fn full_tray_height(setting_count: usize, has_slider: bool) -> f32 {
     } else {
         0.
     };
-    (setting_count as f32 * (FULL_SETTING_HEIGHT + MENU_GAP) + slider + 7.).min(FULL_TRAY_MAX_HEIGHT)
+    (setting_count as f32 * (FULL_SETTING_HEIGHT + MENU_GAP) + slider + 7.)
+        .min(FULL_TRAY_MAX_HEIGHT)
 }
 
 fn compact_options_height(count: usize) -> f32 {
@@ -392,11 +378,16 @@ impl Selection {
         }
     }
 
-    pub fn model_label(&self, settings: &RunSettings, kind: AgentKind) -> SharedString {
+    pub fn model_label(
+        &self,
+        settings: &RunSettings,
+        kind: &AgentProfileId,
+        cx: &App,
+    ) -> SharedString {
         match (&self.model, &settings.model) {
             (Some(model), _) => model.label.clone().into(),
             (None, Some(id)) => id.clone().into(),
-            (None, None) => kind.label().into(),
+            (None, None) => agent_spi::agent_registry(cx).display_name(kind),
         }
     }
 
@@ -478,7 +469,7 @@ impl ModelPicker {
             });
             editor
         });
-        let kind = session.read(cx).kind();
+        let kind = session.read(cx).kind().clone();
         store.update(cx, |store, cx| store.ensure_models(kind, cx));
         let focus_handle = cx.focus_handle();
         let subscriptions = vec![
@@ -507,10 +498,11 @@ impl ModelPicker {
 
     fn pick_model(&mut self, model: Model, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        if let Some(previous) = session.settings().model.clone() {
-            let kind = session.kind();
+        let previous = session.settings().model.clone();
+        if let Some(previous) = previous {
+            let kind = session.kind().clone();
             self.store.update(cx, |store, _| {
-                store.remember_unlisted_model(kind, &previous)
+                store.remember_unlisted_model(&kind, &previous)
             });
         }
         self.update_settings(cx, |settings| {
@@ -550,12 +542,12 @@ impl ModelPicker {
         cx.notify();
     }
 
-    fn show_permissions(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_permissions(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Permissions;
         cx.notify();
     }
 
-    fn pick_permission(
+    pub(crate) fn pick_permission(
         &mut self,
         mode: PermissionMode,
         window: &mut Window,
@@ -567,7 +559,7 @@ impl ModelPicker {
 
     fn render_permission_row(
         &self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         current: PermissionMode,
         height: f32,
         cx: &Context<Self>,
@@ -582,7 +574,7 @@ impl ModelPicker {
                     .max_w(px(120.))
                     .truncate()
                     .text_color(permission_color(current, muted, cx))
-                    .child(view::permission_label(current, kind.harness_id())),
+                    .child(agent_spi::agent_registry(cx).permission_label(kind, current)),
             )
             .child(glyph(IconName::AgentArrowRight, 12., muted))
             .on_click(cx.listener(|this, _, _, cx| this.show_permissions(cx)))
@@ -591,15 +583,15 @@ impl ModelPicker {
 
     fn render_permissions(
         &self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         current: PermissionMode,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let colors = cx.theme().colors();
-        let harness = kind.harness_id();
+        let registry = agent_spi::agent_registry(cx);
         let wash = selected_row(cx);
         let ring = selected_ring(cx);
-        let rows = PermissionMode::choices(harness).iter().map(|&mode| {
+        let rows = registry.permission_modes(kind).into_iter().map(|mode| {
             let selected = mode == current;
             menu_row(
                 SharedString::from(format!("picker-permission-{mode:?}")),
@@ -614,13 +606,13 @@ impl ModelPicker {
                     .child(
                         div()
                             .text_color(permission_color(mode, colors.text, cx))
-                            .child(view::permission_label(mode, harness)),
+                            .child(registry.permission_label(kind, mode)),
                     )
                     .child(
                         div()
                             .text_size(ui(11.5))
                             .text_color(colors.text_muted)
-                            .child(view::permission_description(mode, harness)),
+                            .child(registry.permission_description(kind, mode)),
                     ),
             )
             .when(selected, |this| {
@@ -723,7 +715,9 @@ impl ModelPicker {
                         let selected = choice_id == current;
                         let option_id = option_id.clone();
                         div()
-                            .id(SharedString::from(format!("picker-choice-{option_id}-{choice_id}")))
+                            .id(SharedString::from(format!(
+                                "picker-choice-{option_id}-{choice_id}"
+                            )))
                             .h(px(segment_height))
                             .px(px(8.))
                             .flex()
@@ -761,7 +755,10 @@ impl ModelPicker {
         };
         let run = (f32::from(bounds.size.width) - 2. * THUMB_INSET).max(1.);
         let fraction = ((f32::from(x - bounds.origin.x) - THUMB_INSET) / run).clamp(0., 1.);
-        let Some(level) = ladder.get((fraction * last as f32).round() as usize).copied() else {
+        let Some(level) = ladder
+            .get((fraction * last as f32).round() as usize)
+            .copied()
+        else {
             return;
         };
         if self.session.read(cx).settings().reasoning != Some(level) {
@@ -771,7 +768,7 @@ impl ModelPicker {
 
     fn render_settings(
         &self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         selection: &Selection,
         settings: &RunSettings,
         cx: &Context<Self>,
@@ -786,7 +783,7 @@ impl ModelPicker {
             .get(selected_index)
             .map(|level| view::reasoning_label(*level))
             .unwrap_or_else(|| t!("Default"));
-        let model_label = selection.model_label(settings, kind);
+        let model_label = selection.model_label(settings, kind, cx);
         let fast = selection.fast();
         let fast_id = fast.as_ref().map(|(id, ..)| id.clone());
         let options = selection.option_rows(|option| {
@@ -794,6 +791,7 @@ impl ModelPicker {
         });
         let has_ladder = !ladder.is_empty();
 
+        let agent_label = agent_spi::agent_registry(cx).display_name(kind);
         let provider = div()
             .id("picker-provider")
             .w(px(SIDE_BUTTON_WIDTH))
@@ -803,8 +801,8 @@ impl ModelPicker {
             .flex()
             .items_center()
             .justify_center()
-            .tooltip(Tooltip::text(kind.label()))
-            .child(brand_glyph(kind, 16., colors.text_muted));
+            .tooltip(Tooltip::text(agent_label))
+            .child(brand_glyph(kind, 16., colors.text_muted, cx));
 
         let title_group = "picker-title";
         let title = div()
@@ -923,7 +921,9 @@ impl ModelPicker {
         let option_count = options.len();
         let permission_row = self.render_permission_row(
             kind,
-            settings.permission.for_harness(kind.harness_id()),
+            settings
+                .permission
+                .for_choices(&agent_spi::agent_registry(cx).permission_modes(kind)),
             COMPACT_SETTING_HEIGHT,
             cx,
         );
@@ -953,9 +953,11 @@ impl ModelPicker {
                         .gap(px(MENU_GAP))
                         .max_h(px(compact_options_height(option_count)))
                         .overflow_y_scroll()
-                        .children(options.into_iter().map(|row| {
-                            self.render_setting_row(row, COMPACT_SETTING_HEIGHT, cx)
-                        })),
+                        .children(
+                            options.into_iter().map(|row| {
+                                self.render_setting_row(row, COMPACT_SETTING_HEIGHT, cx)
+                            }),
+                        ),
                 )
             })
             .child(
@@ -1022,15 +1024,17 @@ impl ModelPicker {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.stop_dragging(cx)),
             )
-            .child(Plate::light(dark).apply(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(RAIL_TOP))
-                    .h(px(RAIL_HEIGHT))
-                    .rounded_full(),
-            ))
+            .child(
+                Plate::light(dark).apply(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(RAIL_TOP))
+                        .h(px(RAIL_HEIGHT))
+                        .rounded_full(),
+                ),
+            )
             .child(
                 canvas(
                     move |bounds, _, _| bounds_store.set(Some(bounds)),
@@ -1128,8 +1132,9 @@ impl ModelPicker {
             )
     }
 
-    fn toggle_favorite(&self, kind: AgentKind, model_id: &str, cx: &mut Context<Self>) {
-        let key = ChatListPrefs::favorite_key(kind, model_id);
+    fn toggle_favorite(&self, kind: &AgentProfileId, model_id: &str, cx: &mut Context<Self>) {
+        let display_name = agent_spi::agent_registry(cx).display_name(kind);
+        let key = ChatListPrefs::favorite_key(&display_name, model_id);
         self.store.update(cx, |store, cx| {
             store.update_list_prefs(
                 |prefs| {
@@ -1146,16 +1151,17 @@ impl ModelPicker {
 
     fn visible_models(
         &self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         models: &[Model],
         favorites_only: bool,
         cx: &Context<Self>,
     ) -> Vec<Model> {
         let prefs = self.store.read(cx).list_prefs().clone();
+        let display_name = agent_spi::agent_registry(cx).display_name(kind);
         let query = self.search.read(cx).text(cx).trim().to_lowercase();
         models
             .iter()
-            .filter(|model| !favorites_only || prefs.is_favorite(kind, &model.id))
+            .filter(|model| !favorites_only || prefs.is_favorite(&display_name, &model.id))
             .filter(|model| {
                 query.is_empty()
                     || model.label.to_lowercase().contains(&query)
@@ -1180,7 +1186,7 @@ impl ModelPicker {
 
     fn render_star(
         &self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         model_id: &str,
         is_favorite: bool,
         side: f32,
@@ -1188,6 +1194,7 @@ impl ModelPicker {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let star_id = model_id.to_string();
+        let kind = kind.clone();
         div()
             .id(SharedString::from(format!("picker-star-{model_id}")))
             .flex_none()
@@ -1205,13 +1212,13 @@ impl ModelPicker {
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.toggle_favorite(kind, &star_id, cx)
+                this.toggle_favorite(&kind, &star_id, cx)
             }))
     }
 
     fn render_compact_row(
         &self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         model: Model,
         is_selected: bool,
         is_favorite: bool,
@@ -1256,8 +1263,10 @@ impl ModelPicker {
                     this.hover(|style| style.bg(ink(0.05, cx)))
                 }
             })
-            .when_some(tooltip, |this, tooltip| this.tooltip(Tooltip::text(tooltip)))
-            .child(brand_glyph(kind, 14., colors.text_muted))
+            .when_some(tooltip, |this, tooltip| {
+                this.tooltip(Tooltip::text(tooltip))
+            })
+            .child(brand_glyph(kind, 14., colors.text_muted, cx))
             .child(
                 div()
                     .flex_1()
@@ -1268,15 +1277,15 @@ impl ModelPicker {
                     .child(model.label.clone()),
             )
             .child(star)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.pick_model(model.clone(), window, cx)
-            }));
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.pick_model(model.clone(), window, cx)),
+            );
         div().pb(px(MENU_GAP)).child(row).into_any_element()
     }
 
     fn render_full_row(
         &self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         model: Model,
         is_selected: bool,
         is_favorite: bool,
@@ -1285,15 +1294,9 @@ impl ModelPicker {
     ) -> AnyElement {
         let colors = cx.theme().colors();
         let warning = cx.theme().status().warning;
+        let display_name = agent_spi::agent_registry(cx).display_name(kind);
         let star = self
-            .render_star(
-                kind,
-                &model.id,
-                is_favorite,
-                22.,
-                MENU_ITEM_RADIUS,
-                cx,
-            )
+            .render_star(kind, &model.id, is_favorite, 22., MENU_ITEM_RADIUS, cx)
             .child(glyph(
                 if is_favorite {
                     IconName::AgentStarFilled
@@ -1322,13 +1325,13 @@ impl ModelPicker {
                 .child(
                     h_flex()
                         .gap(px(6.))
-                        .child(brand_glyph(kind, 11., colors.text_muted))
+                        .child(brand_glyph(kind, 11., colors.text_muted, cx))
                         .child(
                             div()
                                 .flex_none()
                                 .text_size(ui(11.))
                                 .text_color(colors.text_muted)
-                                .child(kind.label()),
+                                .child(display_name),
                         ),
                 )
         } else {
@@ -1353,12 +1356,14 @@ impl ModelPicker {
                     this.hover(|style| style.bg(ink(0.05, cx)))
                 }
             })
-            .when_some(tooltip, |this, tooltip| this.tooltip(Tooltip::text(tooltip)))
+            .when_some(tooltip, |this, tooltip| {
+                this.tooltip(Tooltip::text(tooltip))
+            })
             .child(body)
             .child(star)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.pick_model(model.clone(), window, cx)
-            }));
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.pick_model(model.clone(), window, cx)),
+            );
         div().pb(px(MENU_GAP)).child(row).into_any_element()
     }
 
@@ -1387,13 +1392,14 @@ impl ModelPicker {
 
     fn render_models(
         &self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         models: &[Model],
         selection: &Selection,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let muted = cx.theme().colors().text_muted;
         let prefs = self.store.read(cx).list_prefs().clone();
+        let display_name = agent_spi::agent_registry(cx).display_name(kind);
         let selected_id = selection.model.as_ref().map(|model| model.id.clone());
         let visible = self.visible_models(kind, models, false, cx);
         let list_height = compact_list_height(visible.len());
@@ -1404,7 +1410,7 @@ impl ModelPicker {
                 .into_iter()
                 .map(|model| {
                     let is_selected = selected_id.as_deref() == Some(model.id.as_str());
-                    let is_favorite = prefs.is_favorite(kind, &model.id);
+                    let is_favorite = prefs.is_favorite(&display_name, &model.id);
                     self.render_compact_row(kind, model, is_selected, is_favorite, cx)
                 })
                 .collect()
@@ -1455,7 +1461,9 @@ impl ModelPicker {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .when(!is_viewed, |this| this.hover(|style| style.bg(ink(0.06, cx))))
+            .when(!is_viewed, |this| {
+                this.hover(|style| style.bg(ink(0.06, cx)))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.tab = tab;
                 cx.notify();
@@ -1477,7 +1485,7 @@ impl ModelPicker {
 
     fn render_full(
         &self,
-        kind: AgentKind,
+        kind: &AgentProfileId,
         models: &[Model],
         selection: &Selection,
         settings_rows: Vec<SettingRow>,
@@ -1486,9 +1494,16 @@ impl ModelPicker {
     ) -> impl IntoElement {
         let colors = cx.theme().colors();
         let prefs = self.store.read(cx).list_prefs().clone();
+        let display_name = agent_spi::agent_registry(cx).display_name(kind);
         let selected_id = selection.model.as_ref().map(|model| model.id.clone());
         let favorites_only = self.tab == ModelTab::Favorites;
-        let viewed_color = |viewed: bool| if viewed { colors.text } else { colors.text_muted };
+        let viewed_color = |viewed: bool| {
+            if viewed {
+                colors.text
+            } else {
+                colors.text_muted
+            }
+        };
         let tabs = h_flex()
             .flex_none()
             .h(px(LIST_HEADER_HEIGHT))
@@ -1505,7 +1520,7 @@ impl ModelPicker {
             .child(self.render_tab(
                 "picker-tab-agent",
                 ModelTab::Agent,
-                brand_glyph(kind, 16., viewed_color(!favorites_only)),
+                brand_glyph(kind, 16., viewed_color(!favorites_only), cx),
                 cx,
             ));
         let search_row = h_flex()
@@ -1531,7 +1546,7 @@ impl ModelPicker {
                 .into_iter()
                 .map(|model| {
                     let is_selected = selected_id.as_deref() == Some(model.id.as_str());
-                    let is_favorite = prefs.is_favorite(kind, &model.id);
+                    let is_favorite = prefs.is_favorite(&display_name, &model.id);
                     self.render_full_row(kind, model, is_selected, is_favorite, favorites_only, cx)
                 })
                 .collect()
@@ -1600,30 +1615,33 @@ impl Focusable for ModelPicker {
 impl Render for ModelPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = self.session.read(cx);
-        let kind = session.kind();
+        let kind = session.kind().clone();
         let settings = session.settings().clone();
         let models = self
             .store
             .read(cx)
-            .picker_models(kind, settings.model.as_deref());
+            .picker_models(&kind, settings.model.as_deref());
         let selection = Selection::resolve(&models, &settings);
-        let full = AgentChatSettings::get_global(cx).model_picker == AgentChatModelPickerLayout::Full;
+        let full =
+            AgentChatSettings::get_global(cx).model_picker == AgentChatModelPickerLayout::Full;
         let card = popover_card(cx)
             .key_context("menu")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
             .p(px(0.));
-        let permission = settings.permission.for_harness(kind.harness_id());
+        let permission = settings
+            .permission
+            .for_choices(&agent_spi::agent_registry(cx).permission_modes(&kind));
         if self.page == Page::Permissions {
             return card
                 .w(px(if full { FULL_WIDTH } else { COMPACT_WIDTH }))
-                .child(self.render_permissions(kind, permission, cx))
+                .child(self.render_permissions(&kind, permission, cx))
                 .into_any_element();
         }
         if full {
-            let settings_rows: Vec<SettingRow> = selection
-                .option_rows(|option| EFFORT_OPTION_IDS.contains(&option.id.as_str()));
+            let settings_rows: Vec<SettingRow> =
+                selection.option_rows(|option| EFFORT_OPTION_IDS.contains(&option.id.as_str()));
             let has_slider = !selection.ladder().is_empty();
             let height = FULL_CHROME_HEIGHT
                 + FULL_LIST_HEIGHT
@@ -1631,16 +1649,16 @@ impl Render for ModelPicker {
             return card
                 .w(px(FULL_WIDTH))
                 .h(px(height))
-                .child(self.render_full(kind, &models, &selection, settings_rows, permission, cx))
+                .child(self.render_full(&kind, &models, &selection, settings_rows, permission, cx))
                 .into_any_element();
         }
         card.w(px(COMPACT_WIDTH))
             .map(|this| match self.page {
                 Page::Settings => {
-                    this.child(self.render_settings(kind, &selection, &settings, cx))
+                    this.child(self.render_settings(&kind, &selection, &settings, cx))
                 }
                 Page::Models | Page::Permissions => {
-                    this.child(self.render_models(kind, &models, &selection, cx))
+                    this.child(self.render_models(&kind, &models, &selection, cx))
                 }
             })
             .into_any_element()
@@ -1660,7 +1678,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = crate::session::tests::new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                agent_harness::AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (picker, cx) = cx.add_window_view(|window, cx| {
             ModelPicker::new(session.clone(), store.clone(), window, cx)
@@ -1682,15 +1704,19 @@ mod tests {
             session.read_with(cx, |session, _| session.settings().reasoning)
         };
         assert_eq!(reasoning_at(0., cx), Some(ReasoningLevel::Low));
-        assert_eq!(reasoning_at(100. + THUMB_INSET + 95., cx), Some(ReasoningLevel::Medium));
-        assert_eq!(reasoning_at(100. + THUMB_INSET + 210., cx), Some(ReasoningLevel::High));
+        assert_eq!(
+            reasoning_at(100. + THUMB_INSET + 95., cx),
+            Some(ReasoningLevel::Medium)
+        );
+        assert_eq!(
+            reasoning_at(100. + THUMB_INSET + 210., cx),
+            Some(ReasoningLevel::High)
+        );
         assert_eq!(reasoning_at(2000., cx), Some(ReasoningLevel::Max));
     }
 
     #[gpui::test]
-    async fn a_quick_click_on_the_slider_does_not_leave_it_dragging(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    async fn a_quick_click_on_the_slider_does_not_leave_it_dragging(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             workspace::AppState::test(cx);
             editor::init(cx);
@@ -1698,7 +1724,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = crate::session::tests::new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                agent_harness::AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (picker, cx) = cx.add_window_view(|window, cx| {
             ModelPicker::new(session.clone(), store.clone(), window, cx)
@@ -1725,7 +1755,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let store = crate::session::tests::new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                agent_harness::AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (picker, cx) = cx.add_window_view(|window, cx| {
             ModelPicker::new(session.clone(), store.clone(), window, cx)

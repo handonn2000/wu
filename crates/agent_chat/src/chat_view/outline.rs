@@ -135,101 +135,108 @@ impl ChatView {
                 .items_start()
                 .justify_center()
                 .gap(px(TICK_GAP))
-                .children(buckets.into_iter().enumerate().map(|(bucket, (start, end))| {
-                    let representative = active
-                        .filter(|active| *active >= start && *active < end)
-                        .unwrap_or(start);
-                    let bucket_len = end - start;
-                    let is_hovered = hovered == Some(bucket);
-                    let is_active = active_bucket == Some(bucket);
-                    let preview = is_hovered
-                        .then(|| {
-                            self.transcript
-                                .turns
-                                .get(turn_for_tick(representative, leading_turns))
-                        })
-                        .flatten()
-                        .map(|turn| {
-                            let entries = self.entries(cx);
-                            let prompt =
-                                prompt_preview(turn.user.and_then(|user| entries.get(user)));
-                            let replies = entries.get(turn.items.clone()).unwrap_or_default();
-                            (
-                                SharedString::from(prompt),
-                                reply_preview(replies, cx).map(SharedString::from),
-                            )
-                        });
-                    div()
-                        .id(("agent-outline", bucket))
-                        .relative()
-                        .h(px(TICK_SLOT))
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .child(
+                .children(
+                    buckets
+                        .into_iter()
+                        .enumerate()
+                        .map(|(bucket, (start, end))| {
+                            let representative = active
+                                .filter(|active| *active >= start && *active < end)
+                                .unwrap_or(start);
+                            let bucket_len = end - start;
+                            let is_hovered = hovered == Some(bucket);
+                            let is_active = active_bucket == Some(bucket);
+                            let preview = is_hovered
+                                .then(|| {
+                                    self.transcript
+                                        .turns
+                                        .get(turn_for_tick(representative, leading_turns))
+                                })
+                                .flatten()
+                                .map(|turn| {
+                                    let entries = self.entries(cx);
+                                    let prompt = prompt_preview(
+                                        turn.user.and_then(|user| entries.get(user)),
+                                    );
+                                    let replies =
+                                        entries.get(turn.items.clone()).unwrap_or_default();
+                                    (
+                                        SharedString::from(prompt),
+                                        reply_preview(replies, cx).map(SharedString::from),
+                                    )
+                                });
                             div()
-                                .h(px(2.))
-                                .w(px(if is_hovered { 20. } else { 12. }))
-                                .rounded(px(1.))
-                                .bg(if is_active || is_hovered {
-                                    lit_color
-                                } else {
-                                    rest_color
-                                }),
-                        )
-                        .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
-                            if *hovering {
-                                this.outline_hover = Some(bucket);
-                            } else if this.outline_hover == Some(bucket) {
-                                this.outline_hover = None;
-                            }
-                            cx.notify();
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.jump_to_tick(representative, cx)
-                        }))
-                        .when_some(preview, |this, (preview_prompt, preview_reply)| {
-                            this.child(deferred(
-                                anchored()
-                                    .anchor(Anchor::LeftCenter)
-                                    .snap_to_window_with_margin(px(8.))
-                                    .child(
-                                        div().pl(px(26.)).child(
-                                            popover_card(cx)
-                                                .w(px(280.))
-                                                .p(px(8.))
-                                                .gap(px(6.))
-                                                .child(
-                                                    div()
-                                                        .text_size(ui(12.))
-                                                        .text_color(colors.text)
-                                                        .child(preview_prompt),
-                                                )
-                                                .when_some(preview_reply, |this, reply| {
-                                                    this.child(
-                                                        div()
-                                                            .text_size(ui(11.))
-                                                            .text_color(colors.text_muted)
-                                                            .child(reply),
-                                                    )
-                                                })
-                                                .when(bucket_len > 1, |this| {
-                                                    this.child(
-                                                        div()
-                                                            .text_size(ui(10.))
-                                                            .text_color(colors.text_muted)
-                                                            .child(t!(
-                                                                "{count} prompts",
-                                                                count = bucket_len
-                                                            )),
-                                                    )
-                                                }),
-                                        ),
-                                    ),
-                            ))
-                        })
-                }))
+                                .id(("agent-outline", bucket))
+                                .relative()
+                                .h(px(TICK_SLOT))
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .child(
+                                    div()
+                                        .h(px(2.))
+                                        .w(px(if is_hovered { 20. } else { 12. }))
+                                        .rounded(px(1.))
+                                        .bg(if is_active || is_hovered {
+                                            lit_color
+                                        } else {
+                                            rest_color
+                                        }),
+                                )
+                                .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
+                                    if *hovering {
+                                        this.outline_hover = Some(bucket);
+                                    } else if this.outline_hover == Some(bucket) {
+                                        this.outline_hover = None;
+                                    }
+                                    cx.notify();
+                                }))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.jump_to_tick(representative, cx)
+                                }))
+                                .when_some(preview, |this, (preview_prompt, preview_reply)| {
+                                    this.child(deferred(
+                                        anchored()
+                                            .anchor(Anchor::LeftCenter)
+                                            .snap_to_window_with_margin(px(8.))
+                                            .child(
+                                                div().pl(px(26.)).child(
+                                                    popover_card(cx)
+                                                        .w(px(280.))
+                                                        .p(px(8.))
+                                                        .gap(px(6.))
+                                                        .child(
+                                                            div()
+                                                                .text_size(ui(12.))
+                                                                .text_color(colors.text)
+                                                                .child(preview_prompt),
+                                                        )
+                                                        .when_some(preview_reply, |this, reply| {
+                                                            this.child(
+                                                                div()
+                                                                    .text_size(ui(11.))
+                                                                    .text_color(colors.text_muted)
+                                                                    .child(reply),
+                                                            )
+                                                        })
+                                                        .when(bucket_len > 1, |this| {
+                                                            this.child(
+                                                                div()
+                                                                    .text_size(ui(10.))
+                                                                    .text_color(colors.text_muted)
+                                                                    .child(t!(
+                                                                        "{count} prompts",
+                                                                        count = bucket_len
+                                                                    )),
+                                                            )
+                                                        }),
+                                                ),
+                                            ),
+                                    ))
+                                })
+                        }),
+                )
                 .into_any_element(),
         )
     }
@@ -239,7 +246,7 @@ impl ChatView {
 mod tests {
     use super::*;
     use crate::{
-        AgentKind,
+        AgentProfileId,
         session::tests::{feed_events, feed_user, new_store},
     };
     use agent_harness::AgentEvent;
@@ -257,7 +264,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentKind::Claude, directory.path().to_path_buf(), cx)
+            store.create_session(
+                AgentProfileId::CLAUDE_CODE,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let reply = |text: &str| vec![AgentEvent::TextDelta { text: text.into() }];
         feed_events(&session, reply("Before any message."), cx);

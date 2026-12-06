@@ -8,8 +8,8 @@ use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 
 use agent_harness::{
-    AgentEvent, DoneStatus, HarnessId, PermissionMode, ReasoningLevel, RunRequest, Skill, SkillRef,
-    TodoItem, TodoStatus, ToolCall, UserInputAnswer, UserInputQuestion,
+    AgentEvent, AgentProfileId, DoneStatus, PermissionMode, ReasoningLevel, RunRequest, Skill,
+    SkillRef, TodoItem, TodoStatus, ToolCall, UserInputAnswer, UserInputQuestion,
 };
 use agent_harness::{
     CancellationToken, CodexHarness, Harness, HarnessError, RunControls, Steer, SteerMessage,
@@ -141,7 +141,7 @@ async fn happy_path_maps_deltas_items_usage_and_done() {
         .collect();
     assert_eq!(starts.len(), 1, "{events:?}");
     let (h, model, cwd, session_id) = starts[0];
-    assert_eq!(*h, HarnessId::Codex);
+    assert_eq!(*h, AgentProfileId::CODEX);
     assert_eq!(model, "gpt-5.6-sol");
     assert_eq!(cwd, "/tmp");
     assert_eq!(session_id, "th-1");
@@ -1358,7 +1358,7 @@ async fn models_discovers_visible_catalog_with_pagination() {
     assert_eq!(fallback[0].id, "gpt-6.1-sol");
 
     let missing = CodexHarness::new().with_executable("/nonexistent/codex-nowhere");
-    assert_eq!(missing.id(), HarnessId::Codex);
+    assert_eq!(missing.id(), AgentProfileId::CODEX);
     assert_eq!(missing.display_name(), "Codex");
     assert_eq!(missing.reasoning_levels().len(), 7);
 }

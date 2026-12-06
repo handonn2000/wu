@@ -263,53 +263,12 @@ pub fn clamp_reasoning(
     }
 }
 
-pub fn permission_label(mode: crate::PermissionMode, harness: crate::HarnessId) -> SharedString {
-    use crate::PermissionMode;
-    match mode {
-        PermissionMode::Ask => t!("Ask"),
-        PermissionMode::AcceptEdits => t!("Accept edits"),
-        PermissionMode::Auto => t!("Auto"),
-        PermissionMode::DontAsk => t!("Don't ask"),
-        PermissionMode::ReadOnly => t!("Read only"),
-        PermissionMode::ApproveForMe => t!("Approve for me"),
-        PermissionMode::FullAccess => match harness {
-            crate::HarnessId::ClaudeCode => t!("Bypass"),
-            crate::HarnessId::Codex
-            | crate::HarnessId::Opencode
-            | crate::HarnessId::Antigravity => t!("Full access"),
-        },
-    }
+pub fn permission_label(mode: crate::PermissionMode) -> SharedString {
+    crate::default_permission_label(mode)
 }
 
-pub fn permission_description(
-    mode: crate::PermissionMode,
-    harness: crate::HarnessId,
-) -> SharedString {
-    use crate::{HarnessId, PermissionMode};
-    match (mode, harness) {
-        (PermissionMode::Ask, _) => t!("Asks before commands and file edits"),
-        (PermissionMode::AcceptEdits, _) => t!("Edits files freely, asks before commands"),
-        (PermissionMode::Auto, HarnessId::ClaudeCode) => {
-            t!("Approves routine actions, asks about risky ones")
-        }
-        (PermissionMode::Auto, HarnessId::Codex) => {
-            t!("Works freely in the project, asks to go beyond")
-        }
-        (PermissionMode::Auto, HarnessId::Opencode) => {
-            t!("Follows your OpenCode permission settings")
-        }
-        (PermissionMode::Auto, HarnessId::Antigravity) => {
-            t!("Approves edits and safe commands, asks before risky ones")
-        }
-        (PermissionMode::DontAsk, _) => t!("Never asks, denies anything not already allowed"),
-        (PermissionMode::ReadOnly, _) => t!("Reads files, asks before changing anything"),
-        (PermissionMode::ApproveForMe, _) => t!("An automatic reviewer answers approval requests"),
-        (PermissionMode::FullAccess, HarnessId::ClaudeCode) => t!("Skips every permission check"),
-        (PermissionMode::FullAccess, HarnessId::Codex) => t!("No sandbox and no approval requests"),
-        (PermissionMode::FullAccess, HarnessId::Opencode | HarnessId::Antigravity) => {
-            t!("Never asks for permission")
-        }
-    }
+pub fn permission_description(mode: crate::PermissionMode) -> SharedString {
+    crate::default_permission_description(mode)
 }
 
 pub fn reasoning_label(level: crate::ReasoningLevel) -> SharedString {

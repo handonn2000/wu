@@ -17,8 +17,9 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
+use crate::model_context::{ModelContextExt as _, ModelContextSpec};
 use crate::{
-    AgentEvent, DoneStatus, ExternalSession, HarnessId, Model, PermissionMode, ReasoningLevel,
+    AgentEvent, AgentProfileId, DoneStatus, ExternalSession, Model, PermissionMode, ReasoningLevel,
     RunRequest, SkillRef, SlashCommand, SteeringMode, UserInputAnswer, UserInputQuestion,
 };
 
@@ -118,6 +119,18 @@ impl Default for ClaudeHarness {
     }
 }
 
+pub const PERMISSION_CHOICES: &[PermissionMode] = &[
+    PermissionMode::Ask,
+    PermissionMode::AcceptEdits,
+    PermissionMode::Auto,
+    PermissionMode::DontAsk,
+    PermissionMode::FullAccess,
+];
+
+pub const MISSING_MESSAGE: &str = i18n::n!(
+    "Claude Code isn't installed. Install it, or use OpenCode to connect your own API or a local model."
+);
+
 impl ClaudeHarness {
     pub fn new() -> Self {
         Self::default()
@@ -154,7 +167,8 @@ impl ClaudeHarness {
         }
         resolve_claude_executable().ok_or_else(|| {
             HarnessError::agent_missing(
-                HarnessId::ClaudeCode,
+                AgentProfileId::CLAUDE_CODE,
+                MISSING_MESSAGE,
                 "searched PATH, ~/.claude/local, \
                  ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, and \
                  fnm/nvm/volta/pnpm/bun install dirs; Windows also checks USERPROFILE \
@@ -233,7 +247,17 @@ impl ClaudeHarness {
     }
 
     fn discovery_context(&self) -> Result<crate::ModelContext, HarnessError> {
-        crate::model_context::context(self.id(), &self.resolve_executable()?, &[])
+        let home = crate::executable::home_or_current_dir();
+        let root = crate::model_context::root("CLAUDE_CONFIG_DIR", home.join(".claude"));
+        let files = [root.join("settings.json"), root.join(".credentials.json")];
+        crate::model_context::compute(
+            &self.resolve_executable()?,
+            ModelContextSpec {
+                files: &files,
+                env_prefixes: &["CLAUDE_", "ANTHROPIC_", "AWS_"],
+                ignore_schema_only_json: false,
+            },
+        )
     }
 
     async fn initialize(&self) -> Result<Value, HarnessError> {
@@ -248,7 +272,9 @@ impl ClaudeHarness {
     async fn probe_initialize(&self, cwd: Option<&std::path::Path>) -> Result<Value, HarnessError> {
         let exe = self.resolve_executable()?;
         let mut cmd = claude_command(&exe);
-        cmd.current_dir(cwd.map_or_else(crate::executable::scratch_dir, std::path::Path::to_path_buf));
+        cmd.current_dir(
+            cwd.map_or_else(crate::executable::scratch_dir, std::path::Path::to_path_buf),
+        );
         cmd.args([
             "--print",
             "--input-format",
@@ -567,8 +593,11 @@ async fn listed_commands(
 
 #[async_trait]
 impl Harness for ClaudeHarness {
-    fn id(&self) -> HarnessId {
-        HarnessId::ClaudeCode
+    fn id(&self) -> AgentProfileId {
+        AgentProfileId::CLAUDE_CODE
+    }
+    fn permission_choices(&self) -> &[PermissionMode] {
+        PERMISSION_CHOICES
     }
     fn display_name(&self) -> &str {
         "Claude Code"
@@ -773,7 +802,10 @@ impl ClaudeHarness {
 
         let (event_tx, event_rx) = mpsc::channel::<Result<AgentEvent, HarnessError>>(256);
         for message in drop_problem.into_iter().chain(image_problems) {
-            if event_tx.try_send(Ok(AgentEvent::Error { message })).is_err() {
+            if event_tx
+                .try_send(Ok(AgentEvent::Error { message }))
+                .is_err()
+            {
                 log::debug!("claude run consumer gone before an image problem was reported");
             }
         }
@@ -1354,7 +1386,7 @@ fn live_permission_mode_name(permission: PermissionMode, launched_bypass: bool) 
 }
 
 fn permission_mode_name(permission: PermissionMode) -> &'static str {
-    match permission.for_harness(HarnessId::ClaudeCode) {
+    match permission.for_choices(PERMISSION_CHOICES) {
         PermissionMode::Ask => "default",
         PermissionMode::AcceptEdits => "acceptEdits",
         PermissionMode::DontAsk => "dontAsk",
@@ -1364,7 +1396,7 @@ fn permission_mode_name(permission: PermissionMode) -> &'static str {
 }
 
 fn permission_args(permission: PermissionMode) -> &'static [&'static str] {
-    match permission.for_harness(HarnessId::ClaudeCode) {
+    match permission.for_choices(PERMISSION_CHOICES) {
         PermissionMode::Ask => &["--permission-mode", "default"],
         PermissionMode::AcceptEdits => &["--permission-mode", "acceptEdits"],
         PermissionMode::DontAsk => &["--permission-mode", "dontAsk"],

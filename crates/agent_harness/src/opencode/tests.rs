@@ -458,7 +458,7 @@ impl TurnWire {
                 interrupt: interrupt.clone(),
                 permission: permission_rx,
             },
-            permission: request.permission.for_harness(HarnessId::Opencode),
+            permission: request.permission.for_choices(super::PERMISSION_CHOICES),
             request,
             interrupt_grace: Duration::from_secs(2),
             kill_grace: Duration::from_millis(50),

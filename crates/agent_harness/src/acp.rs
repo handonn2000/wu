@@ -15,11 +15,12 @@ use tokio::io::AsyncBufReadExt;
 use tokio::sync::mpsc;
 
 use crate::jsonrpc::{Incoming, RpcClient};
+use crate::model_context::{ModelContextExt as _, ModelContextSpec};
 use crate::process::{Child, Stdio};
 use crate::{
-    AgentEvent, CancellationToken, DoneStatus, ExternalSession, Harness, HarnessError, HarnessId,
-    Model, PermissionMode, ReasoningLevel, RunControls, RunRequest, SlashCommand, Steer,
-    SteeringMode, TurnSettings, UserInputAnswer, UserInputQuestion, shutdown_child,
+    AgentEvent, AgentProfileId, CancellationToken, DoneStatus, ExternalSession, Harness,
+    HarnessError, Model, PermissionMode, ReasoningLevel, RunControls, RunRequest, SlashCommand,
+    Steer, SteeringMode, TurnSettings, UserInputAnswer, UserInputQuestion, shutdown_child,
 };
 use normalize::Feed;
 
@@ -29,8 +30,16 @@ const COMMANDS_WAIT: Duration = Duration::from_secs(8);
 /// ACP updates name no turn, so the next prompt waits until a stopped turn has gone quiet.
 const STOPPED_TURN_SETTLE: Duration = Duration::from_millis(250);
 
+fn empty_config_files(_home: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+fn identity_command_output(text: &str) -> &str {
+    text
+}
+
 pub struct AcpAgent {
-    pub id: HarnessId,
+    pub id: AgentProfileId,
     pub name: &'static str,
     pub program: &'static str,
     pub args: &'static [&'static str],
@@ -43,21 +52,162 @@ pub struct AcpAgent {
     pub steers_mid_turn: bool,
     /// An `n!` key, shown when the agent says the user must sign in.
     pub sign_in_hint: &'static str,
+    /// An `n!` key, shown when the agent executable cannot be found.
+    pub missing_message: &'static str,
     pub command_output: fn(&str) -> &str,
     pub reasoning_levels: &'static [ReasoningLevel],
+    pub config_files: fn(&Path) -> Vec<PathBuf>,
+    pub env_prefixes: &'static [&'static str],
 }
 
-impl AcpAgent {
-    fn mode(&self, permission: PermissionMode) -> Option<&'static str> {
+#[derive(Clone)]
+pub struct AcpAgentConfig {
+    pub id: AgentProfileId,
+    pub name: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub executable_env: Option<String>,
+    pub install_paths: fn() -> Vec<PathBuf>,
+    pub searched: String,
+    pub update_args: &'static [&'static str],
+    pub modes: Vec<(PermissionMode, String)>,
+    pub permission_choices: Vec<PermissionMode>,
+    pub steers_mid_turn: bool,
+    pub sign_in_hint: i18n::SharedString,
+    pub translate_sign_in_hint: bool,
+    pub missing_message: i18n::SharedString,
+    pub translate_missing_message: bool,
+    pub command_output: fn(&str) -> &str,
+    pub reasoning_levels: Vec<ReasoningLevel>,
+    pub config_files: fn(&Path) -> Vec<PathBuf>,
+    pub env_prefixes: Vec<&'static str>,
+}
+
+impl AcpAgentConfig {
+    pub fn new(
+        id: impl Into<AgentProfileId>,
+        name: impl Into<String>,
+        program: impl Into<String>,
+    ) -> Self {
+        let name_string = name.into();
+        let program_string = program.into();
+        let default_modes = vec![
+            (PermissionMode::Ask, "default".to_owned()),
+            (PermissionMode::AcceptEdits, "accept-edits".to_owned()),
+            (PermissionMode::Auto, "auto".to_owned()),
+            (PermissionMode::FullAccess, "auto".to_owned()),
+        ];
+        let permission_choices = default_modes.iter().map(|(mode, _)| *mode).collect();
+        Self {
+            id: id.into(),
+            missing_message: format!("{name_string} isn't installed.").into(),
+            sign_in_hint: format!("{name_string} isn't signed in.").into(),
+            name: name_string,
+            searched: format!("searched PATH for {program_string}"),
+            program: program_string,
+            args: vec!["acp".to_owned()],
+            executable_env: None,
+            install_paths: Vec::new,
+            update_args: &[],
+            modes: default_modes,
+            permission_choices,
+            steers_mid_turn: true,
+            translate_sign_in_hint: false,
+            translate_missing_message: false,
+            command_output: identity_command_output,
+            reasoning_levels: vec![
+                ReasoningLevel::Low,
+                ReasoningLevel::Medium,
+                ReasoningLevel::High,
+            ],
+            config_files: empty_config_files,
+            env_prefixes: Vec::new(),
+        }
+    }
+
+    pub fn from_static(agent: &'static AcpAgent) -> Self {
+        let modes: Vec<(PermissionMode, String)> = agent
+            .modes
+            .iter()
+            .map(|(mode, wire)| (*mode, (*wire).to_owned()))
+            .collect();
+        let permission_choices = modes.iter().map(|(mode, _)| *mode).collect();
+        Self {
+            id: agent.id.clone(),
+            name: agent.name.to_owned(),
+            program: agent.program.to_owned(),
+            args: agent.args.iter().map(|arg| (*arg).to_owned()).collect(),
+            executable_env: (!agent.executable_env.is_empty())
+                .then(|| agent.executable_env.to_owned()),
+            install_paths: agent.install_paths,
+            searched: agent.searched.to_owned(),
+            update_args: agent.update_args,
+            modes,
+            permission_choices,
+            steers_mid_turn: agent.steers_mid_turn,
+            sign_in_hint: i18n::SharedString::new_static(agent.sign_in_hint),
+            translate_sign_in_hint: true,
+            missing_message: i18n::SharedString::new_static(agent.missing_message),
+            translate_missing_message: true,
+            command_output: agent.command_output,
+            reasoning_levels: agent.reasoning_levels.to_vec(),
+            config_files: agent.config_files,
+            env_prefixes: agent.env_prefixes.to_vec(),
+        }
+    }
+
+    pub fn with_args(mut self, args: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.args = args.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn with_modes(
+        mut self,
+        modes: impl IntoIterator<Item = (PermissionMode, impl Into<String>)>,
+    ) -> Self {
+        let collected: Vec<(PermissionMode, String)> = modes
+            .into_iter()
+            .map(|(mode, wire)| (mode, wire.into()))
+            .collect();
+        self.permission_choices = collected.iter().map(|(mode, _)| *mode).collect();
+        self.modes = collected;
+        self
+    }
+
+    pub fn with_steers_mid_turn(mut self, steers_mid_turn: bool) -> Self {
+        self.steers_mid_turn = steers_mid_turn;
+        self
+    }
+
+    pub fn with_reasoning_levels(mut self, levels: Vec<ReasoningLevel>) -> Self {
+        self.reasoning_levels = levels;
+        self
+    }
+
+    fn mode(&self, permission: PermissionMode) -> Option<&str> {
         self.modes
             .iter()
             .find(|(mode, _)| *mode == permission)
-            .map(|(_, id)| *id)
+            .map(|(_, id)| id.as_str())
+    }
+
+    fn resolved_permission(&self, permission: PermissionMode) -> PermissionMode {
+        permission.for_choices(&self.permission_choices)
+    }
+
+    fn missing_error(&self) -> HarnessError {
+        let message = if self.translate_missing_message {
+            i18n::lookup(self.missing_message.as_ref())
+                .unwrap_or_else(|| self.missing_message.clone())
+        } else {
+            self.missing_message.clone()
+        };
+        HarnessError::custom_agent_missing(self.id.clone(), message, &self.searched)
     }
 }
 
 pub struct AcpHarness {
-    agent: &'static AcpAgent,
+    agent: Arc<AcpAgentConfig>,
     models_cache: crate::catalog::Catalog,
     executable: Option<PathBuf>,
     interrupt_grace: Duration,
@@ -74,8 +224,12 @@ struct Connection {
 
 impl AcpHarness {
     pub fn new(agent: &'static AcpAgent) -> Self {
+        Self::from_config(AcpAgentConfig::from_static(agent))
+    }
+
+    pub fn from_config(agent: AcpAgentConfig) -> Self {
         Self {
-            agent,
+            agent: Arc::new(agent),
             models_cache: crate::catalog::Catalog::default(),
             executable: None,
             interrupt_grace: Duration::from_secs(2),
@@ -99,23 +253,32 @@ impl AcpHarness {
         if let Some(path) = &self.executable {
             return crate::executable::validate_native_override(path);
         }
-        if let Some(path) =
-            std::env::var_os(self.agent.executable_env).filter(|path| !path.is_empty())
+        if let Some(env_name) = &self.agent.executable_env
+            && let Some(path) = std::env::var_os(env_name).filter(|path| !path.is_empty())
         {
             return crate::executable::validate_native_override(&PathBuf::from(path));
         }
-        crate::executable::find_on_paths(self.agent.program, (self.agent.install_paths)())
-            .ok_or_else(|| HarnessError::agent_missing(self.agent.id, self.agent.searched))
+        crate::executable::find_on_paths(&self.agent.program, (self.agent.install_paths)())
+            .ok_or_else(|| self.agent.missing_error())
     }
 
     fn current_model_context(&self) -> Result<crate::ModelContext, HarnessError> {
-        crate::model_context::context(self.id(), &self.resolve_executable()?, &[])
+        let home = crate::executable::home_or_current_dir();
+        let files = (self.agent.config_files)(&home);
+        crate::model_context::compute(
+            &self.resolve_executable()?,
+            ModelContextSpec {
+                files: &files,
+                env_prefixes: &self.agent.env_prefixes,
+                ignore_schema_only_json: false,
+            },
+        )
     }
 
     async fn connect(&self, cwd: &Path) -> Result<Connection, HarnessError> {
         let exe = self.resolve_executable()?;
         let mut cmd = crate::process::command(&exe);
-        cmd.args(self.agent.args);
+        cmd.args(&self.agent.args);
         cmd.current_dir(cwd);
         crate::compose_child_path(&mut cmd, &exe);
         cmd.stdin(Stdio::piped())
@@ -139,11 +302,11 @@ impl AcpHarness {
         let stderr_tail = crate::StderrTail::default();
         let stderr_read = child.stderr.take().map(|stderr| {
             let tail = stderr_tail.clone();
-            let agent = self.agent.name;
+            let agent = self.agent.name.clone();
             tokio::spawn(async move {
                 let mut lines = tokio::io::BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
-                    tracing::debug!(target: "agent_harness::acp", agent, "stderr: {line}");
+                    tracing::debug!(target: "agent_harness::acp", agent = agent.as_str(), "stderr: {line}");
                     tail.push(&line);
                 }
             })
@@ -184,14 +347,14 @@ impl AcpHarness {
         let kill_grace = self.kill_grace;
         tokio::spawn(async move { shutdown_child(&mut child, kill_grace).await });
         match result {
-            Ok(inner) => inner.map_err(|error| signed_out(self.agent, error)),
+            Ok(inner) => inner.map_err(|error| signed_out(&self.agent, error)),
             Err(_) => Err(HarnessError::Protocol(timeout_message.into())),
         }
     }
 
     async fn discover_models(&self) -> Result<Vec<Model>, HarnessError> {
         let cwd = crate::executable::scratch_dir();
-        let agent = self.agent;
+        let agent = self.agent.clone();
         self.probe(
             None,
             PROBE_TIMEOUT,
@@ -204,7 +367,7 @@ impl AcpHarness {
                     json!({ "cwd": cwd, "mcpServers": [] }),
                 )
                 .await?;
-                let session_id = session_id(agent, &session)?;
+                let session_id = session_id(&agent, &session)?;
                 let mut config = Config::from_result(&session);
                 let current = config.current(MODEL).map(str::to_owned);
                 let mut models = Vec::new();
@@ -266,15 +429,21 @@ fn needs_sign_in(error: &HarnessError) -> bool {
         if message.contains("(code -32000)") || message.contains("Authentication required"))
 }
 
-fn sign_in_message(agent: &AcpAgent, error: &HarnessError) -> String {
+fn sign_in_message(agent: &AcpAgentConfig, error: &HarnessError) -> String {
     if needs_sign_in(error) {
-        i18n::translate(agent.sign_in_hint).to_string()
+        if agent.translate_sign_in_hint {
+            i18n::lookup(agent.sign_in_hint.as_ref())
+                .unwrap_or_else(|| agent.sign_in_hint.clone())
+                .to_string()
+        } else {
+            agent.sign_in_hint.to_string()
+        }
     } else {
         error.to_string()
     }
 }
 
-fn signed_out(agent: &AcpAgent, error: HarnessError) -> HarnessError {
+fn signed_out(agent: &AcpAgentConfig, error: HarnessError) -> HarnessError {
     if needs_sign_in(&error) {
         HarnessError::Protocol(sign_in_message(agent, &error))
     } else {
@@ -282,7 +451,7 @@ fn signed_out(agent: &AcpAgent, error: HarnessError) -> HarnessError {
     }
 }
 
-fn session_id(agent: &AcpAgent, result: &Value) -> Result<String, HarnessError> {
+fn session_id(agent: &AcpAgentConfig, result: &Value) -> Result<String, HarnessError> {
     result
         .get("sessionId")
         .and_then(Value::as_str)
@@ -567,11 +736,11 @@ fn thought_level(level: ReasoningLevel) -> &'static str {
 
 #[async_trait]
 impl Harness for AcpHarness {
-    fn id(&self) -> HarnessId {
-        self.agent.id
+    fn id(&self) -> AgentProfileId {
+        self.agent.id.clone()
     }
     fn display_name(&self) -> &str {
-        self.agent.name
+        &self.agent.name
     }
     fn supports_steering(&self) -> bool {
         true
@@ -584,7 +753,10 @@ impl Harness for AcpHarness {
         }
     }
     fn reasoning_levels(&self) -> &[ReasoningLevel] {
-        self.agent.reasoning_levels
+        &self.agent.reasoning_levels
+    }
+    fn permission_choices(&self) -> &[PermissionMode] {
+        &self.agent.permission_choices
     }
     fn stops_turn_in_place(&self) -> bool {
         true
@@ -630,7 +802,7 @@ impl Harness for AcpHarness {
 
     /// Agents may list their commands a moment after the session opens.
     async fn commands(&self, cwd: &Path) -> Result<Vec<SlashCommand>, HarnessError> {
-        let agent = self.agent;
+        let agent = self.agent.clone();
         self.probe(
             Some(cwd),
             PROBE_TIMEOUT,
@@ -643,7 +815,7 @@ impl Harness for AcpHarness {
                     json!({ "cwd": cwd, "mcpServers": [] }),
                 )
                 .await?;
-                let session_id = session_id(agent, &session)?;
+                let session_id = session_id(&agent, &session)?;
                 let listed = |updates: &[Value]| {
                     updates_for(updates, &session_id)
                         .filter(|update| {
@@ -763,7 +935,7 @@ impl Harness for AcpHarness {
         let connection = self.connect(&cwd).await?;
         let (event_tx, event_rx) = mpsc::channel::<Result<AgentEvent, HarnessError>>(256);
         tokio::spawn(run_session(Session {
-            agent: self.agent,
+            agent: self.agent.clone(),
             cwd,
             connection,
             event_tx,
@@ -780,7 +952,7 @@ impl Harness for AcpHarness {
 }
 
 struct Session {
-    agent: &'static AcpAgent,
+    agent: Arc<AcpAgentConfig>,
     cwd: PathBuf,
     connection: Connection,
     event_tx: mpsc::Sender<Result<AgentEvent, HarnessError>>,
@@ -807,7 +979,7 @@ struct Opened {
 }
 
 async fn open_session(
-    agent: &AcpAgent,
+    agent: &AcpAgentConfig,
     client: &RpcClient,
     incoming: &mut mpsc::Receiver<Incoming>,
     request: &RunRequest,
@@ -837,11 +1009,11 @@ async fn open_session(
             Ok((result, _)) => opened = Some((resume.clone(), Config::from_result(&result))),
             Err(error) if needs_sign_in(&error) => return Err(error),
             Err(error) => {
-                tracing::debug!(target: "agent_harness::acp", agent = agent.name, "{method} failed (starting fresh): {error}");
+                tracing::debug!(target: "agent_harness::acp", agent = agent.name.as_str(), "{method} failed (starting fresh): {error}");
                 problems.push(
                     t!(
                         "{agent} couldn't reopen this chat, so it started a new one.",
-                        agent = agent.name
+                        agent = &agent.name
                     )
                     .to_string(),
                 );
@@ -859,7 +1031,7 @@ async fn open_session(
 
     let wanted = wanted_settings(
         request.model.as_deref(),
-        agent.mode(request.permission.for_harness(agent.id)),
+        agent.mode(agent.resolved_permission(request.permission)),
         request.reasoning,
     );
     let applied = config
@@ -931,11 +1103,11 @@ fn send_prompt(
 }
 
 fn stop_status(
-    agent: &AcpAgent,
+    agent: &AcpAgentConfig,
     result: &Value,
     interrupted: bool,
 ) -> (DoneStatus, Option<String>) {
-    let agent = agent.name;
+    let agent = agent.name.as_str();
     match result.get("stopReason").and_then(Value::as_str) {
         _ if interrupted => (DoneStatus::Interrupted, None),
         Some("cancelled") => (DoneStatus::Interrupted, None),
@@ -1000,12 +1172,12 @@ async fn run_session(session: Session) {
         permission: mut permission_changes,
     } = controls;
     let request_input = Arc::new(request_input);
-    let mut permission = request.permission.for_harness(agent.id);
+    let mut permission = agent.resolved_permission(request.permission);
     let mut permission_open = true;
 
     let opened = tokio::select! {
-        opened = open_session(agent, &client, &mut incoming, &request, &cwd) => {
-            opened.map_err(|error| signed_out(agent, error))
+        opened = open_session(&agent, &client, &mut incoming, &request, &cwd) => {
+            opened.map_err(|error| signed_out(&agent, error))
         }
         _ = interrupt.cancelled() => {
             send_final(&event_tx, AgentEvent::Done {
@@ -1043,7 +1215,7 @@ async fn run_session(session: Session) {
 
     let mut feed = Feed::live(uuid::Uuid::new_v4().to_string(), agent.command_output);
     let started = AgentEvent::SessionStarted {
-        harness: agent.id,
+        harness: agent.id.clone(),
         model: config
             .current(MODEL)
             .map(str::to_owned)
@@ -1158,7 +1330,7 @@ async fn run_session(session: Session) {
                 Some(Incoming::Request { id, method, params }) => {
                     if method == "session/request_permission" {
                         answer_permission(
-                            agent,
+                            &agent,
                             &client,
                             id,
                             &params,
@@ -1167,7 +1339,7 @@ async fn run_session(session: Session) {
                             &unanswered,
                         );
                     } else {
-                        tracing::debug!(target: "agent_harness::acp", agent = agent.name, "unhandled server request: {method}");
+                        tracing::debug!(target: "agent_harness::acp", agent = agent.name.as_str(), "unhandled server request: {method}");
                         client.respond_error(&id, -32601, &format!("unsupported method: {method}"));
                     }
                 }
@@ -1182,9 +1354,9 @@ async fn run_session(session: Session) {
                 running = false;
                 let cancelled = interrupted || stopping;
                 let (status, error) = match &result {
-                    Ok(result) => stop_status(agent, result, cancelled),
+                    Ok(result) => stop_status(&agent, result, cancelled),
                     Err(_) if cancelled => (DoneStatus::Interrupted, None),
-                    Err(error) => (DoneStatus::Errored, Some(sign_in_message(agent, error))),
+                    Err(error) => (DoneStatus::Errored, Some(sign_in_message(&agent, error))),
                 };
                 if let Some(usage) = result.as_ref().ok().and_then(usage_event)
                     && !send(&event_tx, usage).await
@@ -1278,7 +1450,7 @@ async fn run_session(session: Session) {
 
             changed = permission_changes.changed(), if permission_open => match changed {
                 Ok(()) => {
-                    permission = permission_changes.borrow_and_update().for_harness(agent.id);
+                    permission = agent.resolved_permission(*permission_changes.borrow_and_update());
                     if let Some(mode) = agent.mode(permission)
                         && config.current(MODE) != Some(mode)
                         && config.offers(MODE, mode)
@@ -1286,10 +1458,10 @@ async fn run_session(session: Session) {
                     {
                         config.assume(MODE, mode);
                         let change = client.request_now(method, params);
-                        let agent = agent.name;
+                        let agent = agent.name.clone();
                         tokio::spawn(async move {
                             if let Err(error) = change.await {
-                                tracing::warn!(target: "agent_harness::acp", agent, "changing the mode failed: {error}");
+                                tracing::warn!(target: "agent_harness::acp", agent = agent.as_str(), "changing the mode failed: {error}");
                             }
                         });
                     }
@@ -1327,9 +1499,9 @@ async fn run_session(session: Session) {
                     .await
                     .is_err()
             {
-                tracing::debug!(target: "agent_harness::acp", agent = agent.name, "stderr still open after exit");
+                tracing::debug!(target: "agent_harness::acp", agent = agent.name.as_str(), "stderr still open after exit");
             }
-            error = Some(crate::crash_message(agent.name, exit, &stderr_tail));
+            error = Some(crate::crash_message(&agent.name, exit, &stderr_tail));
         }
         send_final(
             &event_tx,
@@ -1390,9 +1562,9 @@ fn permission_choices(params: &Value) -> PermissionChoices {
     }
 }
 
-fn permission_question(agent: &AcpAgent, params: &Value) -> UserInputQuestion {
+fn permission_question(agent: &AcpAgentConfig, params: &Value) -> UserInputQuestion {
     let tool = params.get("toolCall").unwrap_or(&Value::Null);
-    let agent = agent.name;
+    let agent = agent.name.as_str();
     let question = match normalize::tool_call(tool) {
         crate::ToolCall::Exec { command } if !command.is_empty() => t!(
             "{agent} wants to run `{command}`. Allow it?",
@@ -1438,7 +1610,7 @@ fn selected(option_id: &str) -> Value {
 
 /// Every request needs a reply, or the turn waits on it forever.
 fn answer_permission(
-    agent: &AcpAgent,
+    agent: &AcpAgentConfig,
     client: &RpcClient,
     id: Value,
     params: &Value,
@@ -1482,10 +1654,13 @@ fn answer_permission(
 mod tests {
     use super::*;
 
-    const AGENT: &AcpAgent = &crate::antigravity::ANTIGRAVITY;
+    fn test_agent() -> AcpAgentConfig {
+        AcpAgentConfig::from_static(&crate::antigravity::ANTIGRAVITY)
+    }
 
     #[test]
     fn permission_questions_are_allow_or_deny_mapped_to_the_agents_options() {
+        let agent = test_agent();
         let params = json!({
             "toolCall": {
                 "toolCallId": "c", "name": "run_command", "kind": "execute",
@@ -1497,7 +1672,7 @@ mod tests {
                 { "optionId": "deny", "name": "Deny", "kind": "reject_once" },
             ],
         });
-        let question = permission_question(AGENT, &params);
+        let question = permission_question(&agent, &params);
         assert_eq!(question.options, ["Allow", "Deny"]);
         assert_eq!(question.header, crate::claude::PERMISSION_HEADER);
         assert!(question.question.starts_with("Antigravity "));
@@ -1518,8 +1693,9 @@ mod tests {
 
     #[test]
     fn stop_reasons_map_to_done_statuses() {
+        let agent = test_agent();
         let status = |reason: &str, interrupted| {
-            stop_status(AGENT, &json!({ "stopReason": reason }), interrupted).0
+            stop_status(&agent, &json!({ "stopReason": reason }), interrupted).0
         };
         assert_eq!(status("end_turn", false), DoneStatus::Completed);
         assert_eq!(status("cancelled", false), DoneStatus::Interrupted);
@@ -1612,12 +1788,13 @@ mod tests {
 
     #[test]
     fn sign_in_errors_use_the_agents_hint() {
+        let agent = test_agent();
         let error = signed_out(
-            AGENT,
+            &agent,
             HarnessError::Protocol("session/new: Authentication required (code -32000)".into()),
         );
         assert!(error.to_string().contains("agy"));
-        let other = signed_out(AGENT, HarnessError::Protocol("session/new: busy".into()));
+        let other = signed_out(&agent, HarnessError::Protocol("session/new: busy".into()));
         assert_eq!(
             other.to_string(),
             HarnessError::Protocol("session/new: busy".into()).to_string()
