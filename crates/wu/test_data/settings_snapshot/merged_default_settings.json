@@ -334,70 +334,6 @@
   "minimum_split_diff_width": 100.0,
   "ssh_connections": [],
   "read_ssh_config": true,
-  "agent_chat": {
-    "enabled": true,
-    "dock": "left",
-    "chat_panel_dock": "right",
-    "send_with": "enter",
-    "compact_transcript": false,
-    "model_picker": "full",
-    "dictation": true,
-    "sound_when_done": true,
-    "sound_when_needs_input": true,
-    "sound_on_error": true,
-    "notifications": false,
-    "notify_only_in_background": true,
-    "auto_compact": false,
-    "auto_compact_limit": 200000,
-    "default_effort": "last_used",
-    "default_permission": {
-      "claude_code": "auto",
-      "codex": "auto",
-      "opencode": "auto",
-      "antigravity": "auto"
-    },
-    "agents": {
-      "claude_code": true,
-      "codex": true,
-      "opencode": true,
-      "antigravity": true
-    },
-    "while_working": "queue",
-    "confirm_quit_while_working": true,
-    "prevent_idle_sleep": true,
-    "claude_in_chrome": true,
-    "commit_message": {}
-  },
-  "file_finder": {
-    "file_icons": true,
-    "modal_max_width": "small",
-    "skip_focus_for_active_in_search": true,
-    "include_ignored": "smart",
-    "prefill_query_from_selection": true
-  },
-  "call_hierarchy": {
-    "modal_max_width": "medium"
-  },
-  "git_panel": {
-    "button": true,
-    "dock": "left",
-    "default_width": 360.0,
-    "status_style": "icon",
-    "file_icons": false,
-    "folder_indicator": "icon",
-    "scrollbar": {},
-    "fallback_branch_name": "main",
-    "sort_by": "path",
-    "group_by": "status",
-    "collapse_untracked_diff": false,
-    "tree_view": false,
-    "diff_stats": true,
-    "show_count_badge": true,
-    "starts_open": false,
-    "commit_title_max_length": 0,
-    "entry_primary_click_action": "project_diff",
-    "history_style": "detailed"
-  },
   "tabs": {
     "git_status": false,
     "close_position": "right",
@@ -435,15 +371,6 @@
   },
   "auto_update": true,
   "base_keymap": "Zed",
-  "debugger": {
-    "stepping_granularity": "line",
-    "save_breakpoints": true,
-    "button": true,
-    "timeout": 2000,
-    "log_dap_communications": true,
-    "format_dap_log_messages": true,
-    "dock": "left"
-  },
   "diagnostics": {
     "button": true,
     "include_warnings": true,
@@ -657,5 +584,78 @@
     "performance_profiler": {
       "enabled": false
     }
+  },
+  "agent_chat": {
+    "enabled": true,
+    "dock": "left",
+    "chat_panel_dock": "right",
+    "send_with": "enter",
+    "compact_transcript": false,
+    "model_picker": "full",
+    "dictation": true,
+    "sound_when_done": true,
+    "sound_when_needs_input": true,
+    "sound_on_error": true,
+    "notifications": false,
+    "notify_only_in_background": true,
+    "auto_compact": false,
+    "auto_compact_limit": 200000,
+    "default_effort": "last_used",
+    "default_permission": {
+      "claude_code": "auto",
+      "codex": "auto",
+      "opencode": "auto",
+      "antigravity": "auto"
+    },
+    "agents": {
+      "claude_code": true,
+      "codex": true,
+      "opencode": true,
+      "antigravity": true
+    },
+    "while_working": "queue",
+    "confirm_quit_while_working": true,
+    "prevent_idle_sleep": true,
+    "claude_in_chrome": true,
+    "commit_message": {}
+  },
+  "call_hierarchy": {
+    "modal_max_width": "medium"
+  },
+  "debugger": {
+    "stepping_granularity": "line",
+    "save_breakpoints": true,
+    "button": true,
+    "timeout": 2000,
+    "log_dap_communications": true,
+    "format_dap_log_messages": true,
+    "dock": "left"
+  },
+  "file_finder": {
+    "file_icons": true,
+    "modal_max_width": "small",
+    "skip_focus_for_active_in_search": true,
+    "include_ignored": "smart",
+    "prefill_query_from_selection": true
+  },
+  "git_panel": {
+    "button": true,
+    "dock": "left",
+    "default_width": 360.0,
+    "status_style": "icon",
+    "file_icons": false,
+    "folder_indicator": "icon",
+    "scrollbar": {},
+    "fallback_branch_name": "main",
+    "sort_by": "path",
+    "group_by": "status",
+    "collapse_untracked_diff": false,
+    "tree_view": false,
+    "diff_stats": true,
+    "show_count_badge": true,
+    "starts_open": false,
+    "commit_title_max_length": 0,
+    "entry_primary_click_action": "project_diff",
+    "history_style": "detailed"
   }
 }

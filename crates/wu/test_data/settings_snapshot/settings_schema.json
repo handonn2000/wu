@@ -1598,48 +1598,6 @@
       ],
       "description": "Whether to build dev container images with BuildKit.\n\nWhen unset, Wu auto-detects BuildKit by probing for the `buildx` CLI\nplugin. Set to `false` to force the classic Docker builder, which is\nrequired for Docker-compatible engines that lack an integrated BuildKit\n(e.g. Apple Container via a Docker-API bridge), where BuildKit builds\ncannot resolve locally-built images.\n\nDefault: null (auto-detect)"
     },
-    "agent_chat": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/AgentChatSettingsContent"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Settings for agent chats."
-    },
-    "file_finder": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/FileFinderSettingsContent"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Settings related to the file finder."
-    },
-    "call_hierarchy": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/CallHierarchySettingsContent"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "git_panel": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/GitPanelSettingsContent"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "tabs": {
       "anyOf": [
         {
@@ -1707,16 +1665,6 @@
         }
       ],
       "description": "This base keymap settings adjusts the default keybindings in Wu to be similar\nto other common code editors. By default, Wu's keymap closely follows VSCode's\nkeymap, with minor adjustments, this corresponds to the \"VSCode\" setting.\n\nDefault: VSCode"
-    },
-    "debugger": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/DebuggerSettingsContent"
-        },
-        {
-          "type": "null"
-        }
-      ]
     },
     "diagnostics": {
       "anyOf": [
@@ -1916,6 +1864,69 @@
         }
       ],
       "description": "Settings for developer-oriented instrumentation tools (profilers,\ntracers, etc.) that can be toggled at runtime."
+    },
+    "agent_chat": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentChatSettingsContent"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Settings for agent chats."
+    },
+    "call_hierarchy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CallHierarchySettingsContent"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "debugger": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DebuggerSettingsContent"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "file_finder": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FileFinderSettingsContent"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Settings related to the file finder."
+    },
+    "git_panel": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GitPanelSettingsContent"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "native_agent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NativeAgentSettingsContent"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Settings for the native agent."
     },
     "dev": {
       "anyOf": [
@@ -7179,791 +7190,6 @@
       ],
       "additionalProperties": false
     },
-    "AgentChatSettingsContent": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Show agent chats in Wu. When off, the agent panel, its commands and all agent work are\nhidden, and running agents stop.\n\nDefault: true"
-        },
-        "dock": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DockSide"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Which side of the window the agent panel docks to.\n\nDefault: left"
-        },
-        "chat_panel_dock": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DockSide"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Which side of the window a chat docks to when you move it out of its tab.\n\nDefault: right"
-        },
-        "send_with": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatSendKey"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Which key sends a message from the chat box.\n\nDefault: \"enter\""
-        },
-        "compact_transcript": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Fold each turn's thinking, tool calls and narration into one line, leaving only the reply.\n\nDefault: false"
-        },
-        "model_picker": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatModelPickerLayout"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The layout of the model and effort picker.\n\nDefault: \"full\""
-        },
-        "dictation": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Show a microphone button in the chat box for on-device dictation.\n\nDefault: true"
-        },
-        "sound_when_done": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Play a sound when an agent finishes.\n\nDefault: true"
-        },
-        "sound_when_needs_input": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Play a sound when an agent needs your input.\n\nDefault: true"
-        },
-        "sound_on_error": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Play a sound when an agent fails.\n\nDefault: true"
-        },
-        "notifications": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Show a desktop notification when an agent finishes, needs input or fails.\n\nDefault: false"
-        },
-        "notify_only_in_background": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Only notify when Wu is not the active app.\n\nDefault: true"
-        },
-        "auto_compact": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Compact Claude Code and Codex chats once their context reaches `auto_compact_limit`.\nWhen off, each agent compacts on its own when the context is nearly full.\n\nDefault: false"
-        },
-        "auto_compact_limit": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ContextTokens"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The context size, in tokens, at which to compact. Between 100K and 1M.\n\nDefault: 200000"
-        },
-        "default_effort": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatDefaultEffort"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The effort new chats start with. \"last_used\" keeps the effort of your last chat with that\nagent. A model that doesn't offer the effort uses its own default.\n\nDefault: \"last_used\""
-        },
-        "default_permission": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatDefaultPermissionContent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The permission mode new chats start with, for each agent."
-        },
-        "agents": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatAgentsContent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Which agents appear in the new chat menu and in Continue Saved Chat."
-        },
-        "while_working": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatWhileWorking"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What a message sent while the agent is working does.\n\nDefault: \"queue\""
-        },
-        "confirm_quit_while_working": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Ask before quitting or restarting Wu while an agent is working, since that stops it.\n\nDefault: true"
-        },
-        "prevent_idle_sleep": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Keep the computer from going to sleep while an agent is working.\n\nDefault: true"
-        },
-        "claude_in_chrome": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Let Claude Code chats use your Chrome browser through the Claude in Chrome extension.\n\nDefault: true"
-        },
-        "commit_message": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatCommitMessageContent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How the Git panel writes commit messages."
-        }
-      },
-      "description": "Settings for agent chats.",
-      "additionalProperties": false
-    },
-    "DockSide": {
-      "type": "string",
-      "enum": [
-        "left",
-        "right"
-      ]
-    },
-    "AgentChatSendKey": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "enter",
-          "description": "Enter sends; Shift-Enter adds a line."
-        },
-        {
-          "type": "string",
-          "const": "modifier_enter",
-          "description": "Cmd-Enter (Ctrl-Enter on Linux and Windows) sends; Enter adds a line."
-        }
-      ]
-    },
-    "AgentChatModelPickerLayout": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "full",
-          "description": "A model list with an effort row and options below it."
-        },
-        {
-          "type": "string",
-          "const": "compact",
-          "description": "An effort slider above a short model list."
-        }
-      ]
-    },
-    "ContextTokens": {
-      "type": "integer",
-      "format": "uint64",
-      "minimum": 100000,
-      "maximum": 1000000
-    },
-    "AgentChatDefaultEffort": {
-      "type": "string",
-      "enum": [
-        "last_used",
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ]
-    },
-    "AgentChatDefaultPermissionContent": {
-      "type": "object",
-      "properties": {
-        "claude_code": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ClaudeCodePermissionDefault"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default: \"auto\""
-        },
-        "codex": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CodexPermissionDefault"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default: \"auto\""
-        },
-        "opencode": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/OpencodePermissionDefault"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default: \"auto\""
-        },
-        "antigravity": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AntigravityPermissionDefault"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default: \"auto\""
-        }
-      },
-      "additionalProperties": false
-    },
-    "ClaudeCodePermissionDefault": {
-      "type": "string",
-      "enum": [
-        "ask",
-        "accept_edits",
-        "auto",
-        "dont_ask",
-        "bypass"
-      ]
-    },
-    "CodexPermissionDefault": {
-      "type": "string",
-      "enum": [
-        "read_only",
-        "auto",
-        "approve_for_me",
-        "full_access"
-      ]
-    },
-    "OpencodePermissionDefault": {
-      "type": "string",
-      "enum": [
-        "ask",
-        "accept_edits",
-        "auto",
-        "full_access"
-      ]
-    },
-    "AntigravityPermissionDefault": {
-      "type": "string",
-      "enum": [
-        "ask",
-        "accept_edits",
-        "auto",
-        "full_access"
-      ]
-    },
-    "AgentChatAgentsContent": {
-      "type": "object",
-      "properties": {
-        "claude_code": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Default: true"
-        },
-        "codex": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Default: true"
-        },
-        "opencode": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Default: true"
-        },
-        "antigravity": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Default: true"
-        }
-      },
-      "additionalProperties": false
-    },
-    "AgentChatWhileWorking": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "queue",
-          "description": "The message waits in the queue and is sent when the agent finishes."
-        },
-        {
-          "type": "string",
-          "const": "steer",
-          "description": "The message is sent right away, so the agent sees it mid-task."
-        }
-      ]
-    },
-    "AgentChatCommitMessageContent": {
-      "type": "object",
-      "properties": {
-        "agent": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatAgent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The agent that writes commit messages. When unset, the first installed agent."
-        },
-        "model": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The model the agent uses. When unset, a small, fast model."
-        },
-        "instructions": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Extra instructions for commit messages, such as the language or style to use."
-        }
-      },
-      "additionalProperties": false
-    },
-    "AgentChatAgent": {
-      "type": "string",
-      "enum": [
-        "automatic",
-        "claude_code",
-        "codex",
-        "opencode",
-        "antigravity"
-      ]
-    },
-    "FileFinderSettingsContent": {
-      "type": "object",
-      "properties": {
-        "file_icons": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to show file icons in the file finder.\n\nDefault: true"
-        },
-        "modal_max_width": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ModalWidthContent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Determines how much space the file finder can take up in relation to the available window width.\n\nDefault: small"
-        },
-        "skip_focus_for_active_in_search": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Determines whether the file finder should skip focus for the active file in search results.\n\nDefault: true"
-        },
-        "include_ignored": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/IncludeIgnoredContent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Whether to use gitignored files when searching.\nOnly the file Wu had indexed will be used, not necessary all the gitignored files.\n\nDefault: Smart"
-        },
-        "prefill_query_from_selection": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to pre-fill the file finder's query with the text selected in the\nfocused item (e.g. an editor or a terminal) when it is opened.\n\nDefault: true"
-        }
-      },
-      "additionalProperties": false
-    },
-    "ModalWidthContent": {
-      "type": "string",
-      "enum": [
-        "small",
-        "medium",
-        "large",
-        "xlarge",
-        "full"
-      ]
-    },
-    "IncludeIgnoredContent": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "all",
-          "description": "Use all gitignored files"
-        },
-        {
-          "type": "string",
-          "const": "indexed",
-          "description": "Use only the files Wu had indexed"
-        },
-        {
-          "type": "string",
-          "const": "smart",
-          "description": "Be smart and search for ignored when called from a gitignored worktree"
-        }
-      ]
-    },
-    "CallHierarchySettingsContent": {
-      "type": "object",
-      "properties": {
-        "modal_max_width": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ModalWidthContent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Determines how much space the call hierarchy picker can take up in relation to the available window width.\n\nDefault: medium"
-        }
-      },
-      "additionalProperties": false
-    },
-    "GitPanelSettingsContent": {
-      "type": "object",
-      "properties": {
-        "button": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to show the panel button in the status bar.\n\nDefault: true"
-        },
-        "dock": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DockPosition"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Where to dock the panel.\n\nDefault: right (Agentic layout), left (Classic layout)"
-        },
-        "default_width": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PixelSetting"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default width of the panel in pixels.\n\nDefault: 360"
-        },
-        "status_style": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/StatusStyle"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How entry statuses are displayed.\n\nDefault: icon"
-        },
-        "file_icons": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to show file icons in the git panel.\n\nDefault: false"
-        },
-        "folder_indicator": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FolderIndicator"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What to show for directories in the git panel.\n\nDefault: icon"
-        },
-        "scrollbar": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ScrollbarSettings"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How and when the scrollbar should be displayed.\n\nDefault: inherits editor scrollbar settings"
-        },
-        "fallback_branch_name": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "What the default branch name should be when\n`init.defaultBranch` is not set in git\n\nDefault: main"
-        },
-        "sort_by": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GitPanelSortBy"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How to sort entries in the git panel.\n\nDefault: path"
-        },
-        "group_by": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GitPanelGroupBy"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How to group entries in the git panel.\n\nDefault: status"
-        },
-        "collapse_untracked_diff": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to collapse untracked files in the diff panel.\n\nDefault: false"
-        },
-        "tree_view": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to show entries with tree or flat view in the panel\n\nDefault: false"
-        },
-        "diff_stats": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to show the addition/deletion change count next to each file in the Git panel.\n\nDefault: true"
-        },
-        "show_count_badge": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to show a badge on the git panel icon with the count of uncommitted changes.\n\nDefault: true"
-        },
-        "starts_open": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether the git panel should open on startup.\n\nDefault: false"
-        },
-        "commit_title_max_length": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0,
-          "description": "Maximum length of the commit message title before a warning is shown.\nSet to 0 to disable.\n\nDefault: 0"
-        },
-        "entry_primary_click_action": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GitPanelClickBehavior"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default action when clicking a changed file in the Git panel.\n\nDefault: project_diff"
-        },
-        "history_style": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GitPanelHistoryStyle"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How commits are shown in the Git panel's History tab.\n\nDefault: detailed"
-        }
-      },
-      "additionalProperties": false
-    },
-    "StatusStyle": {
-      "type": "string",
-      "enum": [
-        "icon",
-        "label_color"
-      ]
-    },
-    "FolderIndicator": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "icon",
-          "description": "Show a folder icon."
-        },
-        {
-          "type": "string",
-          "const": "chevron",
-          "description": "Show a disclosure chevron."
-        },
-        {
-          "type": "string",
-          "const": "both",
-          "description": "Show a disclosure chevron followed by a folder icon."
-        }
-      ]
-    },
-    "ScrollbarSettings": {
-      "type": "object",
-      "properties": {
-        "show": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ShowScrollbar"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
-    "GitPanelSortBy": {
-      "type": "string",
-      "enum": [
-        "path",
-        "name"
-      ]
-    },
-    "GitPanelGroupBy": {
-      "type": "string",
-      "enum": [
-        "none",
-        "status",
-        "staging"
-      ]
-    },
-    "GitPanelClickBehavior": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "project_diff",
-          "description": "Open the project diff, showing all changed files."
-        },
-        {
-          "type": "string",
-          "const": "file_diff",
-          "description": "Open a single-file diff view."
-        },
-        {
-          "type": "string",
-          "const": "view_file",
-          "description": "Open the file in the editor without a diff view."
-        }
-      ]
-    },
-    "GitPanelHistoryStyle": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "detailed",
-          "description": "Two lines per commit, with the author's avatar, the date and the SHA."
-        },
-        {
-          "type": "string",
-          "const": "graph",
-          "description": "One line per commit, with a branch graph."
-        }
-      ]
-    },
     "ItemSettingsContent": {
       "type": "object",
       "properties": {
@@ -8269,91 +7495,6 @@
         "None"
       ],
       "description": "Base key bindings scheme. Base keymaps can be overridden with user keymaps.\n\nDefault: Wu"
-    },
-    "DebuggerSettingsContent": {
-      "type": "object",
-      "properties": {
-        "stepping_granularity": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SteppingGranularity"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Determines the stepping granularity.\n\nDefault: line"
-        },
-        "save_breakpoints": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether the breakpoints should be reused across Wu sessions.\n\nDefault: true"
-        },
-        "button": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to show the debug button in the status bar.\n\nDefault: true"
-        },
-        "timeout": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0,
-          "description": "Time in milliseconds until timeout error when connecting to a TCP debug adapter\n\nDefault: 2000ms"
-        },
-        "log_dap_communications": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to log messages between active debug adapters and Wu\n\nDefault: true"
-        },
-        "format_dap_log_messages": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether to format dap messages in when adding them to debug adapter logger\n\nDefault: true"
-        },
-        "dock": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DockPosition"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The dock position of the debug panel\n\nDefault: Left"
-        }
-      },
-      "additionalProperties": false
-    },
-    "SteppingGranularity": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "statement",
-          "description": "The step should allow the program to run until the current statement has finished executing.\nThe meaning of a statement is determined by the adapter and it may be considered equivalent to a line.\nFor example 'for(int i = 0; i < 10; i++)' could be considered to have 3 statements 'int i = 0', 'i < 10', and 'i++'."
-        },
-        {
-          "type": "string",
-          "const": "line",
-          "description": "The step should allow the program to run until the current source line has executed."
-        },
-        {
-          "type": "string",
-          "const": "instruction",
-          "description": "The step should allow one instruction to execute (e.g. one x86 instruction)."
-        }
-      ],
-      "description": "The granularity of one 'step' in the stepping requests `next`, `stepIn`, `stepOut`, and `stepBack`."
     },
     "DiagnosticsSettingsContent": {
       "type": "object",
@@ -9254,6 +8395,32 @@
         }
       },
       "additionalProperties": false
+    },
+    "DockSide": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
+    "FolderIndicator": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "icon",
+          "description": "Show a folder icon."
+        },
+        {
+          "type": "string",
+          "const": "chevron",
+          "description": "Show a disclosure chevron."
+        },
+        {
+          "type": "string",
+          "const": "both",
+          "description": "Show a disclosure chevron followed by a folder icon."
+        }
+      ]
     },
     "IndentGuidesSettingsContent": {
       "type": "object",
@@ -10337,6 +9504,899 @@
       },
       "description": "Configuration for the performance profiler which collects timing data\nfor foreground and background executor tasks.",
       "additionalProperties": false
+    },
+    "AgentChatSettingsContent": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Show agent chats in Wu. When off, the agent panel, its commands and all agent work are\nhidden, and running agents stop.\n\nDefault: true"
+        },
+        "dock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DockSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which side of the window the agent panel docks to.\n\nDefault: left"
+        },
+        "chat_panel_dock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DockSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which side of the window a chat docks to when you move it out of its tab.\n\nDefault: right"
+        },
+        "send_with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentChatSendKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which key sends a message from the chat box.\n\nDefault: \"enter\""
+        },
+        "compact_transcript": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Fold each turn's thinking, tool calls and narration into one line, leaving only the reply.\n\nDefault: false"
+        },
+        "model_picker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentChatModelPickerLayout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The layout of the model and effort picker.\n\nDefault: \"full\""
+        },
+        "dictation": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Show a microphone button in the chat box for on-device dictation.\n\nDefault: true"
+        },
+        "sound_when_done": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Play a sound when an agent finishes.\n\nDefault: true"
+        },
+        "sound_when_needs_input": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Play a sound when an agent needs your input.\n\nDefault: true"
+        },
+        "sound_on_error": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Play a sound when an agent fails.\n\nDefault: true"
+        },
+        "notifications": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Show a desktop notification when an agent finishes, needs input or fails.\n\nDefault: false"
+        },
+        "notify_only_in_background": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Only notify when Wu is not the active app.\n\nDefault: true"
+        },
+        "auto_compact": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Compact Claude Code and Codex chats once their context reaches `auto_compact_limit`.\nWhen off, each agent compacts on its own when the context is nearly full.\n\nDefault: false"
+        },
+        "auto_compact_limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContextTokens"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The context size, in tokens, at which to compact. Between 100K and 1M.\n\nDefault: 200000"
+        },
+        "default_effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentChatDefaultEffort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The effort new chats start with. \"last_used\" keeps the effort of your last chat with that\nagent. A model that doesn't offer the effort uses its own default.\n\nDefault: \"last_used\""
+        },
+        "default_permission": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentChatDefaultPermissionContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode new chats start with, for each agent."
+        },
+        "agents": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentChatAgentsContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which agents appear in the new chat menu and in Continue Saved Chat."
+        },
+        "while_working": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentChatWhileWorking"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a message sent while the agent is working does.\n\nDefault: \"queue\""
+        },
+        "confirm_quit_while_working": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Ask before quitting or restarting Wu while an agent is working, since that stops it.\n\nDefault: true"
+        },
+        "prevent_idle_sleep": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Keep the computer from going to sleep while an agent is working.\n\nDefault: true"
+        },
+        "claude_in_chrome": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Let Claude Code chats use your Chrome browser through the Claude in Chrome extension.\n\nDefault: true"
+        },
+        "commit_message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentChatCommitMessageContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the Git panel writes commit messages."
+        }
+      },
+      "description": "Settings for agent chats.",
+      "additionalProperties": false
+    },
+    "AgentChatSendKey": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "enter",
+          "description": "Enter sends; Shift-Enter adds a line."
+        },
+        {
+          "type": "string",
+          "const": "modifier_enter",
+          "description": "Cmd-Enter (Ctrl-Enter on Linux and Windows) sends; Enter adds a line."
+        }
+      ]
+    },
+    "AgentChatModelPickerLayout": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "full",
+          "description": "A model list with an effort row and options below it."
+        },
+        {
+          "type": "string",
+          "const": "compact",
+          "description": "An effort slider above a short model list."
+        }
+      ]
+    },
+    "ContextTokens": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 100000,
+      "maximum": 1000000
+    },
+    "AgentChatDefaultEffort": {
+      "type": "string",
+      "enum": [
+        "last_used",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "AgentChatDefaultPermissionContent": {
+      "type": "object",
+      "properties": {
+        "claude_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClaudeCodePermissionDefault"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default: \"auto\""
+        },
+        "codex": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodexPermissionDefault"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default: \"auto\""
+        },
+        "opencode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpencodePermissionDefault"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default: \"auto\""
+        },
+        "antigravity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AntigravityPermissionDefault"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default: \"auto\""
+        }
+      },
+      "additionalProperties": false
+    },
+    "ClaudeCodePermissionDefault": {
+      "type": "string",
+      "enum": [
+        "ask",
+        "accept_edits",
+        "auto",
+        "dont_ask",
+        "bypass"
+      ]
+    },
+    "CodexPermissionDefault": {
+      "type": "string",
+      "enum": [
+        "read_only",
+        "auto",
+        "approve_for_me",
+        "full_access"
+      ]
+    },
+    "OpencodePermissionDefault": {
+      "type": "string",
+      "enum": [
+        "ask",
+        "accept_edits",
+        "auto",
+        "full_access"
+      ]
+    },
+    "AntigravityPermissionDefault": {
+      "type": "string",
+      "enum": [
+        "ask",
+        "accept_edits",
+        "auto",
+        "full_access"
+      ]
+    },
+    "AgentChatAgentsContent": {
+      "type": "object",
+      "properties": {
+        "claude_code": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Default: true"
+        },
+        "codex": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Default: true"
+        },
+        "opencode": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Default: true"
+        },
+        "antigravity": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Default: true"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AgentChatWhileWorking": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "queue",
+          "description": "The message waits in the queue and is sent when the agent finishes."
+        },
+        {
+          "type": "string",
+          "const": "steer",
+          "description": "The message is sent right away, so the agent sees it mid-task."
+        }
+      ]
+    },
+    "AgentChatCommitMessageContent": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentChatAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent that writes commit messages. When unset, the first installed agent."
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The model the agent uses. When unset, a small, fast model."
+        },
+        "instructions": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Extra instructions for commit messages, such as the language or style to use."
+        }
+      },
+      "additionalProperties": false
+    },
+    "AgentChatAgent": {
+      "type": "string",
+      "enum": [
+        "automatic",
+        "claude_code",
+        "codex",
+        "opencode",
+        "antigravity"
+      ]
+    },
+    "CallHierarchySettingsContent": {
+      "type": "object",
+      "properties": {
+        "modal_max_width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModalWidthContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Determines how much space the call hierarchy picker can take up in relation to the available window width.\n\nDefault: medium"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ModalWidthContent": {
+      "type": "string",
+      "enum": [
+        "small",
+        "medium",
+        "large",
+        "xlarge",
+        "full"
+      ]
+    },
+    "DebuggerSettingsContent": {
+      "type": "object",
+      "properties": {
+        "stepping_granularity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SteppingGranularity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Determines the stepping granularity.\n\nDefault: line"
+        },
+        "save_breakpoints": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the breakpoints should be reused across Wu sessions.\n\nDefault: true"
+        },
+        "button": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to show the debug button in the status bar.\n\nDefault: true"
+        },
+        "timeout": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Time in milliseconds until timeout error when connecting to a TCP debug adapter\n\nDefault: 2000ms"
+        },
+        "log_dap_communications": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to log messages between active debug adapters and Wu\n\nDefault: true"
+        },
+        "format_dap_log_messages": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to format dap messages in when adding them to debug adapter logger\n\nDefault: true"
+        },
+        "dock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DockPosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The dock position of the debug panel\n\nDefault: Left"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SteppingGranularity": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "statement",
+          "description": "The step should allow the program to run until the current statement has finished executing.\nThe meaning of a statement is determined by the adapter and it may be considered equivalent to a line.\nFor example 'for(int i = 0; i < 10; i++)' could be considered to have 3 statements 'int i = 0', 'i < 10', and 'i++'."
+        },
+        {
+          "type": "string",
+          "const": "line",
+          "description": "The step should allow the program to run until the current source line has executed."
+        },
+        {
+          "type": "string",
+          "const": "instruction",
+          "description": "The step should allow one instruction to execute (e.g. one x86 instruction)."
+        }
+      ],
+      "description": "The granularity of one 'step' in the stepping requests `next`, `stepIn`, `stepOut`, and `stepBack`."
+    },
+    "FileFinderSettingsContent": {
+      "type": "object",
+      "properties": {
+        "file_icons": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to show file icons in the file finder.\n\nDefault: true"
+        },
+        "modal_max_width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModalWidthContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Determines how much space the file finder can take up in relation to the available window width.\n\nDefault: small"
+        },
+        "skip_focus_for_active_in_search": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Determines whether the file finder should skip focus for the active file in search results.\n\nDefault: true"
+        },
+        "include_ignored": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IncludeIgnoredContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether to use gitignored files when searching.\nOnly the file Wu had indexed will be used, not necessary all the gitignored files.\n\nDefault: Smart"
+        },
+        "prefill_query_from_selection": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to pre-fill the file finder's query with the text selected in the\nfocused item (e.g. an editor or a terminal) when it is opened.\n\nDefault: true"
+        }
+      },
+      "additionalProperties": false
+    },
+    "IncludeIgnoredContent": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "all",
+          "description": "Use all gitignored files"
+        },
+        {
+          "type": "string",
+          "const": "indexed",
+          "description": "Use only the files Wu had indexed"
+        },
+        {
+          "type": "string",
+          "const": "smart",
+          "description": "Be smart and search for ignored when called from a gitignored worktree"
+        }
+      ]
+    },
+    "GitPanelSettingsContent": {
+      "type": "object",
+      "properties": {
+        "button": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to show the panel button in the status bar.\n\nDefault: true"
+        },
+        "dock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DockPosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where to dock the panel.\n\nDefault: right (Agentic layout), left (Classic layout)"
+        },
+        "default_width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PixelSetting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default width of the panel in pixels.\n\nDefault: 360"
+        },
+        "status_style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StatusStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How entry statuses are displayed.\n\nDefault: icon"
+        },
+        "file_icons": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to show file icons in the git panel.\n\nDefault: false"
+        },
+        "folder_indicator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FolderIndicator"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What to show for directories in the git panel.\n\nDefault: icon"
+        },
+        "scrollbar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScrollbarSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How and when the scrollbar should be displayed.\n\nDefault: inherits editor scrollbar settings"
+        },
+        "fallback_branch_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the default branch name should be when\n`init.defaultBranch` is not set in git\n\nDefault: main"
+        },
+        "sort_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitPanelSortBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How to sort entries in the git panel.\n\nDefault: path"
+        },
+        "group_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitPanelGroupBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How to group entries in the git panel.\n\nDefault: status"
+        },
+        "collapse_untracked_diff": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to collapse untracked files in the diff panel.\n\nDefault: false"
+        },
+        "tree_view": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to show entries with tree or flat view in the panel\n\nDefault: false"
+        },
+        "diff_stats": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to show the addition/deletion change count next to each file in the Git panel.\n\nDefault: true"
+        },
+        "show_count_badge": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether to show a badge on the git panel icon with the count of uncommitted changes.\n\nDefault: true"
+        },
+        "starts_open": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the git panel should open on startup.\n\nDefault: false"
+        },
+        "commit_title_max_length": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "description": "Maximum length of the commit message title before a warning is shown.\nSet to 0 to disable.\n\nDefault: 0"
+        },
+        "entry_primary_click_action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitPanelClickBehavior"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default action when clicking a changed file in the Git panel.\n\nDefault: project_diff"
+        },
+        "history_style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitPanelHistoryStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How commits are shown in the Git panel's History tab.\n\nDefault: detailed"
+        }
+      },
+      "additionalProperties": false
+    },
+    "StatusStyle": {
+      "type": "string",
+      "enum": [
+        "icon",
+        "label_color"
+      ]
+    },
+    "ScrollbarSettings": {
+      "type": "object",
+      "properties": {
+        "show": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShowScrollbar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "GitPanelSortBy": {
+      "type": "string",
+      "enum": [
+        "path",
+        "name"
+      ]
+    },
+    "GitPanelGroupBy": {
+      "type": "string",
+      "enum": [
+        "none",
+        "status",
+        "staging"
+      ]
+    },
+    "GitPanelClickBehavior": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "project_diff",
+          "description": "Open the project diff, showing all changed files."
+        },
+        {
+          "type": "string",
+          "const": "file_diff",
+          "description": "Open a single-file diff view."
+        },
+        {
+          "type": "string",
+          "const": "view_file",
+          "description": "Open the file in the editor without a diff view."
+        }
+      ]
+    },
+    "GitPanelHistoryStyle": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "detailed",
+          "description": "Two lines per commit, with the author's avatar, the date and the SHA."
+        },
+        {
+          "type": "string",
+          "const": "graph",
+          "description": "One line per commit, with a branch graph."
+        }
+      ]
+    },
+    "NativeAgentSettingsContent": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeAgentProvider"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The model provider the native agent uses. Its API key is read from the provider's\nenvironment variable, `WU_NATIVE_DEEPSEEK_API_KEY` for DeepSeek, and the agent is\nonly available while that variable is set.\n\nDefault: \"deepseek\""
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The model the native agent uses.\n\nDefault: the `WU_NATIVE_DEEPSEEK_MODEL` environment variable, or \"deepseek-flash\""
+        },
+        "tool_loop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeAgentToolLoop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the native agent calls tools: \"react\" calls them one step at a time, and\n\"programmatic\" lets the model write a script that calls several of them.\n\nDefault: the `WU_NATIVE_DEEPSEEK_LOOP` environment variable, or \"react\""
+        }
+      },
+      "description": "Settings for the native agent, which runs its own loop against a model provider's API.",
+      "additionalProperties": false
+    },
+    "NativeAgentProvider": {
+      "type": "string",
+      "enum": [
+        "deepseek"
+      ]
+    },
+    "NativeAgentToolLoop": {
+      "type": "string",
+      "enum": [
+        "react",
+        "programmatic"
+      ]
     },
     "SettingsContent": {
       "type": "object",
@@ -11938,48 +11998,6 @@
           ],
           "description": "Whether to build dev container images with BuildKit.\n\nWhen unset, Wu auto-detects BuildKit by probing for the `buildx` CLI\nplugin. Set to `false` to force the classic Docker builder, which is\nrequired for Docker-compatible engines that lack an integrated BuildKit\n(e.g. Apple Container via a Docker-API bridge), where BuildKit builds\ncannot resolve locally-built images.\n\nDefault: null (auto-detect)"
         },
-        "agent_chat": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatSettingsContent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Settings for agent chats."
-        },
-        "file_finder": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FileFinderSettingsContent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Settings related to the file finder."
-        },
-        "call_hierarchy": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CallHierarchySettingsContent"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "git_panel": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GitPanelSettingsContent"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "tabs": {
           "anyOf": [
             {
@@ -12047,16 +12065,6 @@
             }
           ],
           "description": "This base keymap settings adjusts the default keybindings in Wu to be similar\nto other common code editors. By default, Wu's keymap closely follows VSCode's\nkeymap, with minor adjustments, this corresponds to the \"VSCode\" setting.\n\nDefault: VSCode"
-        },
-        "debugger": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DebuggerSettingsContent"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "diagnostics": {
           "anyOf": [
@@ -12256,6 +12264,69 @@
             }
           ],
           "description": "Settings for developer-oriented instrumentation tools (profilers,\ntracers, etc.) that can be toggled at runtime."
+        },
+        "agent_chat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentChatSettingsContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Settings for agent chats."
+        },
+        "call_hierarchy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallHierarchySettingsContent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "debugger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DebuggerSettingsContent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "file_finder": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileFinderSettingsContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Settings related to the file finder."
+        },
+        "git_panel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitPanelSettingsContent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "native_agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeAgentSettingsContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Settings for the native agent."
         }
       },
       "description": "The settings for a particular language.",

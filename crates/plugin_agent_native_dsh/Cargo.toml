@@ -32,6 +32,8 @@ util.workspace = true
 gpui.workspace = true
 wu_kernel.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+schemars.workspace = true
+settings.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

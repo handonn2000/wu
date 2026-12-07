@@ -76,6 +76,7 @@ fn test_settings_namespaces_are_declared_once() {
         "debugger",
         "file_finder",
         "git_panel",
+        "native_agent",
     ] {
         assert!(keys.contains(&key), "`{key}` is not a declared namespace");
     }

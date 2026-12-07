@@ -9,11 +9,19 @@ use agent_spi::{
     TurnSettings, UserInputQuestion,
 };
 use anyhow::{Result, anyhow, bail};
-use gpui::{App, SharedString};
+use gpui::App;
 use util::redact::{redact_command, redact_secrets};
-use wu_kernel::{KernelError, PluginId};
+use wu_kernel::{KernelError, Plugin, PluginId};
+
+use native_agent_settings::{
+    ConfiguredNativeAgentPlugin, NATIVE_AGENT_SETTINGS_PLUGIN_ID, NativeAgentSettingsPlugin,
+};
+pub use native_agent_settings::{
+    NativeAgentProvider, NativeAgentSettingsContent, NativeAgentToolLoop,
+};
 
 mod deepseek;
+mod native_agent_settings;
 mod profile;
 mod programmatic;
 mod sandbox;
@@ -34,36 +42,24 @@ pub const NATIVE_REACT_LOOP_ID: &str = "native-react";
 
 pub(crate) const NATIVE_AGENT_PLUGIN_ID: PluginId = PluginId::new_static("wu.agent.native");
 
-/// Registers the DeepSeek agent when `WU_NATIVE_DEEPSEEK_API_KEY` is set.
+/// Starts the native agent, which is available while its provider has an API key and restarts
+/// with the new configuration whenever its `native_agent` settings change.
 pub fn init(cx: &mut App) -> Result<()> {
-    let Ok(api_key) = std::env::var("WU_NATIVE_DEEPSEEK_API_KEY") else {
-        return Ok(());
-    };
     let kernel = wu_kernel::init(cx);
-    if kernel.is_active(&NATIVE_AGENT_PLUGIN_ID) {
+    if kernel.is_active(&NATIVE_AGENT_SETTINGS_PLUGIN_ID) {
         return Ok(());
     }
     agent_spi::ensure_agent_registry(cx);
-    let model =
-        std::env::var("WU_NATIVE_DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-flash".into());
-    let provider = Arc::new(DeepSeekProvider::new(cx.http_client(), api_key, model)?);
-    let tools = [Arc::new(ReadSandboxFile) as Arc<dyn AgentTool>];
-    let programmatic = std::env::var("WU_NATIVE_DEEPSEEK_LOOP")
-        .is_ok_and(|selected| selected == PROGRAMMATIC_TOOL_LOOP_ID);
-    let profile_id = AgentProfileId::new_static("dsh-native");
-    let display_name = SharedString::new_static("DeepSeek");
-    let plugin = if programmatic {
-        let native_loop = ProgrammaticToolLoop::new(provider.clone(), tools)?;
-        NativeAgentPlugin::new(profile_id, display_name, provider, Arc::new(native_loop))
-    } else {
-        let native_loop = NativeReactLoop::new(provider.clone(), tools)?;
-        NativeAgentPlugin::new(profile_id, display_name, provider, Arc::new(native_loop))
-    };
-    match kernel.register(plugin) {
-        Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
-        Err(error) => return Err(error.into()),
+    for plugin in [
+        Arc::new(ConfiguredNativeAgentPlugin) as Arc<dyn Plugin>,
+        Arc::new(NativeAgentSettingsPlugin),
+    ] {
+        match kernel.register_arc(plugin) {
+            Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
+            Err(error) => return Err(error.into()),
+        }
     }
-    kernel.activate_plugin(&NATIVE_AGENT_PLUGIN_ID, cx)?;
+    kernel.activate_plugin(&NATIVE_AGENT_SETTINGS_PLUGIN_ID, cx)?;
     Ok(())
 }
 
