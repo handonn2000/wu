@@ -945,6 +945,7 @@ impl Render for ProjectDiffToolbar {
 
 #[cfg(test)]
 mod tests {
+    use crate::git_panel_settings::{GitPanelGroupBy, GitPanelSortBy};
     use buffer_diff::DiffHunkSecondaryStatus;
     use db::indoc;
     use editor::test::editor_test_context::{EditorTestContext, assert_state_with_diff};
@@ -952,7 +953,7 @@ mod tests {
     use multi_buffer::PathKey;
     use project::{FakeFs, git_store::MAX_CONCURRENT_OBJECT_READS};
     use serde_json::json;
-    use settings::{DiffViewStyle, GitPanelGroupBy, GitPanelSortBy, SettingsStore};
+    use settings::{DiffViewStyle, SettingsStore};
     use std::path::Path;
     use unindent::Unindent as _;
     use util::{path, rel_path::rel_path};
@@ -2166,7 +2167,8 @@ mod tests {
         cx.update(|cx| {
             cx.update_global::<SettingsStore, _>(|store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    let git_panel = settings.git_panel.get_or_insert_default();
+                    let git_panel = settings
+                        .namespace_mut::<crate::git_panel_settings::GitPanelSettingsContent>();
                     git_panel.sort_by = Some(GitPanelSortBy::Name);
                     git_panel.group_by = Some(GitPanelGroupBy::None);
                 });
@@ -2218,7 +2220,8 @@ mod tests {
         cx.update(|cx| {
             cx.update_global::<SettingsStore, _>(|store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    let git_panel = settings.git_panel.get_or_insert_default();
+                    let git_panel = settings
+                        .namespace_mut::<crate::git_panel_settings::GitPanelSettingsContent>();
                     git_panel.tree_view = Some(true);
                     git_panel.group_by = Some(GitPanelGroupBy::None);
                 });

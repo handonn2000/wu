@@ -693,7 +693,9 @@ impl Panel for ChatPanel {
             DockPosition::Right | DockPosition::Bottom => DockSide::Right,
         };
         settings::update_settings_file(<dyn fs::Fs>::global(cx), cx, move |content, _| {
-            content.agent_chat.get_or_insert_default().chat_panel_dock = Some(dock);
+            content
+                .namespace_mut::<crate::agent_chat_settings::AgentChatSettingsContent>()
+                .chat_panel_dock = Some(dock);
         });
     }
 

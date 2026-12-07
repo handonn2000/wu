@@ -1539,7 +1539,9 @@ impl Panel for DebugPanel {
         }
 
         settings::update_settings_file(self.fs.clone(), cx, move |settings, _| {
-            settings.debugger.get_or_insert_default().dock = Some(position.into());
+            settings
+                .namespace_mut::<dap::debugger_settings::DebuggerSettingsContent>()
+                .dock = Some(position.into());
         });
     }
 
@@ -1579,7 +1581,9 @@ impl Panel for DebugPanel {
 
     fn hide_button_setting(&self, _: &App) -> Option<workspace::HideStatusItem> {
         Some(workspace::HideStatusItem::new(|settings| {
-            settings.debugger.get_or_insert_default().button = Some(false);
+            settings
+                .namespace_mut::<dap::debugger_settings::DebuggerSettingsContent>()
+                .button = Some(false);
         }))
     }
 

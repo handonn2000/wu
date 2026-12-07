@@ -180,21 +180,13 @@ impl VsCodeSettings {
 
     pub fn settings_content(&self) -> SettingsContent {
         SettingsContent {
-            agent_chat: None,
             auto_update: None,
             base_keymap: Some(BaseKeymapContent::VSCode),
             credentials_url: None,
-            debugger: self.side_bar_on_right().then(|| DebuggerSettingsContent {
-                dock: Some(DockPosition::Right),
-                ..DebuggerSettingsContent::default()
-            }),
             diagnostics: None,
             editor: self.editor_settings_content(),
             extension: ExtensionSettingsContent::default(),
-            call_hierarchy: None,
-            file_finder: None,
             git: self.git_settings_content(),
-            git_panel: self.git_panel_settings_content(),
             global_lsp_settings: skip_default(GlobalLspSettingsContent {
                 semantic_token_rules: self.semantic_token_rules(),
                 ..GlobalLspSettingsContent::default()
@@ -235,7 +227,36 @@ impl VsCodeSettings {
             workspace: self.workspace_settings_content(),
             modeline_lines: None,
             instrumentation: None,
+            namespaces: self.settings_namespaces(),
         }
+    }
+
+    /// Settings for namespaces whose content types live in the crates that own them, which this
+    /// crate cannot name, so they are written as JSON.
+    fn settings_namespaces(&self) -> SettingsNamespaces {
+        let mut git_panel = Map::new();
+        if let Some(button) = self.read_bool("git.enabled") {
+            git_panel.insert("button".into(), button.into());
+        }
+        if let Some(branch_name) = self.read_string("git.defaultBranchName") {
+            git_panel.insert("fallback_branch_name".into(), branch_name.into());
+        }
+        let mut debugger = Map::new();
+        if self.side_bar_on_right() {
+            git_panel.insert("dock".into(), "right".into());
+            debugger.insert("dock".into(), "right".into());
+        }
+
+        let mut namespaces = SettingsNamespaces::default();
+        for (key, content) in [("git_panel", git_panel), ("debugger", debugger)] {
+            if content.is_empty() {
+                continue;
+            }
+            if let Err(error) = namespaces.merge_json(key, Value::Object(content)) {
+                log::error!("failed to import `{key}` settings from VS Code: {error}");
+            }
+        }
+        namespaces
     }
 
     fn editor_settings_content(&self) -> EditorSettingsContent {
@@ -508,15 +529,6 @@ impl VsCodeSettings {
 
     fn side_bar_dock(&self) -> Option<DockSide> {
         self.side_bar_on_right().then_some(DockSide::Right)
-    }
-
-    fn git_panel_settings_content(&self) -> Option<GitPanelSettingsContent> {
-        skip_default(GitPanelSettingsContent {
-            button: self.read_bool("git.enabled"),
-            fallback_branch_name: self.read_string("git.defaultBranchName"),
-            dock: self.side_bar_on_right().then_some(DockPosition::Right),
-            ..Default::default()
-        })
     }
 
     fn project_settings_content(&self) -> ProjectSettingsContent {
@@ -1430,19 +1442,14 @@ mod tests {
             settings.search_panel.and_then(|panel| panel.dock),
             Some(DockSide::Right)
         );
-        assert_eq!(
-            settings.git_panel.and_then(|panel| panel.dock),
-            Some(DockPosition::Right)
-        );
-        assert_eq!(
-            settings.debugger.and_then(|debugger| debugger.dock),
-            Some(DockPosition::Right)
-        );
+        let namespaces = serde_json::to_value(&settings.namespaces).unwrap();
+        assert_eq!(namespaces["git_panel"]["dock"], "right");
+        assert_eq!(namespaces["debugger"]["dock"], "right");
 
         let settings = import(r#"{ "workbench.sideBar.location": "left" }"#);
         assert_eq!(settings.project_panel.and_then(|panel| panel.dock), None);
         assert!(settings.search_panel.is_none());
-        assert!(settings.debugger.is_none());
+        assert!(!settings.namespaces.contains_key("debugger"));
     }
 
     #[test]

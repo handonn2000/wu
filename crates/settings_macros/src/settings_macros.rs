@@ -5,6 +5,17 @@ use syn::{
     Data, DeriveInput, Field, Fields, ItemEnum, ItemStruct, Type, parse_macro_input, parse_quote,
 };
 
+/// Settings content types are defined both inside `settings_content` and, for plugin-owned
+/// settings namespaces, in crates that only depend on `settings`; generated code has to name
+/// the helpers through whichever of the two the expanding crate can see.
+fn settings_content_root() -> proc_macro2::TokenStream {
+    if std::env::var("CARGO_CRATE_NAME").as_deref() == Ok("settings_content") {
+        quote!(crate)
+    } else {
+        quote!(::settings)
+    }
+}
+
 /// Derives the `MergeFrom` trait for a struct.
 ///
 /// This macro automatically implements `MergeFrom` by calling `merge_from`
@@ -68,10 +79,11 @@ pub fn derive_merge_from(input: TokenStream) -> TokenStream {
         }
     };
 
+    let root = settings_content_root();
     let expanded = quote! {
-        impl #impl_generics crate::merge_from::MergeFrom for #name #ty_generics #where_clause {
+        impl #impl_generics #root::merge_from::MergeFrom for #name #ty_generics #where_clause {
             fn merge_from(&mut self, other: &Self) {
-                use crate::merge_from::MergeFrom as _;
+                use #root::merge_from::MergeFrom as _;
                 #merge_body
             }
         }
@@ -132,8 +144,10 @@ pub fn with_fallible_options(_args: TokenStream, input: TokenStream) -> TokenStr
                     && path.segments[0].ident == "Option" => {}
             _ => return,
         }
+        let deserialize_with =
+            format!("{}::fallible_options::deserialize", settings_content_root()).replace(' ', "");
         let attr = parse_quote!(
-            #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with="crate::fallible_options::deserialize")]
+            #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = #deserialize_with)]
         );
         field.attrs.push(attr);
     }

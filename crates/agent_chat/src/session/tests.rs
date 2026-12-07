@@ -243,12 +243,14 @@ pub(super) fn user_texts(session: &Entity<AgentSession>, cx: &mut TestAppContext
 
 pub(super) fn update_chat_settings(
     cx: &mut TestAppContext,
-    update: impl FnOnce(&mut settings::AgentChatSettingsContent),
+    update: impl FnOnce(&mut crate::agent_chat_settings::AgentChatSettingsContent),
 ) {
     cx.update(|cx| {
         <settings::SettingsStore as gpui::UpdateGlobal>::update_global(cx, |store, cx| {
             store.update_user_settings(cx, |content| {
-                update(content.agent_chat.get_or_insert_default())
+                update(
+                    content.namespace_mut::<crate::agent_chat_settings::AgentChatSettingsContent>(),
+                )
             })
         })
     });

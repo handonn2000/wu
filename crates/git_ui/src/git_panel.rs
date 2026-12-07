@@ -70,11 +70,12 @@ use project::{
     project_settings::{GitPathStyle, ProjectSettings},
 };
 
-use serde::{Deserialize, Serialize};
-use settings::{
-    GitPanelClickBehavior, GitPanelGroupBy, GitPanelHistoryStyle, GitPanelSortBy, Settings,
-    SettingsStore, StatusStyle, update_settings_file,
+use crate::git_panel_settings::{
+    GitPanelClickBehavior, GitPanelGroupBy, GitPanelHistoryStyle, GitPanelSettingsContent,
+    GitPanelSortBy, StatusStyle,
 };
+use serde::{Deserialize, Serialize};
+use settings::{Settings, SettingsStore, update_settings_file};
 use smallvec::SmallVec;
 use std::cell::Cell;
 use std::future::Future;
@@ -5057,7 +5058,8 @@ impl GitPanel {
             let fs = workspace.app_state().fs.clone();
             cx.update_global::<SettingsStore, _>(|store, _cx| {
                 store.update_settings_file(fs, move |settings, _cx| {
-                    settings.git_panel.get_or_insert_default().sort_by = Some(GitPanelSortBy::Path);
+                    settings.namespace_mut::<GitPanelSettingsContent>().sort_by =
+                        Some(GitPanelSortBy::Path);
                 });
             });
         }
@@ -5069,7 +5071,8 @@ impl GitPanel {
             let fs = workspace.app_state().fs.clone();
             cx.update_global::<SettingsStore, _>(|store, _cx| {
                 store.update_settings_file(fs, move |settings, _cx| {
-                    settings.git_panel.get_or_insert_default().sort_by = Some(GitPanelSortBy::Name);
+                    settings.namespace_mut::<GitPanelSettingsContent>().sort_by =
+                        Some(GitPanelSortBy::Name);
                 });
             });
         }
@@ -5081,7 +5084,7 @@ impl GitPanel {
             let fs = workspace.app_state().fs.clone();
             cx.update_global::<SettingsStore, _>(|store, _cx| {
                 store.update_settings_file(fs, move |settings, _cx| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::None);
                 });
             });
@@ -5099,7 +5102,7 @@ impl GitPanel {
             let fs = workspace.app_state().fs.clone();
             cx.update_global::<SettingsStore, _>(|store, _cx| {
                 store.update_settings_file(fs, move |settings, _cx| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::Status);
                 });
             });
@@ -5151,7 +5154,7 @@ impl GitPanel {
             let fs = workspace.app_state().fs.clone();
             cx.update_global::<SettingsStore, _>(|store, _cx| {
                 store.update_settings_file(fs, move |settings, _cx| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::Staging);
                 });
             });
@@ -5165,7 +5168,9 @@ impl GitPanel {
             let fs = workspace.app_state().fs.clone();
             cx.update_global::<SettingsStore, _>(|store, _cx| {
                 store.update_settings_file(fs, move |settings, _cx| {
-                    settings.git_panel.get_or_insert_default().tree_view = Some(!current_setting);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .tree_view = Some(!current_setting);
                 });
             })
         }
@@ -5185,7 +5190,9 @@ impl GitPanel {
             let fs = workspace.read(cx).app_state().fs.clone();
             cx.update_global::<SettingsStore, _>(|store, _cx| {
                 store.update_settings_file(fs, move |settings, _cx| {
-                    settings.git_panel.get_or_insert_default().history_style = Some(history_style);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .history_style = Some(history_style);
                 });
             })
         }
@@ -10230,7 +10237,7 @@ impl Panel for GitPanel {
 
     fn set_position(&mut self, position: DockPosition, _: &mut Window, cx: &mut Context<Self>) {
         settings::update_settings_file(self.fs.clone(), cx, move |settings, _| {
-            settings.git_panel.get_or_insert_default().dock = Some(position.into())
+            settings.namespace_mut::<GitPanelSettingsContent>().dock = Some(position.into())
         });
     }
 
@@ -10270,7 +10277,7 @@ impl Panel for GitPanel {
 
     fn hide_button_setting(&self, _: &App) -> Option<workspace::HideStatusItem> {
         Some(workspace::HideStatusItem::new(|settings| {
-            settings.git_panel.get_or_insert_default().button = Some(false);
+            settings.namespace_mut::<GitPanelSettingsContent>().button = Some(false);
         }))
     }
 }
@@ -11341,7 +11348,8 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().sort_by = Some(GitPanelSortBy::Path);
+                    settings.namespace_mut::<GitPanelSettingsContent>().sort_by =
+                        Some(GitPanelSortBy::Path);
                 })
             });
         });
@@ -11385,7 +11393,9 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().tree_view = Some(true);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .tree_view = Some(true);
                 })
             });
         });
@@ -11412,7 +11422,9 @@ mod tests {
         cx.update(|cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().tree_view = Some(true);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .tree_view = Some(true);
                 })
             });
         });
@@ -11773,7 +11785,9 @@ mod tests {
             cx.update(|cx| {
                 SettingsStore::update_global(cx, |store, cx| {
                     store.update_user_settings(cx, |settings| {
-                        settings.git_panel.get_or_insert_default().history_style = Some(style);
+                        settings
+                            .namespace_mut::<GitPanelSettingsContent>()
+                            .history_style = Some(style);
                     })
                 });
             });
@@ -12178,7 +12192,7 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::Staging);
                 })
             });
@@ -12417,7 +12431,7 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::Staging);
                 })
             });
@@ -12572,7 +12586,7 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::Staging);
                 })
             });
@@ -12797,7 +12811,7 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::Staging);
                 })
             });
@@ -12871,7 +12885,7 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::Staging);
                 })
             });
@@ -13305,7 +13319,7 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::None);
                 })
             });
@@ -14197,7 +14211,7 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::None);
                 })
             });
@@ -14324,7 +14338,7 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    let git_panel = settings.git_panel.get_or_insert_default();
+                    let git_panel = settings.namespace_mut::<GitPanelSettingsContent>();
                     git_panel.tree_view = Some(true);
                     git_panel.group_by = Some(GitPanelGroupBy::None);
                 })
@@ -14437,7 +14451,9 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().tree_view = Some(true);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .tree_view = Some(true);
                 })
             });
         });
@@ -14565,7 +14581,9 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().tree_view = Some(true);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .tree_view = Some(true);
                 })
             });
         });
@@ -14650,7 +14668,9 @@ mod tests {
         cx.update(|cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().tree_view = Some(true);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .tree_view = Some(true);
                 })
             });
         });
@@ -14899,7 +14919,7 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().group_by =
+                    settings.namespace_mut::<GitPanelSettingsContent>().group_by =
                         Some(GitPanelGroupBy::Staging);
                 });
             });
@@ -15620,7 +15640,9 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().tree_view = Some(true);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .tree_view = Some(true);
                 })
             });
         });
@@ -16108,7 +16130,9 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().tree_view = Some(true);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .tree_view = Some(true);
                 })
             });
         });
@@ -16289,7 +16313,9 @@ mod tests {
         cx.update(|_window, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |settings| {
-                    settings.git_panel.get_or_insert_default().tree_view = Some(true);
+                    settings
+                        .namespace_mut::<GitPanelSettingsContent>()
+                        .tree_view = Some(true);
                 })
             });
         });

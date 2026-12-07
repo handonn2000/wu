@@ -1,5 +1,9 @@
+use agent_chat::agent_chat_settings::AgentChatSettingsContent;
+use dap::debugger_settings::DebuggerSettingsContent;
+use git_ui::git_panel_settings::GitPanelSettingsContent;
 use gpui::{Action as _, App};
 use i18n::n;
+use open_path_prompt::file_finder_settings::FileFinderSettingsContent;
 use settings::{LanguageSettingsContent, SettingsContent};
 use std::sync::Arc;
 use strum::IntoDiscriminant as _;
@@ -3277,15 +3281,13 @@ fn search_and_files_page() -> SettingsPage {
                     json_path: Some("file_finder.include_ignored"),
                     pick: |settings_content| {
                         settings_content
-                            .file_finder
-                            .as_ref()?
+                            .namespace::<FileFinderSettingsContent>()?
                             .include_ignored
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .file_finder
-                            .get_or_insert_default()
+                            .namespace_mut::<FileFinderSettingsContent>()
                             .include_ignored = value;
                     },
                 }),
@@ -3298,12 +3300,14 @@ fn search_and_files_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("file_finder.file_icons"),
                     pick: |settings_content| {
-                        settings_content.file_finder.as_ref()?.file_icons.as_ref()
+                        settings_content
+                            .namespace::<FileFinderSettingsContent>()?
+                            .file_icons
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .file_finder
-                            .get_or_insert_default()
+                            .namespace_mut::<FileFinderSettingsContent>()
                             .file_icons = value;
                     },
                 }),
@@ -3319,15 +3323,13 @@ fn search_and_files_page() -> SettingsPage {
                     json_path: Some("file_finder.skip_focus_for_active_in_search"),
                     pick: |settings_content| {
                         settings_content
-                            .file_finder
-                            .as_ref()?
+                            .namespace::<FileFinderSettingsContent>()?
                             .skip_focus_for_active_in_search
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .file_finder
-                            .get_or_insert_default()
+                            .namespace_mut::<FileFinderSettingsContent>()
                             .skip_focus_for_active_in_search = value;
                     },
                 }),
@@ -3343,15 +3345,13 @@ fn search_and_files_page() -> SettingsPage {
                     json_path: Some("file_finder.prefill_query_from_selection"),
                     pick: |settings_content| {
                         settings_content
-                            .file_finder
-                            .as_ref()?
+                            .namespace::<FileFinderSettingsContent>()?
                             .prefill_query_from_selection
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .file_finder
-                            .get_or_insert_default()
+                            .namespace_mut::<FileFinderSettingsContent>()
                             .prefill_query_from_selection = value;
                     },
                 }),
@@ -3681,9 +3681,16 @@ fn window_and_layout_page() -> SettingsPage {
                 description: n!("Show the debugger button in the status bar."),
                 field: Box::new(SettingField {
                     json_path: Some("debugger.button"),
-                    pick: |settings_content| settings_content.debugger.as_ref()?.button.as_ref(),
+                    pick: |settings_content| {
+                        settings_content
+                            .namespace::<DebuggerSettingsContent>()?
+                            .button
+                            .as_ref()
+                    },
                     write: |settings_content, value, _| {
-                        settings_content.debugger.get_or_insert_default().button = value;
+                        settings_content
+                            .namespace_mut::<DebuggerSettingsContent>()
+                            .button = value;
                     },
                 }),
                 metadata: None,
@@ -5826,9 +5833,16 @@ fn panels_page() -> SettingsPage {
                 description: n!("Show the Git panel button in the status bar."),
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.button"),
-                    pick: |settings_content| settings_content.git_panel.as_ref()?.button.as_ref(),
+                    pick: |settings_content| {
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .button
+                            .as_ref()
+                    },
                     write: |settings_content, value, _| {
-                        settings_content.git_panel.get_or_insert_default().button = value;
+                        settings_content
+                            .namespace_mut::<GitPanelSettingsContent>()
+                            .button = value;
                     },
                 }),
                 metadata: None,
@@ -5839,9 +5853,16 @@ fn panels_page() -> SettingsPage {
                 description: n!("Where to dock the Git panel."),
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.dock"),
-                    pick: |settings_content| settings_content.git_panel.as_ref()?.dock.as_ref(),
+                    pick: |settings_content| {
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .dock
+                            .as_ref()
+                    },
                     write: |settings_content, value, _| {
-                        settings_content.git_panel.get_or_insert_default().dock = value;
+                        settings_content
+                            .namespace_mut::<GitPanelSettingsContent>()
+                            .dock = value;
                     },
                 }),
                 metadata: None,
@@ -5853,12 +5874,14 @@ fn panels_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.starts_open"),
                     pick: |settings_content| {
-                        settings_content.git_panel.as_ref()?.starts_open.as_ref()
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .starts_open
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .starts_open = value;
                     },
                 }),
@@ -5871,12 +5894,14 @@ fn panels_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.default_width"),
                     pick: |settings_content| {
-                        settings_content.git_panel.as_ref()?.default_width.as_ref()
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .default_width
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .default_width = value;
                     },
                 }),
@@ -5889,12 +5914,14 @@ fn panels_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.status_style"),
                     pick: |settings_content| {
-                        settings_content.git_panel.as_ref()?.status_style.as_ref()
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .status_style
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .status_style = value;
                     },
                 }),
@@ -5910,15 +5937,13 @@ fn panels_page() -> SettingsPage {
                     json_path: Some("git_panel.fallback_branch_name"),
                     pick: |settings_content| {
                         settings_content
-                            .git_panel
-                            .as_ref()?
+                            .namespace::<GitPanelSettingsContent>()?
                             .fallback_branch_name
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .fallback_branch_name = value;
                     },
                 }),
@@ -5930,9 +5955,16 @@ fn panels_page() -> SettingsPage {
                 description: n!("How to sort entries in the git panel."),
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.sort_by"),
-                    pick: |settings_content| settings_content.git_panel.as_ref()?.sort_by.as_ref(),
+                    pick: |settings_content| {
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .sort_by
+                            .as_ref()
+                    },
                     write: |settings_content, value, _| {
-                        settings_content.git_panel.get_or_insert_default().sort_by = value;
+                        settings_content
+                            .namespace_mut::<GitPanelSettingsContent>()
+                            .sort_by = value;
                     },
                 }),
                 metadata: None,
@@ -5943,9 +5975,16 @@ fn panels_page() -> SettingsPage {
                 description: n!("How to group entries in the git panel."),
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.group_by"),
-                    pick: |settings_content| settings_content.git_panel.as_ref()?.group_by.as_ref(),
+                    pick: |settings_content| {
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .group_by
+                            .as_ref()
+                    },
                     write: |settings_content, value, _| {
-                        settings_content.git_panel.get_or_insert_default().group_by = value;
+                        settings_content
+                            .namespace_mut::<GitPanelSettingsContent>()
+                            .group_by = value;
                     },
                 }),
                 metadata: None,
@@ -5958,15 +5997,13 @@ fn panels_page() -> SettingsPage {
                     json_path: Some("git_panel.collapse_untracked_diff"),
                     pick: |settings_content| {
                         settings_content
-                            .git_panel
-                            .as_ref()?
+                            .namespace::<GitPanelSettingsContent>()?
                             .collapse_untracked_diff
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .collapse_untracked_diff = value;
                     },
                 }),
@@ -5981,10 +6018,15 @@ fn panels_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.tree_view"),
                     pick: |settings_content| {
-                        settings_content.git_panel.as_ref()?.tree_view.as_ref()
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .tree_view
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
-                        settings_content.git_panel.get_or_insert_default().tree_view = value;
+                        settings_content
+                            .namespace_mut::<GitPanelSettingsContent>()
+                            .tree_view = value;
                     },
                 }),
                 metadata: None,
@@ -5996,12 +6038,14 @@ fn panels_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.file_icons"),
                     pick: |settings_content| {
-                        settings_content.git_panel.as_ref()?.file_icons.as_ref()
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .file_icons
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .file_icons = value;
                     },
                 }),
@@ -6015,15 +6059,13 @@ fn panels_page() -> SettingsPage {
                     json_path: Some("git_panel.folder_indicator"),
                     pick: |settings_content| {
                         settings_content
-                            .git_panel
-                            .as_ref()?
+                            .namespace::<GitPanelSettingsContent>()?
                             .folder_indicator
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .folder_indicator = value;
                     },
                 }),
@@ -6038,12 +6080,14 @@ fn panels_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.diff_stats"),
                     pick: |settings_content| {
-                        settings_content.git_panel.as_ref()?.diff_stats.as_ref()
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .diff_stats
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .diff_stats = value;
                     },
                 }),
@@ -6057,15 +6101,13 @@ fn panels_page() -> SettingsPage {
                     json_path: Some("git_panel.entry_primary_click_action"),
                     pick: |settings_content| {
                         settings_content
-                            .git_panel
-                            .as_ref()?
+                            .namespace::<GitPanelSettingsContent>()?
                             .entry_primary_click_action
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .entry_primary_click_action = value;
                     },
                 }),
@@ -6078,12 +6120,14 @@ fn panels_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("git_panel.history_style"),
                     pick: |settings_content| {
-                        settings_content.git_panel.as_ref()?.history_style.as_ref()
+                        settings_content
+                            .namespace::<GitPanelSettingsContent>()?
+                            .history_style
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .history_style = value;
                     },
                 }),
@@ -6099,15 +6143,13 @@ fn panels_page() -> SettingsPage {
                     json_path: Some("git_panel.show_count_badge"),
                     pick: |settings_content| {
                         settings_content
-                            .git_panel
-                            .as_ref()?
+                            .namespace::<GitPanelSettingsContent>()?
                             .show_count_badge
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .show_count_badge = value;
                     },
                 }),
@@ -6123,15 +6165,13 @@ fn panels_page() -> SettingsPage {
                     json_path: Some("git_panel.commit_title_max_length"),
                     pick: |settings_content| {
                         settings_content
-                            .git_panel
-                            .as_ref()?
+                            .namespace::<GitPanelSettingsContent>()?
                             .commit_title_max_length
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .commit_title_max_length = value;
                     },
                 }),
@@ -6146,8 +6186,7 @@ fn panels_page() -> SettingsPage {
                     pick: |settings_content| {
                         show_scrollbar_or_editor(settings_content, |settings_content| {
                             settings_content
-                                .git_panel
-                                .as_ref()?
+                                .namespace::<GitPanelSettingsContent>()?
                                 .scrollbar
                                 .as_ref()?
                                 .show
@@ -6156,8 +6195,7 @@ fn panels_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .git_panel
-                            .get_or_insert_default()
+                            .namespace_mut::<GitPanelSettingsContent>()
                             .scrollbar
                             .get_or_insert_default()
                             .show = value;
@@ -6177,9 +6215,16 @@ fn panels_page() -> SettingsPage {
                 description: n!("The dock position of the debug panel."),
                 field: Box::new(SettingField {
                     json_path: Some("debugger.dock"),
-                    pick: |settings_content| settings_content.debugger.as_ref()?.dock.as_ref(),
+                    pick: |settings_content| {
+                        settings_content
+                            .namespace::<DebuggerSettingsContent>()?
+                            .dock
+                            .as_ref()
+                    },
                     write: |settings_content, value, _| {
-                        settings_content.debugger.get_or_insert_default().dock = value;
+                        settings_content
+                            .namespace_mut::<DebuggerSettingsContent>()
+                            .dock = value;
                     },
                 }),
                 metadata: None,
@@ -6212,15 +6257,13 @@ fn debugger_page() -> SettingsPage {
                     json_path: Some("debugger.stepping_granularity"),
                     pick: |settings_content| {
                         settings_content
-                            .debugger
-                            .as_ref()?
+                            .namespace::<DebuggerSettingsContent>()?
                             .stepping_granularity
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .debugger
-                            .get_or_insert_default()
+                            .namespace_mut::<DebuggerSettingsContent>()
                             .stepping_granularity = value;
                     },
                 }),
@@ -6234,15 +6277,13 @@ fn debugger_page() -> SettingsPage {
                     json_path: Some("debugger.save_breakpoints"),
                     pick: |settings_content| {
                         settings_content
-                            .debugger
-                            .as_ref()?
+                            .namespace::<DebuggerSettingsContent>()?
                             .save_breakpoints
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .debugger
-                            .get_or_insert_default()
+                            .namespace_mut::<DebuggerSettingsContent>()
                             .save_breakpoints = value;
                     },
                 }),
@@ -6256,9 +6297,16 @@ fn debugger_page() -> SettingsPage {
                 ),
                 field: Box::new(SettingField {
                     json_path: Some("debugger.timeout"),
-                    pick: |settings_content| settings_content.debugger.as_ref()?.timeout.as_ref(),
+                    pick: |settings_content| {
+                        settings_content
+                            .namespace::<DebuggerSettingsContent>()?
+                            .timeout
+                            .as_ref()
+                    },
                     write: |settings_content, value, _| {
-                        settings_content.debugger.get_or_insert_default().timeout = value;
+                        settings_content
+                            .namespace_mut::<DebuggerSettingsContent>()
+                            .timeout = value;
                     },
                 }),
                 metadata: None,
@@ -6271,15 +6319,13 @@ fn debugger_page() -> SettingsPage {
                     json_path: Some("debugger.log_dap_communications"),
                     pick: |settings_content| {
                         settings_content
-                            .debugger
-                            .as_ref()?
+                            .namespace::<DebuggerSettingsContent>()?
                             .log_dap_communications
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .debugger
-                            .get_or_insert_default()
+                            .namespace_mut::<DebuggerSettingsContent>()
                             .log_dap_communications = value;
                     },
                 }),
@@ -6295,15 +6341,13 @@ fn debugger_page() -> SettingsPage {
                     json_path: Some("debugger.format_dap_log_messages"),
                     pick: |settings_content| {
                         settings_content
-                            .debugger
-                            .as_ref()?
+                            .namespace::<DebuggerSettingsContent>()?
                             .format_dap_log_messages
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .debugger
-                            .get_or_insert_default()
+                            .namespace_mut::<DebuggerSettingsContent>()
                             .format_dap_log_messages = value;
                     },
                 }),
@@ -7803,9 +7847,16 @@ fn agent_chat_page() -> SettingsPage {
                 ),
                 field: Box::new(SettingField {
                     json_path: Some("agent_chat.enabled"),
-                    pick: |settings_content| settings_content.agent_chat.as_ref()?.enabled.as_ref(),
+                    pick: |settings_content| {
+                        settings_content
+                            .namespace::<AgentChatSettingsContent>()?
+                            .enabled
+                            .as_ref()
+                    },
                     write: |settings_content, value, _| {
-                        settings_content.agent_chat.get_or_insert_default().enabled = value;
+                        settings_content
+                            .namespace_mut::<AgentChatSettingsContent>()
+                            .enabled = value;
                     },
                 }),
                 metadata: None,
@@ -7816,9 +7867,16 @@ fn agent_chat_page() -> SettingsPage {
                 description: n!("Where to dock the agent panel."),
                 field: Box::new(SettingField {
                     json_path: Some("agent_chat.dock"),
-                    pick: |settings_content| settings_content.agent_chat.as_ref()?.dock.as_ref(),
+                    pick: |settings_content| {
+                        settings_content
+                            .namespace::<AgentChatSettingsContent>()?
+                            .dock
+                            .as_ref()
+                    },
                     write: |settings_content, value, _| {
-                        settings_content.agent_chat.get_or_insert_default().dock = value;
+                        settings_content
+                            .namespace_mut::<AgentChatSettingsContent>()
+                            .dock = value;
                     },
                 }),
                 metadata: None,
@@ -7831,15 +7889,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.chat_panel_dock"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .chat_panel_dock
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .chat_panel_dock = value;
                     },
                 }),
@@ -7858,12 +7914,14 @@ fn agent_chat_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("agent_chat.send_with"),
                     pick: |settings_content| {
-                        settings_content.agent_chat.as_ref()?.send_with.as_ref()
+                        settings_content
+                            .namespace::<AgentChatSettingsContent>()?
+                            .send_with
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .send_with = value;
                     },
                 }),
@@ -7878,12 +7936,14 @@ fn agent_chat_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("agent_chat.while_working"),
                     pick: |settings_content| {
-                        settings_content.agent_chat.as_ref()?.while_working.as_ref()
+                        settings_content
+                            .namespace::<AgentChatSettingsContent>()?
+                            .while_working
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .while_working = value;
                     },
                 }),
@@ -7899,15 +7959,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.compact_transcript"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .compact_transcript
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .compact_transcript = value;
                     },
                 }),
@@ -7920,12 +7978,14 @@ fn agent_chat_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("agent_chat.model_picker"),
                     pick: |settings_content| {
-                        settings_content.agent_chat.as_ref()?.model_picker.as_ref()
+                        settings_content
+                            .namespace::<AgentChatSettingsContent>()?
+                            .model_picker
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .model_picker = value;
                     },
                 }),
@@ -7938,12 +7998,14 @@ fn agent_chat_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("agent_chat.dictation"),
                     pick: |settings_content| {
-                        settings_content.agent_chat.as_ref()?.dictation.as_ref()
+                        settings_content
+                            .namespace::<AgentChatSettingsContent>()?
+                            .dictation
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .dictation = value;
                     },
                 }),
@@ -7959,15 +8021,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.confirm_quit_while_working"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .confirm_quit_while_working
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .confirm_quit_while_working = value;
                     },
                 }),
@@ -7981,15 +8041,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.prevent_idle_sleep"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .prevent_idle_sleep
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .prevent_idle_sleep = value;
                     },
                 }),
@@ -8009,15 +8067,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.sound_when_done"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .sound_when_done
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .sound_when_done = value;
                     },
                 }),
@@ -8031,15 +8087,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.sound_when_needs_input"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .sound_when_needs_input
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .sound_when_needs_input = value;
                     },
                 }),
@@ -8053,15 +8107,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.sound_on_error"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .sound_on_error
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .sound_on_error = value;
                     },
                 }),
@@ -8080,12 +8132,14 @@ fn agent_chat_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("agent_chat.notifications"),
                     pick: |settings_content| {
-                        settings_content.agent_chat.as_ref()?.notifications.as_ref()
+                        settings_content
+                            .namespace::<AgentChatSettingsContent>()?
+                            .notifications
+                            .as_ref()
                     },
                     write: |settings_content, value, cx| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .notifications = value;
                         if cfg!(target_os = "macos") && value == Some(true) {
                             ask_to_allow_notifications(cx);
@@ -8102,15 +8156,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.notify_only_in_background"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .notify_only_in_background
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .notify_only_in_background = value;
                     },
                 }),
@@ -8132,15 +8184,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.default_effort"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .default_effort
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .default_effort = value;
                     },
                 }),
@@ -8159,8 +8209,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.default_permission.claude_code"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .default_permission
                             .as_ref()?
                             .claude_code
@@ -8168,8 +8217,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .default_permission
                             .get_or_insert_default()
                             .claude_code = value;
@@ -8190,8 +8238,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.default_permission.codex"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .default_permission
                             .as_ref()?
                             .codex
@@ -8199,8 +8246,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .default_permission
                             .get_or_insert_default()
                             .codex = value;
@@ -8221,8 +8267,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.default_permission.opencode"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .default_permission
                             .as_ref()?
                             .opencode
@@ -8230,8 +8275,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .default_permission
                             .get_or_insert_default()
                             .opencode = value;
@@ -8252,8 +8296,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.default_permission.antigravity"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .default_permission
                             .as_ref()?
                             .antigravity
@@ -8261,8 +8304,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .default_permission
                             .get_or_insert_default()
                             .antigravity = value;
@@ -8289,15 +8331,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.claude_in_chrome"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .claude_in_chrome
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .claude_in_chrome = value;
                     },
                 }),
@@ -8313,8 +8353,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.agents.claude_code"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .agents
                             .as_ref()?
                             .claude_code
@@ -8322,8 +8361,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         let agents = settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .agents
                             .get_or_insert_default();
                         agents.claude_code = value;
@@ -8342,8 +8380,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.agents.codex"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .agents
                             .as_ref()?
                             .codex
@@ -8351,8 +8388,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         let agents = settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .agents
                             .get_or_insert_default();
                         agents.codex = value;
@@ -8371,8 +8407,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.agents.opencode"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .agents
                             .as_ref()?
                             .opencode
@@ -8380,8 +8415,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         let agents = settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .agents
                             .get_or_insert_default();
                         agents.opencode = value;
@@ -8400,8 +8434,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.agents.antigravity"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .agents
                             .as_ref()?
                             .antigravity
@@ -8409,8 +8442,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         let agents = settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .agents
                             .get_or_insert_default();
                         agents.antigravity = value;
@@ -8434,12 +8466,14 @@ fn agent_chat_page() -> SettingsPage {
                 field: Box::new(SettingField {
                     json_path: Some("agent_chat.auto_compact"),
                     pick: |settings_content| {
-                        settings_content.agent_chat.as_ref()?.auto_compact.as_ref()
+                        settings_content
+                            .namespace::<AgentChatSettingsContent>()?
+                            .auto_compact
+                            .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .auto_compact = value;
                     },
                 }),
@@ -8455,15 +8489,13 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.auto_compact_limit"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .auto_compact_limit
                             .as_ref()
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .auto_compact_limit = value;
                     },
                 }),
@@ -8485,8 +8517,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.commit_message.agent"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .commit_message
                             .as_ref()?
                             .agent
@@ -8494,8 +8525,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         let commit_message = settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .commit_message
                             .get_or_insert_default();
                         if commit_message.agent != value {
@@ -8519,8 +8549,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.commit_message.model"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .commit_message
                             .as_ref()?
                             .model
@@ -8528,8 +8557,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .commit_message
                             .get_or_insert_default()
                             .model = value;
@@ -8547,8 +8575,7 @@ fn agent_chat_page() -> SettingsPage {
                     json_path: Some("agent_chat.commit_message.instructions"),
                     pick: |settings_content| {
                         settings_content
-                            .agent_chat
-                            .as_ref()?
+                            .namespace::<AgentChatSettingsContent>()?
                             .commit_message
                             .as_ref()?
                             .instructions
@@ -8556,8 +8583,7 @@ fn agent_chat_page() -> SettingsPage {
                     },
                     write: |settings_content, value, _| {
                         settings_content
-                            .agent_chat
-                            .get_or_insert_default()
+                            .namespace_mut::<AgentChatSettingsContent>()
                             .commit_message
                             .get_or_insert_default()
                             .instructions = value;
@@ -8586,8 +8612,7 @@ fn agent_chat_page() -> SettingsPage {
 /// Pages that show only their first setting, the feature's own toggle, while that feature is off.
 pub(crate) fn pages_with_feature_off(settings: &SettingsContent) -> Vec<&'static str> {
     let agent_chat_enabled = settings
-        .agent_chat
-        .as_ref()
+        .namespace::<AgentChatSettingsContent>()
         .and_then(|agent_chat| agent_chat.enabled)
         .unwrap_or(true);
     if agent_chat_enabled {
@@ -8615,8 +8640,8 @@ fn ask_to_allow_notifications(cx: &App) {
 }
 
 fn keep_one_agent_shown(
-    agents: &mut settings::AgentChatAgentsContent,
-    changed: fn(&mut settings::AgentChatAgentsContent) -> &mut Option<bool>,
+    agents: &mut agent_chat::agent_chat_settings::AgentChatAgentsContent,
+    changed: fn(&mut agent_chat::agent_chat_settings::AgentChatAgentsContent) -> &mut Option<bool>,
 ) {
     let all_hidden = [
         agents.claude_code,
@@ -10552,7 +10577,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::keep_one_agent_shown;
-    use settings::AgentChatAgentsContent;
+    use agent_chat::agent_chat_settings::AgentChatAgentsContent;
 
     #[test]
     fn hiding_the_last_shown_agent_keeps_it_shown() {

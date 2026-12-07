@@ -291,6 +291,11 @@ impl SettingsStore {
     }
 
     pub fn new_with_semantic_tokens(cx: &mut App, default_settings: &str) -> Self {
+        if let Err(error) =
+            settings_content::validate_settings_namespaces(SettingsContent::NAMED_DESERIALIZE_KEYS)
+        {
+            log::error!("{error:#}");
+        }
         let default_settings = Self::parse_default_settings(default_settings).unwrap();
         Self::from_settings_content(cx, default_settings)
     }
@@ -3392,33 +3397,16 @@ mod tests {
             "the keymap schema should use the Chinese description of editor::ToggleComments"
         );
 
-        let directory =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/locales/zh-CN/schema");
-        let mut stale = Vec::new();
-        for entry in std::fs::read_dir(&directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_none_or(|extension| extension != "json") {
-                continue;
-            }
-            let translations: BTreeMap<String, String> =
-                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-            stale.extend(
-                translations
-                    .into_keys()
-                    .filter(|key| !english.contains(key))
-                    .map(|key| format!("{}: {key:?}", path.display())),
-            );
-        }
-
+        // Translations that match no description are checked in the `wu` crate, whose schema also
+        // has the descriptions of every plugin-owned settings namespace.
         assert!(
-            untranslated.is_empty() && stale.is_empty(),
-            "Schema descriptions with no Chinese in assets/locales/zh-CN/schema:\n{}\n\nTranslations that match no schema description:\n{}",
+            untranslated.is_empty(),
+            "Schema descriptions with no Chinese in assets/locales/zh-CN/schema:\n{}",
             untranslated
                 .iter()
                 .map(|description| format!("{description:?}"))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            stale.join("\n"),
         );
     }
 }

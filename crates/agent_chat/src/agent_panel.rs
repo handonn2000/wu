@@ -1920,7 +1920,9 @@ impl Panel for AgentPanel {
             DockPosition::Right => DockSide::Right,
         };
         settings::update_settings_file(<dyn fs::Fs>::global(cx), cx, move |content, _| {
-            content.agent_chat.get_or_insert_default().dock = Some(dock);
+            content
+                .namespace_mut::<crate::agent_chat_settings::AgentChatSettingsContent>()
+                .dock = Some(dock);
         });
     }
 

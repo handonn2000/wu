@@ -1,4 +1,4 @@
-mod agent_chat_settings;
+pub mod agent_chat_settings;
 mod agent_panel;
 mod chat_panel;
 mod chat_style;
@@ -350,7 +350,9 @@ fn confirm_deactivate_if_working(cx: &mut App) -> Task<anyhow::Result<bool>> {
 
 fn turn_back_on(cx: &mut App) {
     settings::update_settings_file(<dyn fs::Fs>::global(cx), cx, |content, _| {
-        content.agent_chat.get_or_insert_default().enabled = None;
+        content
+            .namespace_mut::<crate::agent_chat_settings::AgentChatSettingsContent>()
+            .enabled = None;
     });
 }
 
@@ -365,7 +367,9 @@ mod tests {
         cx.update(|_, cx| {
             SettingsStore::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |content| {
-                    content.agent_chat.get_or_insert_default().enabled = Some(enabled);
+                    content
+                        .namespace_mut::<crate::agent_chat_settings::AgentChatSettingsContent>()
+                        .enabled = Some(enabled);
                 })
             })
         });
@@ -513,8 +517,10 @@ mod tests {
             watch_enabled(cx);
             <settings::SettingsStore as gpui::UpdateGlobal>::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |content| {
-                    content.agent_chat.get_or_insert_default().while_working =
-                        Some(settings::AgentChatWhileWorking::Steer);
+                    content
+                        .namespace_mut::<crate::agent_chat_settings::AgentChatSettingsContent>()
+                        .while_working =
+                        Some(crate::agent_chat_settings::AgentChatWhileWorking::Steer);
                 });
             });
         });
@@ -778,8 +784,10 @@ mod tests {
             watch_enabled(cx);
             <settings::SettingsStore as gpui::UpdateGlobal>::update_global(cx, |store, cx| {
                 store.update_user_settings(cx, |content| {
-                    content.agent_chat.get_or_insert_default().while_working =
-                        Some(settings::AgentChatWhileWorking::Steer);
+                    content
+                        .namespace_mut::<crate::agent_chat_settings::AgentChatSettingsContent>()
+                        .while_working =
+                        Some(crate::agent_chat_settings::AgentChatWhileWorking::Steer);
                 });
             });
         });

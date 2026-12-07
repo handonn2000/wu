@@ -194,11 +194,13 @@ async fn new_chats_start_with_the_default_effort_and_permission(cx: &mut TestApp
     );
 
     update_chat_settings(cx, |content| {
-        content.default_effort = Some(settings::AgentChatDefaultEffort::High);
-        content.default_permission = Some(settings::AgentChatDefaultPermissionContent {
-            claude_code: Some(settings::ClaudeCodePermissionDefault::Bypass),
-            ..Default::default()
-        });
+        content.default_effort = Some(crate::agent_chat_settings::AgentChatDefaultEffort::High);
+        content.default_permission = Some(
+            crate::agent_chat_settings::AgentChatDefaultPermissionContent {
+                claude_code: Some(crate::agent_chat_settings::ClaudeCodePermissionDefault::Bypass),
+                ..Default::default()
+            },
+        );
     });
     let claude = new_chat_settings(AgentProfileId::CLAUDE_CODE, cx);
     assert_eq!(claude.model.as_deref(), Some("opus"));
@@ -258,7 +260,7 @@ async fn messages_sent_while_working_steer_when_set_to(cx: &mut TestAppContext) 
     let store = new_store(directory.path(), cx);
     use_quick_stopping_claude(&store, cx);
     update_chat_settings(cx, |content| {
-        content.while_working = Some(settings::AgentChatWhileWorking::Steer);
+        content.while_working = Some(crate::agent_chat_settings::AgentChatWhileWorking::Steer);
     });
     let session = store.update(cx, |store, cx| {
         store.create_session(

@@ -14,6 +14,7 @@ mod search;
 mod side_pane;
 mod todo_panel;
 
+use crate::agent_chat_settings::AgentChatSendKey;
 use crate::{
     AgentChatSettings, MoveChatToPanel, MoveChatToTab, RenameChat, Send, Stop, SubmitAnswer,
     chat_style::{
@@ -48,7 +49,7 @@ use markdown::{
 };
 use mermaid_render::{Diagram, DiagramTheme, MermaidDiagrams};
 use project::Project;
-use settings::{AgentChatSendKey, Settings as _};
+use settings::Settings as _;
 use std::time::Instant;
 use std::{
     cell::Cell,

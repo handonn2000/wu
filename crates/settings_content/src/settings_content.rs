@@ -6,6 +6,7 @@ mod language;
 pub mod merge_from;
 mod project;
 mod serde_helper;
+mod settings_namespace;
 mod terminal;
 mod theme;
 mod title_bar;
@@ -24,6 +25,7 @@ pub use serde_helper::{
     serialize_f32_with_two_decimal_places, serialize_optional_f32_with_two_decimal_places,
 };
 use settings_json::parse_json_with_comments;
+pub use settings_namespace::*;
 pub use terminal::*;
 pub use theme::*;
 pub use title_bar::*;
@@ -215,16 +217,6 @@ pub struct SettingsContent {
     #[serde(flatten)]
     pub remote: RemoteSettingsContent,
 
-    /// Settings for agent chats.
-    pub agent_chat: Option<AgentChatSettingsContent>,
-
-    /// Settings related to the file finder.
-    pub file_finder: Option<FileFinderSettingsContent>,
-
-    pub call_hierarchy: Option<CallHierarchySettingsContent>,
-
-    pub git_panel: Option<GitPanelSettingsContent>,
-
     pub tabs: Option<ItemSettingsContent>,
     pub tab_bar: Option<TabBarSettingsContent>,
     pub status_bar: Option<StatusBarSettingsContent>,
@@ -243,8 +235,6 @@ pub struct SettingsContent {
     ///
     /// Default: VSCode
     pub base_keymap: Option<BaseKeymapContent>,
-
-    pub debugger: Option<DebuggerSettingsContent>,
 
     /// Configuration for Diagnostics-related features.
     pub diagnostics: Option<DiagnosticsSettingsContent>,
@@ -321,6 +311,9 @@ pub struct SettingsContent {
     /// Settings for developer-oriented instrumentation tools (profilers,
     /// tracers, etc.) that can be toggled at runtime.
     pub instrumentation: Option<InstrumentationSettingsContent>,
+
+    #[serde(flatten)]
+    pub namespaces: SettingsNamespaces,
 }
 
 /// Configuration for developer-oriented instrumentation tools that collect
@@ -347,6 +340,14 @@ pub struct PerformanceProfilerSettingsContent {
 }
 
 impl SettingsContent {
+    pub fn namespace<T: SettingsNamespace>(&self) -> Option<&T> {
+        self.namespaces.get::<T>()
+    }
+
+    pub fn namespace_mut<T: SettingsNamespace>(&mut self) -> &mut T {
+        self.namespaces.get_or_insert_default::<T>()
+    }
+
     pub fn languages_mut(&mut self) -> &mut HashMap<String, LanguageSettingsContent> {
         &mut self.project.all_languages.languages.0
     }
@@ -355,9 +356,9 @@ impl SettingsContent {
 fallible_options::flattened_deserialize!(SettingsContent {
     sections: { project, theme, extension, workspace, editor, remote },
     options: {
-        agent_chat, call_hierarchy, file_finder, git_panel, tabs, tab_bar, status_bar, activity_bar,
+        tabs, tab_bar, status_bar, activity_bar,
         preview_tabs,
-        auto_update, base_keymap, debugger, diagnostics,
+        auto_update, base_keymap, diagnostics,
         git,
         global_lsp_settings, image_viewer, markdown_preview, hide_mouse,
         log, line_indicator_format, outline_panel, project_panel, search_panel,
@@ -366,6 +367,7 @@ fallible_options::flattened_deserialize!(SettingsContent {
         instrumentation,
     },
     defaults: {},
+    namespaces: namespaces,
 });
 
 fallible_options::flattened_deserialize!(UserSettingsContent {
@@ -511,66 +513,6 @@ impl strum::VariantNames for BaseKeymapContent {
     ];
 }
 
-#[with_fallible_options]
-#[derive(Default, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Clone, MergeFrom)]
-pub struct DebuggerSettingsContent {
-    /// Determines the stepping granularity.
-    ///
-    /// Default: line
-    pub stepping_granularity: Option<SteppingGranularity>,
-    /// Whether the breakpoints should be reused across Wu sessions.
-    ///
-    /// Default: true
-    pub save_breakpoints: Option<bool>,
-    /// Whether to show the debug button in the status bar.
-    ///
-    /// Default: true
-    pub button: Option<bool>,
-    /// Time in milliseconds until timeout error when connecting to a TCP debug adapter
-    ///
-    /// Default: 2000ms
-    pub timeout: Option<u64>,
-    /// Whether to log messages between active debug adapters and Wu
-    ///
-    /// Default: true
-    pub log_dap_communications: Option<bool>,
-    /// Whether to format dap messages in when adding them to debug adapter logger
-    ///
-    /// Default: true
-    pub format_dap_log_messages: Option<bool>,
-    /// The dock position of the debug panel
-    ///
-    /// Default: Left
-    pub dock: Option<DockPosition>,
-}
-
-/// The granularity of one 'step' in the stepping requests `next`, `stepIn`, `stepOut`, and `stepBack`.
-#[derive(
-    PartialEq,
-    Eq,
-    Debug,
-    Hash,
-    Clone,
-    Copy,
-    Deserialize,
-    Serialize,
-    JsonSchema,
-    MergeFrom,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SteppingGranularity {
-    /// The step should allow the program to run until the current statement has finished executing.
-    /// The meaning of a statement is determined by the adapter and it may be considered equivalent to a line.
-    /// For example 'for(int i = 0; i < 10; i++)' could be considered to have 3 statements 'int i = 0', 'i < 10', and 'i++'.
-    Statement,
-    /// The step should allow the program to run until the current source line has executed.
-    Line,
-    /// The step should allow one instruction to execute (e.g. one x86 instruction).
-    Instruction,
-}
-
 #[derive(
     Copy,
     Clone,
@@ -589,211 +531,6 @@ pub enum DockPosition {
     Left,
     Bottom,
     Right,
-}
-
-#[with_fallible_options]
-#[derive(Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug)]
-pub struct GitPanelSettingsContent {
-    /// Whether to show the panel button in the status bar.
-    ///
-    /// Default: true
-    pub button: Option<bool>,
-    /// Where to dock the panel.
-    ///
-    /// Default: right (Agentic layout), left (Classic layout)
-    pub dock: Option<DockPosition>,
-    /// Default width of the panel in pixels.
-    ///
-    /// Default: 360
-    pub default_width: Option<PixelSetting>,
-    /// How entry statuses are displayed.
-    ///
-    /// Default: icon
-    pub status_style: Option<StatusStyle>,
-
-    /// Whether to show file icons in the git panel.
-    ///
-    /// Default: false
-    pub file_icons: Option<bool>,
-
-    /// What to show for directories in the git panel.
-    ///
-    /// Default: icon
-    pub folder_indicator: Option<FolderIndicator>,
-
-    /// How and when the scrollbar should be displayed.
-    ///
-    /// Default: inherits editor scrollbar settings
-    pub scrollbar: Option<ScrollbarSettings>,
-
-    /// What the default branch name should be when
-    /// `init.defaultBranch` is not set in git
-    ///
-    /// Default: main
-    pub fallback_branch_name: Option<String>,
-
-    /// How to sort entries in the git panel.
-    ///
-    /// Default: path
-    pub sort_by: Option<GitPanelSortBy>,
-
-    /// How to group entries in the git panel.
-    ///
-    /// Default: status
-    pub group_by: Option<GitPanelGroupBy>,
-
-    /// Whether to collapse untracked files in the diff panel.
-    ///
-    /// Default: false
-    pub collapse_untracked_diff: Option<bool>,
-
-    /// Whether to show entries with tree or flat view in the panel
-    ///
-    /// Default: false
-    pub tree_view: Option<bool>,
-
-    /// Whether to show the addition/deletion change count next to each file in the Git panel.
-    ///
-    /// Default: true
-    pub diff_stats: Option<bool>,
-
-    /// Whether to show a badge on the git panel icon with the count of uncommitted changes.
-    ///
-    /// Default: true
-    pub show_count_badge: Option<bool>,
-
-    /// Whether the git panel should open on startup.
-    ///
-    /// Default: false
-    pub starts_open: Option<bool>,
-
-    /// Maximum length of the commit message title before a warning is shown.
-    /// Set to 0 to disable.
-    ///
-    /// Default: 0
-    pub commit_title_max_length: Option<usize>,
-
-    /// Default action when clicking a changed file in the Git panel.
-    ///
-    /// Default: project_diff
-    pub entry_primary_click_action: Option<GitPanelClickBehavior>,
-
-    /// How commits are shown in the Git panel's History tab.
-    ///
-    /// Default: detailed
-    pub history_style: Option<GitPanelHistoryStyle>,
-}
-
-#[derive(
-    Default,
-    Copy,
-    Clone,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    PartialEq,
-    Eq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum GitPanelHistoryStyle {
-    /// Two lines per commit, with the author's avatar, the date and the SHA.
-    #[default]
-    Detailed,
-    /// One line per commit, with a branch graph.
-    Graph,
-}
-
-#[derive(
-    Default,
-    Copy,
-    Clone,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    PartialEq,
-    Eq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum GitPanelClickBehavior {
-    /// Open the project diff, showing all changed files.
-    #[default]
-    ProjectDiff,
-    /// Open a single-file diff view.
-    FileDiff,
-    /// Open the file in the editor without a diff view.
-    ViewFile,
-}
-
-#[derive(
-    Copy,
-    Clone,
-    Debug,
-    Default,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    PartialEq,
-    Eq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum GitPanelSortBy {
-    #[default]
-    Path,
-    Name,
-}
-
-#[derive(
-    Copy,
-    Clone,
-    Debug,
-    Default,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    PartialEq,
-    Eq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum GitPanelGroupBy {
-    None,
-    #[default]
-    Status,
-    Staging,
-}
-
-#[derive(
-    Default,
-    Copy,
-    Clone,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    PartialEq,
-    Eq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum StatusStyle {
-    #[default]
-    Icon,
-    LabelColor,
 }
 
 #[with_fallible_options]
@@ -819,58 +556,6 @@ pub struct PanelSettingsContent {
     ///
     /// Default: 240
     pub default_width: Option<PixelSetting>,
-}
-
-#[with_fallible_options]
-#[derive(Clone, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug, PartialEq)]
-pub struct FileFinderSettingsContent {
-    /// Whether to show file icons in the file finder.
-    ///
-    /// Default: true
-    pub file_icons: Option<bool>,
-    /// Determines how much space the file finder can take up in relation to the available window width.
-    ///
-    /// Default: small
-    pub modal_max_width: Option<ModalWidthContent>,
-    /// Determines whether the file finder should skip focus for the active file in search results.
-    ///
-    /// Default: true
-    pub skip_focus_for_active_in_search: Option<bool>,
-    /// Whether to use gitignored files when searching.
-    /// Only the file Wu had indexed will be used, not necessary all the gitignored files.
-    ///
-    /// Default: Smart
-    pub include_ignored: Option<IncludeIgnoredContent>,
-    /// Whether to pre-fill the file finder's query with the text selected in the
-    /// focused item (e.g. an editor or a terminal) when it is opened.
-    ///
-    /// Default: true
-    pub prefill_query_from_selection: Option<bool>,
-}
-
-#[derive(
-    Debug,
-    PartialEq,
-    Eq,
-    Clone,
-    Copy,
-    Default,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum IncludeIgnoredContent {
-    /// Use all gitignored files
-    All,
-    /// Use only the files Wu had indexed
-    Indexed,
-    /// Be smart and search for ignored when called from a gitignored worktree
-    #[default]
-    Smart,
 }
 
 #[derive(
@@ -907,15 +592,6 @@ impl ModalWidthContent {
             ModalWidthContent::Medium => (window_width - gpui::px(1024.)).max(base_width),
         }
     }
-}
-
-#[with_fallible_options]
-#[derive(Clone, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug, PartialEq)]
-pub struct CallHierarchySettingsContent {
-    /// Determines how much space the call hierarchy picker can take up in relation to the available window width.
-    ///
-    /// Default: medium
-    pub modal_max_width: Option<ModalWidthContent>,
 }
 
 #[with_fallible_options]
@@ -1089,361 +765,6 @@ pub struct MarkdownPreviewSettingsContent {
     ///
     /// Default: 800
     pub max_width: Option<PixelSetting>,
-}
-
-/// Settings for agent chats.
-#[with_fallible_options]
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, MergeFrom, Default, PartialEq)]
-pub struct AgentChatSettingsContent {
-    /// Show agent chats in Wu. When off, the agent panel, its commands and all agent work are
-    /// hidden, and running agents stop.
-    ///
-    /// Default: true
-    pub enabled: Option<bool>,
-    /// Which side of the window the agent panel docks to.
-    ///
-    /// Default: left
-    pub dock: Option<DockSide>,
-    /// Which side of the window a chat docks to when you move it out of its tab.
-    ///
-    /// Default: right
-    pub chat_panel_dock: Option<DockSide>,
-    /// Which key sends a message from the chat box.
-    ///
-    /// Default: "enter"
-    pub send_with: Option<AgentChatSendKey>,
-    /// Fold each turn's thinking, tool calls and narration into one line, leaving only the reply.
-    ///
-    /// Default: false
-    pub compact_transcript: Option<bool>,
-    /// The layout of the model and effort picker.
-    ///
-    /// Default: "full"
-    pub model_picker: Option<AgentChatModelPickerLayout>,
-    /// Show a microphone button in the chat box for on-device dictation.
-    ///
-    /// Default: true
-    pub dictation: Option<bool>,
-    /// Play a sound when an agent finishes.
-    ///
-    /// Default: true
-    pub sound_when_done: Option<bool>,
-    /// Play a sound when an agent needs your input.
-    ///
-    /// Default: true
-    pub sound_when_needs_input: Option<bool>,
-    /// Play a sound when an agent fails.
-    ///
-    /// Default: true
-    pub sound_on_error: Option<bool>,
-    /// Show a desktop notification when an agent finishes, needs input or fails.
-    ///
-    /// Default: false
-    pub notifications: Option<bool>,
-    /// Only notify when Wu is not the active app.
-    ///
-    /// Default: true
-    pub notify_only_in_background: Option<bool>,
-    /// Compact Claude Code and Codex chats once their context reaches `auto_compact_limit`.
-    /// When off, each agent compacts on its own when the context is nearly full.
-    ///
-    /// Default: false
-    pub auto_compact: Option<bool>,
-    /// The context size, in tokens, at which to compact. Between 100K and 1M.
-    ///
-    /// Default: 200000
-    pub auto_compact_limit: Option<ContextTokens>,
-    /// The effort new chats start with. "last_used" keeps the effort of your last chat with that
-    /// agent. A model that doesn't offer the effort uses its own default.
-    ///
-    /// Default: "last_used"
-    pub default_effort: Option<AgentChatDefaultEffort>,
-    /// The permission mode new chats start with, for each agent.
-    pub default_permission: Option<AgentChatDefaultPermissionContent>,
-    /// Which agents appear in the new chat menu and in Continue Saved Chat.
-    pub agents: Option<AgentChatAgentsContent>,
-    /// What a message sent while the agent is working does.
-    ///
-    /// Default: "queue"
-    pub while_working: Option<AgentChatWhileWorking>,
-    /// Ask before quitting or restarting Wu while an agent is working, since that stops it.
-    ///
-    /// Default: true
-    pub confirm_quit_while_working: Option<bool>,
-    /// Keep the computer from going to sleep while an agent is working.
-    ///
-    /// Default: true
-    pub prevent_idle_sleep: Option<bool>,
-    /// Let Claude Code chats use your Chrome browser through the Claude in Chrome extension.
-    ///
-    /// Default: true
-    pub claude_in_chrome: Option<bool>,
-    /// How the Git panel writes commit messages.
-    pub commit_message: Option<AgentChatCommitMessageContent>,
-}
-
-#[with_fallible_options]
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, MergeFrom, Default, PartialEq)]
-pub struct AgentChatCommitMessageContent {
-    /// The agent that writes commit messages. When unset, the first installed agent.
-    pub agent: Option<AgentChatAgent>,
-    /// The model the agent uses. When unset, a small, fast model.
-    pub model: Option<String>,
-    /// Extra instructions for commit messages, such as the language or style to use.
-    pub instructions: Option<String>,
-}
-
-#[with_fallible_options]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    Default,
-    PartialEq,
-    Eq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentChatAgent {
-    #[default]
-    Automatic,
-    #[strum(serialize = "Claude Code")]
-    ClaudeCode,
-    Codex,
-    #[strum(serialize = "OpenCode")]
-    Opencode,
-    Antigravity,
-}
-
-#[with_fallible_options]
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, MergeFrom, Default, PartialEq)]
-pub struct AgentChatDefaultPermissionContent {
-    /// Default: "auto"
-    pub claude_code: Option<ClaudeCodePermissionDefault>,
-    /// Default: "auto"
-    pub codex: Option<CodexPermissionDefault>,
-    /// Default: "auto"
-    pub opencode: Option<OpencodePermissionDefault>,
-    /// Default: "auto"
-    pub antigravity: Option<AntigravityPermissionDefault>,
-}
-
-#[with_fallible_options]
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, MergeFrom, Default, PartialEq)]
-pub struct AgentChatAgentsContent {
-    /// Default: true
-    pub claude_code: Option<bool>,
-    /// Default: true
-    pub codex: Option<bool>,
-    /// Default: true
-    pub opencode: Option<bool>,
-    /// Default: true
-    pub antigravity: Option<bool>,
-}
-
-#[with_fallible_options]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    Default,
-    PartialEq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentChatDefaultEffort {
-    #[default]
-    #[strum(serialize = "Last Used")]
-    LastUsed,
-    Minimal,
-    Low,
-    Medium,
-    High,
-    #[serde(rename = "xhigh")]
-    #[strum(serialize = "X-High")]
-    XHigh,
-    Max,
-}
-
-#[with_fallible_options]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    Default,
-    PartialEq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ClaudeCodePermissionDefault {
-    Ask,
-    #[strum(serialize = "Accept Edits")]
-    AcceptEdits,
-    #[default]
-    Auto,
-    #[strum(serialize = "Don't Ask")]
-    DontAsk,
-    Bypass,
-}
-
-#[with_fallible_options]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    Default,
-    PartialEq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum CodexPermissionDefault {
-    #[strum(serialize = "Read Only")]
-    ReadOnly,
-    #[default]
-    Auto,
-    #[strum(serialize = "Approve for Me")]
-    ApproveForMe,
-    #[strum(serialize = "Full Access")]
-    FullAccess,
-}
-
-#[with_fallible_options]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    Default,
-    PartialEq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum OpencodePermissionDefault {
-    Ask,
-    #[strum(serialize = "Accept Edits")]
-    AcceptEdits,
-    #[default]
-    Auto,
-    #[strum(serialize = "Full Access")]
-    FullAccess,
-}
-
-#[with_fallible_options]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    Default,
-    PartialEq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum AntigravityPermissionDefault {
-    Ask,
-    #[strum(serialize = "Accept Edits")]
-    AcceptEdits,
-    #[default]
-    Auto,
-    #[strum(serialize = "Full Access")]
-    FullAccess,
-}
-
-#[with_fallible_options]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    Default,
-    PartialEq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentChatWhileWorking {
-    /// The message waits in the queue and is sent when the agent finishes.
-    #[default]
-    Queue,
-    /// The message is sent right away, so the agent sees it mid-task.
-    Steer,
-}
-
-#[with_fallible_options]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    Default,
-    PartialEq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentChatSendKey {
-    /// Enter sends; Shift-Enter adds a line.
-    #[default]
-    Enter,
-    /// Cmd-Enter (Ctrl-Enter on Linux and Windows) sends; Enter adds a line.
-    ModifierEnter,
-}
-
-#[with_fallible_options]
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    MergeFrom,
-    Default,
-    PartialEq,
-    strum::VariantArray,
-    strum::VariantNames,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentChatModelPickerLayout {
-    /// A model list with an effort row and options below it.
-    #[default]
-    Full,
-    /// An effort slider above a short model list.
-    Compact,
 }
 
 /// The settings for the image viewer.

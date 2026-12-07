@@ -71,9 +71,29 @@ pub struct CallHierarchySettings {
     pub modal_max_width: settings::ModalWidthContent,
 }
 
+#[settings::with_fallible_options]
+#[derive(
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    settings::MergeFrom,
+    Debug,
+    PartialEq,
+)]
+pub struct CallHierarchySettingsContent {
+    /// Determines how much space the call hierarchy picker can take up in relation to the available window width.
+    ///
+    /// Default: medium
+    pub modal_max_width: Option<settings::ModalWidthContent>,
+}
+
+settings::settings_namespace!(CallHierarchySettingsContent, "call_hierarchy");
+
 impl Settings for CallHierarchySettings {
     fn from_settings(content: &settings::SettingsContent) -> Self {
-        let call_hierarchy = content.call_hierarchy.as_ref().unwrap();
+        let call_hierarchy = content.namespace::<CallHierarchySettingsContent>().unwrap();
         Self {
             modal_max_width: call_hierarchy.modal_max_width.unwrap(),
         }

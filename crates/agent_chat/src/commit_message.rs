@@ -278,8 +278,7 @@ pub fn commit_message_menu(
 fn pick(kind: Option<AgentProfileId>, model: Option<String>, cx: &mut App) {
     settings::update_settings_file(<dyn fs::Fs>::global(cx), cx, move |content, _| {
         let commit_message = content
-            .agent_chat
-            .get_or_insert_default()
+            .namespace_mut::<crate::agent_chat_settings::AgentChatSettingsContent>()
             .commit_message
             .get_or_insert_default();
         commit_message.agent = kind.as_ref().and_then(AgentChatSettings::to_setting_agent);

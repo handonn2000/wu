@@ -43,22 +43,29 @@ where
     (Some(value), ParseStatus::Success)
 }
 
-pub(crate) fn deserialize<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+#[doc(hidden)]
+pub fn deserialize<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::Deserialize<'de> + FallibleOption,
 {
     match T::deserialize(deserializer) {
         Ok(value) => Ok(value),
-        Err(e) => ERRORS.with_borrow_mut(|errors| {
-            if let Some(errors) = errors {
-                errors.push(anyhow::anyhow!("{}", e));
-                Ok(Default::default())
-            } else {
-                Err(e)
-            }
-        }),
+        Err(error) => recover_from_error(error),
     }
+}
+
+/// While [`parse_json`] runs, records the error and yields the default value so that parsing
+/// continues; otherwise fails with the error.
+pub(crate) fn recover_from_error<T: Default, E: std::fmt::Display>(error: E) -> Result<T, E> {
+    ERRORS.with_borrow_mut(|errors| {
+        if let Some(errors) = errors {
+            errors.push(anyhow::anyhow!("{}", error));
+            Ok(T::default())
+        } else {
+            Err(error)
+        }
+    })
 }
 
 pub trait FallibleOption: Default {}
@@ -68,7 +75,8 @@ macro_rules! flattened_deserialize {
     ($type_name:ty {
         sections: { $($section:ident),* $(,)? },
         options: { $($option_field:ident),* $(,)? },
-        defaults: { $($default_field:ident),* $(,)? } $(,)?
+        defaults: { $($default_field:ident),* $(,)? }
+        $(, namespaces: $namespaces_field:ident)? $(,)?
     }) => {
         impl $type_name {
             #[doc(hidden)]
@@ -99,11 +107,16 @@ macro_rules! flattened_deserialize {
                                 stringify!($default_field),
                             )?;
                     )*
+                    $(
+                        let $namespaces_field =
+                            $crate::SettingsNamespaces::take_from_object(&mut object)?;
+                    )*
                     let rest = serde_json::Value::Object(object);
                     Ok(Self {
                         $($section: $crate::fallible_options::section(&rest)?,)*
                         $($option_field,)*
                         $($default_field,)*
+                        $($namespaces_field,)*
                     })
                 })()
                 .map_err(serde::de::Error::custom)

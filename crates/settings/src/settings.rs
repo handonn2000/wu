@@ -8,14 +8,14 @@ mod settings_file;
 mod settings_store;
 mod vscode_import;
 
-pub use settings_macros::RegisterSetting;
+pub use settings_macros::{MergeFrom, RegisterSetting, with_fallible_options};
 
 pub mod settings_content {
     pub use ::settings_content::*;
 }
 
 pub mod fallible_options {
-    pub use ::settings_content::{FallibleOption, parse_json};
+    pub use ::settings_content::{FallibleOption, deserialize, parse_json};
 }
 
 #[doc(hidden)]
