@@ -3,7 +3,7 @@ use std::{path::Path, sync::Mutex, time::Duration};
 use agent_spi::{
     AgentEvent, AgentLoop as _, AgentProfileId, DoneStatus, Model, ModelCompletionRequest,
     ModelFinishReason, ModelMessage, ModelProvider, ModelStreamChunk, ModelToolCall,
-    PermissionMode, RunControls, RunRequest, SessionEnvironment,
+    PermissionMode, RunControls, RunRequest, SessionEnvironment, UserInputAnswer,
 };
 use futures::{
     TryStreamExt as _,
@@ -582,4 +582,182 @@ async fn git_tools_read_the_diff_and_stage_only_the_requested_hunk(cx: &mut Test
         .expect("fake repository state")
         .expect("indexed file");
     assert_eq!(index, b"ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+}
+
+struct MutatingToolScript(Mutex<Vec<ModelCompletionRequest>>);
+
+#[async_trait]
+impl ModelProvider for MutatingToolScript {
+    fn provider_id(&self) -> &str {
+        "test-mutating-ide-provider"
+    }
+
+    async fn list_models(&self, _: bool) -> Result<Vec<Model>> {
+        Ok(Vec::new())
+    }
+
+    async fn stream_completion(
+        &self,
+        request: ModelCompletionRequest,
+        _: CancellationToken,
+    ) -> Result<BoxStream<'static, Result<ModelStreamChunk>>> {
+        let mut requests = self.0.lock().expect("mutating tool requests");
+        let events = if requests.is_empty() {
+            vec![
+                ModelStreamChunk::ToolCall(ModelToolCall {
+                    id: "stage".into(),
+                    name: "stage_git_hunks".into(),
+                    input: json!({"path":"file.txt","start":0,"end":4}),
+                }),
+                ModelStreamChunk::ToolCall(ModelToolCall {
+                    id: "edit".into(),
+                    name: "edit_editor_buffer".into(),
+                    input: json!({"path":"file.txt","old_text":"SEVEN","new_text":"Seven"}),
+                }),
+                ModelStreamChunk::Finished(ModelFinishReason::ToolCalls),
+            ]
+        } else {
+            vec![ModelStreamChunk::Finished(ModelFinishReason::Stop)]
+        };
+        requests.push(request);
+        Ok(stream::iter(events.into_iter().map(Ok)).boxed())
+    }
+}
+
+#[gpui::test]
+async fn read_only_and_dont_ask_block_buffer_edits_and_git_staging(cx: &mut TestAppContext) {
+    init_ide_test(cx);
+    let committed = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+    let working = "ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n";
+    for (permission, allowed) in [
+        (PermissionMode::ReadOnly, false),
+        (PermissionMode::DontAsk, false),
+        (PermissionMode::Ask, true),
+        (PermissionMode::AcceptEdits, true),
+        (PermissionMode::FullAccess, true),
+    ] {
+        let filesystem = FakeFs::new(cx.executor());
+        filesystem
+            .insert_tree(Path::new("/repo"), json!({".git": {}, "file.txt": working}))
+            .await;
+        filesystem.set_head_for_repo(
+            Path::new("/repo/.git"),
+            &[("file.txt", committed.into())],
+            "deadbeef",
+        );
+        filesystem.set_index_for_repo(Path::new("/repo/.git"), &[("file.txt", committed.into())]);
+        let project = Project::test(filesystem.clone(), [Path::new("/repo")], cx).await;
+        let buffer = project
+            .update(cx, |project, cx| {
+                project.open_local_buffer("/repo/file.txt", cx)
+            })
+            .await
+            .expect("open buffer");
+        cx.executor().run_until_parked();
+        let session = cx.update(|cx| IdeToolSession::new(&project, cx));
+        let provider = Arc::new(MutatingToolScript(Mutex::new(Vec::new())));
+        let agent = NativeReactLoop::new(provider.clone(), session.tools().iter().cloned())
+            .expect("unique tools");
+        let (_steering, steering) = tokio::sync::mpsc::channel(1);
+        let (_permissions, permission_receiver) = tokio::sync::watch::channel(permission);
+        let events = agent
+            .execute_run(
+                AgentProfileId::new_static("native-ide-permission-test"),
+                RunRequest {
+                    prompt: "Stage the first hunk, then edit the buffer.".into(),
+                    model: None,
+                    reasoning: None,
+                    model_options: Default::default(),
+                    cwd: "/repo".into(),
+                    permission,
+                    resume: None,
+                    fork: None,
+                    attachments: Vec::new(),
+                    skills: Vec::new(),
+                    auto_compact_tokens: None,
+                    chrome: false,
+                    drop_prompt: None,
+                    ephemeral: true,
+                },
+                Arc::new(SessionEnvironment::default()),
+                RunControls {
+                    request_input: Box::new(|questions| {
+                        let (sender, receiver) = tokio::sync::oneshot::channel();
+                        let answers = questions
+                            .into_iter()
+                            .map(|question| UserInputAnswer {
+                                question_id: question.id,
+                                labels: vec!["Allow".into()],
+                            })
+                            .collect();
+                        sender.send(answers).expect("test input receiver");
+                        receiver
+                    }),
+                    steering,
+                    interrupt: CancellationToken::new(),
+                    permission: permission_receiver,
+                },
+            )
+            .await
+            .expect("native run")
+            .try_collect::<Vec<_>>()
+            .await
+            .expect("native events");
+        cx.executor().run_until_parked();
+        assert!(
+            matches!(
+                events.last(),
+                Some(AgentEvent::Done {
+                    status: DoneStatus::Completed,
+                    ..
+                })
+            ),
+            "{permission:?}: {events:?}"
+        );
+        let requests = provider.0.lock().expect("mutating tool requests");
+        let failed_calls = requests
+            .last()
+            .map(|request| {
+                request
+                    .messages
+                    .iter()
+                    .filter_map(|message| match message {
+                        ModelMessage::ToolResult {
+                            call_id,
+                            is_error: true,
+                            ..
+                        } => Some(call_id.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let expected_failures: &[&str] = if allowed { &[] } else { &["stage", "edit"] };
+        assert_eq!(failed_calls, expected_failures, "{permission:?}");
+        let index = filesystem
+            .with_git_state(Path::new("/repo/.git"), false, |state| {
+                state
+                    .index_contents
+                    .get(&git::repository::repo_path("file.txt"))
+                    .cloned()
+            })
+            .expect("fake repository state")
+            .expect("indexed file");
+        let expected_index = if allowed {
+            "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+        } else {
+            committed
+        };
+        assert_eq!(index, expected_index.as_bytes(), "{permission:?}");
+        let expected_text = if allowed {
+            "ONE\ntwo\nthree\nfour\nfive\nsix\nSeven\n"
+        } else {
+            working
+        };
+        assert_eq!(
+            buffer.read_with(cx, |buffer, _| buffer.text()),
+            expected_text,
+            "{permission:?}"
+        );
+    }
 }

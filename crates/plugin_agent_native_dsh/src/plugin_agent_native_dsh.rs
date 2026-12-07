@@ -416,16 +416,18 @@ impl TurnRunner {
         for middleware in &self.environment.middlewares {
             check_decision(middleware.on_pre_tool_call(&mut pending).await?)?;
         }
-        let guardrail_allows = matches!(
-            NativeGuardrails.on_pre_tool_call(&mut pending).await?,
-            MiddlewareDecision::Continue
-        );
+        let requirement = tool.required_permission();
+        let guardrail_allows = !denies_without_asking(pending.permission, requirement)
+            && matches!(
+                NativeGuardrails.on_pre_tool_call(&mut pending).await?,
+                MiddlewareDecision::Continue
+            );
         self.emit(AgentEvent::ToolCall {
             id: call.id.clone(),
             call: pending.call,
         })
         .await?;
-        let result = if guardrail_allows && self.approve(call, tool.required_permission()).await {
+        let result = if guardrail_allows && self.approve(call, requirement).await {
             tool.execute(call.input.clone(), context).await
         } else {
             Err(anyhow!("Tool permission denied"))
@@ -477,6 +479,19 @@ impl TurnRunner {
             }
         }
     }
+}
+
+/// `DontAsk` never prompts and the native agent has no allowlist, so like `ReadOnly` it
+/// denies every tool that needs more than read access. The tool's declared requirement is
+/// checked because many tools, such as git staging, describe themselves as `ToolCall::Unknown`.
+fn denies_without_asking(
+    permission: PermissionMode,
+    requirement: ToolPermissionRequirement,
+) -> bool {
+    matches!(
+        permission,
+        PermissionMode::ReadOnly | PermissionMode::DontAsk
+    ) && requirement != ToolPermissionRequirement::Read
 }
 
 struct NativeGuardrails;
