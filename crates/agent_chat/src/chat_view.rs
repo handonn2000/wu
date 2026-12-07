@@ -873,8 +873,10 @@ impl ChatView {
             self.save_queued_edit(prompt, window, cx);
             return;
         }
-        self.session
-            .update(cx, |session, cx| session.send_message(prompt, cx));
+        self.session.update(cx, |session, cx| {
+            session.bind_native_project(&self.project);
+            session.send_message(prompt, cx);
+        });
         self.glide_to_bottom(cx);
     }
 

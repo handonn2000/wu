@@ -107,6 +107,8 @@ members = [
     "crates/picker_preview",
     "crates/platform_title_bar",
     "crates/prettier",
+    "crates/plugin_agent_native_dsh",
+    "crates/plugin_ide_agent_tools",
     "crates/project",
     "crates/project_benchmarks",
     "crates/project_panel",
@@ -306,6 +308,8 @@ picker = { path = "crates/picker" }
 picker_preview = { path = "crates/picker_preview" }
 platform_title_bar = { path = "crates/platform_title_bar" }
 prettier = { path = "crates/prettier" }
+plugin_agent_native_dsh = { path = "crates/plugin_agent_native_dsh" }
+plugin_ide_agent_tools = { path = "crates/plugin_ide_agent_tools" }
 project = { path = "crates/project" }
 project_panel = { path = "crates/project_panel" }
 project_symbols = { path = "crates/project_symbols" }

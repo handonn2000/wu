@@ -56,6 +56,16 @@ See [INSTALL.md](https://github.com/dstrml/wu/blob/main/docs/INSTALL.md) for mor
 
 See [docs](https://wu.dstrml.org).
 
+### Native DeepSeek agent
+
+Set `WU_NATIVE_DEEPSEEK_API_KEY` in the environment of the Wu process, then
+choose **DeepSeek** in a new agent chat. Set `WU_NATIVE_DEEPSEEK_MODEL` to
+override the default `deepseek-flash` model.
+
+The agent can read unsaved editor text and diagnostics. Approved edits stay in
+the buffer until you save, and one Undo reverses each tool edit. Prompts and
+tool results used by the model are sent to DeepSeek.
+
 ## Building
 
 Wu builds the same way Zed does. See the [Zed development docs](https://zed.dev/docs/development).

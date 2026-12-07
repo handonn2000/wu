@@ -42,6 +42,42 @@ pub fn redact_command(command: &str) -> String {
         .to_string()
 }
 
+pub fn redact_secrets(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let markers = ["bearer ", "basic ", "sk-", "ghp_", "xox", "api_key="];
+    let mut result = String::new();
+    let mut offset = 0;
+    while let Some((start, marker)) = markers
+        .iter()
+        .filter_map(|marker| {
+            lower[offset..]
+                .find(marker)
+                .map(|at| (offset + at, *marker))
+        })
+        .min_by_key(|(at, _)| *at)
+    {
+        let credential = if marker.ends_with(' ') || marker.ends_with('=') {
+            start + marker.len()
+        } else {
+            start
+        };
+        let credential = credential + text[credential..].len()
+            - text[credential..]
+                .trim_start_matches(|c: char| c.is_whitespace() || c == '\"' || c == '\'')
+                .len();
+        let end = text[credential..]
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '\"' | '\'' | ',' | ';' | '&' | '<' | '>')
+            })
+            .map_or(text.len(), |at| credential + at);
+        result.push_str(&text[offset..credential]);
+        result.push_str("[REDACTED]");
+        offset = end.max(start + marker.len());
+    }
+    result.push_str(&text[offset..]);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

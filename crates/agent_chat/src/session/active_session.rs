@@ -108,6 +108,8 @@ pub struct AgentSession {
     pub(super) run_failed: bool,
     pub(super) harness: Arc<dyn Harness>,
     pub(super) agent_loop: Arc<dyn AgentLoop>,
+    native_project: Option<gpui::WeakEntity<project::Project>>,
+    native_sandbox: Option<Arc<agent_spi::SandboxSelection>>,
     pub(super) capabilities: AgentCapabilities,
     pub(super) display_name: SharedString,
     pub(super) restart_on_next_send: bool,
@@ -198,6 +200,8 @@ impl AgentSession {
             run_failed: false,
             harness,
             agent_loop,
+            native_project: None,
+            native_sandbox: None,
             capabilities,
             display_name,
             restart_on_next_send: false,
@@ -912,6 +916,25 @@ impl AgentSession {
         self.answer(id, answers, cx);
     }
 
+    pub(crate) fn bind_native_project(&mut self, project: &gpui::Entity<project::Project>) {
+        if self.agent_loop.loop_id() == plugin_agent_native_dsh::NATIVE_REACT_LOOP_ID {
+            self.native_project = Some(project.downgrade());
+            if self.native_sandbox.is_none() {
+                self.set_native_sandbox(Arc::new(
+                    plugin_agent_native_dsh::WorktreeJailedSandbox::new(self.metadata.cwd.clone()),
+                ));
+            }
+        }
+    }
+
+    pub fn set_native_sandbox(&mut self, provider: Arc<dyn agent_spi::SandboxProvider>) {
+        if let Some(selection) = &self.native_sandbox {
+            selection.replace(provider);
+        } else {
+            self.native_sandbox = Some(Arc::new(agent_spi::SandboxSelection::new(provider)));
+        }
+    }
+
     pub(super) fn start_run(&mut self, prompt: Prompt, cx: &mut Context<Self>) {
         self.restart_on_next_send = false;
         self.unsent_settings = false;
@@ -925,7 +948,21 @@ impl AgentSession {
         }
         let profile_id = self.metadata.kind.clone();
         let agent_loop = self.agent_loop.clone();
-        let environment = Arc::new(SessionEnvironment::from_app(cx));
+        let mut environment = SessionEnvironment::from_app(cx);
+        let ide_tools = self
+            .native_project
+            .as_ref()
+            .and_then(gpui::WeakEntity::upgrade)
+            .and_then(|project| {
+                let tools = wu_kernel::PluginRegistry::try_global(cx)?
+                    .try_shared(&plugin_ide_agent_tools::IDE_AGENT_TOOLS)?;
+                Some(tools.bind(&project, cx))
+            });
+        if let Some(tools) = &ide_tools {
+            environment.tools.extend_from_slice(tools.tools());
+        }
+        environment.sandbox_selection = self.native_sandbox.clone();
+        let environment = Arc::new(environment);
         if self.metadata.native_session_id.is_none() {
             self.metadata.context = None;
         }
@@ -997,6 +1034,7 @@ impl AgentSession {
                 .await
         });
         let events = cx.spawn(async move |this, cx| {
+            let _ide_tools = ide_tools;
             let stream = match run.await {
                 Ok(Ok(stream)) => stream,
                 Ok(Err(error)) => {

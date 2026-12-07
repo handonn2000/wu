@@ -1,0 +1,42 @@
+[package]
+name = "plugin_ide_agent_tools"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/plugin_ide_agent_tools.rs"
+doctest = false
+
+[features]
+default = []
+
+[dependencies]
+agent_spi.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+gpui.workspace = true
+git.workspace = true
+language.workspace = true
+project.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wu_kernel.workspace = true
+
+[dev-dependencies]
+http_client.workspace = true
+plugin_agent_native_dsh.workspace = true
+reqwest_client.workspace = true
+language = { workspace = true, features = ["test-support"] }
+lsp = { workspace = true, features = ["test-support"] }
+editor.workspace = true
+workspace = { workspace = true, features = ["test-support"] }
+tokio.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+project = { workspace = true, features = ["test-support"] }
+wu_kernel = { workspace = true, features = ["test-support"] }

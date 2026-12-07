@@ -155,57 +155,21 @@ pub(crate) fn describe_exit(status: Option<std::process::ExitStatus>) -> String 
     i18n::t!("unknown exit").to_string()
 }
 
-fn redact_secrets(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    let markers = ["bearer ", "basic ", "sk-", "ghp_", "xox", "api_key="];
-    let mut result = String::new();
-    let mut offset = 0;
-    while let Some((start, marker)) = markers
-        .iter()
-        .filter_map(|marker| {
-            lower[offset..]
-                .find(marker)
-                .map(|at| (offset + at, *marker))
-        })
-        .min_by_key(|(at, _)| *at)
-    {
-        let credential = if marker.ends_with(' ') || marker.ends_with('=') {
-            start + marker.len()
-        } else {
-            start
-        };
-        let credential = credential + text[credential..].len()
-            - text[credential..]
-                .trim_start_matches(|c: char| c.is_whitespace() || c == '\"' || c == '\'')
-                .len();
-        let end = text[credential..]
-            .find(|c: char| {
-                c.is_whitespace() || matches!(c, '\"' | '\'' | ',' | ';' | '&' | '<' | '>')
-            })
-            .map_or(text.len(), |at| credential + at);
-        result.push_str(&text[offset..credential]);
-        result.push_str("[REDACTED]");
-        offset = end.max(start + marker.len());
-    }
-    result.push_str(&text[offset..]);
-    result
-}
-
 #[cfg(test)]
 #[test]
 fn crash_diagnostics_redact_credentials_but_keep_context() {
     let raw = "request failed: Bearer secret-one Basic secret-two sk-private ghp-private ghp_private xoxp-private api_key=private&code=401 café";
-    let clean = redact_secrets(raw);
+    let clean = util::redact::redact_secrets(raw);
     assert_eq!(
         clean,
         "request failed: Bearer [REDACTED] Basic [REDACTED] [REDACTED] ghp-private [REDACTED] [REDACTED] api_key=[REDACTED]&code=401 café"
     );
     assert_eq!(
-        redact_secrets("Authorization: bEaReR token"),
+        util::redact::redact_secrets("Authorization: bEaReR token"),
         "Authorization: bEaReR [REDACTED]"
     );
     assert_eq!(
-        redact_secrets("Bearer   hidden api_key=\"secret\""),
+        util::redact::redact_secrets("Bearer   hidden api_key=\"secret\""),
         "Bearer   [REDACTED] api_key=\"[REDACTED]\""
     );
     let tail = StderrTail::default();
@@ -226,7 +190,7 @@ pub(crate) fn crash_message(
             "{name} exited unexpectedly ({status}): {output}",
             name = name,
             status = status,
-            output = redact_secrets(&tail)
+            output = util::redact::redact_secrets(&tail)
         )
         .to_string(),
         None => i18n::t!(

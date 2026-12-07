@@ -197,16 +197,24 @@ pub struct LoopCapabilities {
 #[derive(Clone, Default)]
 pub struct SessionEnvironment {
     pub middlewares: Vec<Arc<dyn AgentMiddleware>>,
+    pub tools: Vec<Arc<dyn crate::AgentTool>>,
+    pub sandbox_selection: Option<Arc<crate::SandboxSelection>>,
 }
 
 impl SessionEnvironment {
     pub fn new(middlewares: Vec<Arc<dyn AgentMiddleware>>) -> Self {
-        Self { middlewares }
+        Self {
+            middlewares,
+            tools: Vec::new(),
+            sandbox_selection: None,
+        }
     }
 
     pub fn from_app(cx: &App) -> Self {
         Self {
             middlewares: agent_middleware_registry(cx).middlewares(),
+            tools: Vec::new(),
+            sandbox_selection: None,
         }
     }
 }

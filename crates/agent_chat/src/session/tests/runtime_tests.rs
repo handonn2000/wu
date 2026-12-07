@@ -1389,3 +1389,164 @@ async fn empty_reasoning_never_adds_a_thought(cx: &mut TestAppContext) {
         assert_eq!(session.entries().len(), 1);
     });
 }
+
+struct SandboxReadScript(std::sync::Mutex<Vec<agent_spi::ModelCompletionRequest>>);
+
+#[async_trait::async_trait]
+impl agent_spi::ModelProvider for SandboxReadScript {
+    fn provider_id(&self) -> &str {
+        "test-sandbox-read"
+    }
+
+    async fn list_models(&self, _: bool) -> anyhow::Result<Vec<Model>> {
+        Ok(Vec::new())
+    }
+
+    async fn stream_completion(
+        &self,
+        request: agent_spi::ModelCompletionRequest,
+        _: CancellationToken,
+    ) -> anyhow::Result<
+        futures::stream::BoxStream<'static, anyhow::Result<agent_spi::ModelStreamChunk>>,
+    > {
+        use futures::StreamExt as _;
+        let answered = matches!(
+            request.messages.last(),
+            Some(agent_spi::ModelMessage::ToolResult { .. })
+        );
+        let mut requests = self.0.lock().expect("sandbox read requests");
+        let events = if answered {
+            vec![
+                agent_spi::ModelStreamChunk::TextDelta("done".into()),
+                agent_spi::ModelStreamChunk::Finished(agent_spi::ModelFinishReason::Stop),
+            ]
+        } else {
+            vec![
+                agent_spi::ModelStreamChunk::ToolCall(agent_spi::ModelToolCall {
+                    id: format!("read-{}", requests.len()),
+                    name: "read_sandbox_file".into(),
+                    input: serde_json::json!({"path":"marker"}),
+                }),
+                agent_spi::ModelStreamChunk::Finished(agent_spi::ModelFinishReason::ToolCalls),
+            ]
+        };
+        requests.push(request);
+        Ok(futures::stream::iter(events.into_iter().map(Ok)).boxed())
+    }
+}
+
+struct MockDevContainer;
+
+#[async_trait::async_trait]
+impl agent_spi::SandboxProvider for MockDevContainer {
+    fn id(&self) -> &str {
+        "mock-dev-container"
+    }
+
+    async fn open(
+        &self,
+        _: &Path,
+        _: &CancellationToken,
+    ) -> anyhow::Result<Arc<dyn agent_spi::ActiveSandbox>> {
+        Ok(Arc::new(MockDevContainer))
+    }
+}
+
+#[async_trait::async_trait]
+impl agent_spi::ActiveSandbox for MockDevContainer {
+    async fn read_file(&self, _: &Path, _: &CancellationToken) -> anyhow::Result<Vec<u8>> {
+        Ok(b"container Authorization: Bearer private-marker".to_vec())
+    }
+
+    async fn write_file(&self, _: &Path, _: &[u8], _: &CancellationToken) -> anyhow::Result<()> {
+        anyhow::bail!("unexpected write");
+    }
+
+    async fn execute(
+        &self,
+        _: agent_spi::SandboxCommand,
+        _: &CancellationToken,
+    ) -> anyhow::Result<agent_spi::SandboxOutput> {
+        anyhow::bail!("unexpected process");
+    }
+}
+
+#[gpui::test]
+async fn native_chat_switches_sandbox_between_turns_without_restarting(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    std::fs::write(directory.path().join("marker"), "local").expect("write marker");
+    let store = new_store(directory.path(), cx);
+    let provider = Arc::new(SandboxReadScript(std::sync::Mutex::new(Vec::new())));
+    let native_loop = Arc::new(
+        plugin_agent_native_dsh::NativeReactLoop::new(
+            provider.clone(),
+            [Arc::new(plugin_agent_native_dsh::ReadSandboxFile) as Arc<dyn agent_spi::AgentTool>],
+        )
+        .expect("native loop"),
+    );
+    let profile = AgentProfileId::new_static("test.native-chat");
+    cx.update(|cx| {
+        let kernel = wu_kernel::init(cx);
+        agent_spi::ensure_agent_registry(cx);
+        kernel
+            .register(plugin_agent_native_dsh::NativeAgentPlugin::new(
+                profile.clone(),
+                gpui::SharedString::new_static("Native test chat"),
+                provider.clone(),
+                native_loop,
+            ))
+            .expect("register native agent");
+        kernel
+            .activate_plugin(&wu_kernel::PluginId::new_static("wu.agent.native"), cx)
+            .expect("activate native agent");
+    });
+    let session = store.update(cx, |store, cx| {
+        store.create_session(profile.clone(), directory.path().to_path_buf(), cx)
+    });
+    let chat_id = session_id(&session, cx);
+    session.update(cx, |session, cx| {
+        session.update_settings(
+            |settings| settings.permission = PermissionMode::ReadOnly,
+            cx,
+        );
+        session.set_native_sandbox(Arc::new(plugin_agent_native_dsh::LocalHostSandbox));
+        session.send_message("read the marker", cx);
+    });
+    run_until(cx, |cx| {
+        session.read_with(cx, |session, _| !session.is_working())
+    });
+
+    session.update(cx, |session, cx| {
+        session.set_native_sandbox(Arc::new(MockDevContainer));
+        session.send_message("read the marker again", cx);
+    });
+    run_until(cx, |cx| {
+        session.read_with(cx, |session, _| !session.is_working())
+    });
+
+    assert_eq!(session_id(&session, cx), chat_id);
+    let requests = provider.0.lock().expect("sandbox read requests");
+    let tool_results = requests
+        .last()
+        .expect("final model request")
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            agent_spi::ModelMessage::ToolResult {
+                content,
+                is_error: false,
+                ..
+            } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        tool_results,
+        ["local", "container Authorization: Bearer [REDACTED]"],
+        "the second turn must keep the first turn's history and read from the new sandbox"
+    );
+    session.read_with(cx, |session, cx| {
+        let transcript = summarize(session.entries(), cx).join("\n");
+        assert!(!transcript.contains("private-marker"), "{transcript}");
+    });
+}
