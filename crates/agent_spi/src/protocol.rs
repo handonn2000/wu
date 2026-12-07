@@ -1008,7 +1008,7 @@ impl Default for AgentCapabilities {
 
 pub type HarnessFactory = Arc<dyn Fn() -> Arc<dyn Harness> + Send + Sync>;
 
-/// Registration record contributed by an agent plugin to [`AgentRegistry`].
+/// Registration record contributed by an agent plugin to [`AgentRegistry`](crate::AgentRegistry).
 #[derive(Clone)]
 pub struct HarnessDescriptor {
     pub id: AgentProfileId,

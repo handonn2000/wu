@@ -99,8 +99,7 @@ pub const TEXT_GENERATION_SERVICE: SharedServiceKey<dyn TextGenerationService> =
 
 /// Capability seam decoupling `git_ui` from concrete agent chat crates.
 pub trait TextGenerationService: Send + Sync + 'static {
-    fn is_enabled(&self, cx: &App) -> bool {
-        let _ = cx;
+    fn is_enabled(&self, _cx: &App) -> bool {
         true
     }
 
