@@ -395,12 +395,21 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
         {
             let multi_workspace_handle = cx.weak_entity();
             let workspace_handle = _multi_workspace.workspace().downgrade();
-            let project_handle = _multi_workspace.workspace().read(cx).project().downgrade();
+            let project = _multi_workspace.workspace().read(cx).project().clone();
+            let project_handle = project.downgrade();
+            let project_extension_handles = project
+                .read(cx)
+                .extensions()
+                .entities()
+                .map(gpui::AnyEntity::downgrade)
+                .collect::<Vec<_>>();
+            drop(project);
             let window_id_2 = window.window_handle().window_id();
             cx.on_window_closed(move |cx, window_id| {
                 let multi_workspace_handle = multi_workspace_handle.clone();
                 let workspace_handle = workspace_handle.clone();
                 let project_handle = project_handle.clone();
+                let project_extension_handles = project_extension_handles.clone();
                 if window_id != window_id_2 {
                     return;
                 }
@@ -412,6 +421,9 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
                     multi_workspace_handle.assert_released();
                     workspace_handle.assert_released();
                     project_handle.assert_released();
+                    for extension_handle in &project_extension_handles {
+                        extension_handle.assert_released();
+                    }
                 })
                 .detach();
             })
@@ -6262,6 +6274,57 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[gpui::test]
+    async fn test_closing_a_window_releases_its_project_and_project_extensions(
+        cx: &mut TestAppContext,
+    ) {
+        let app_state = init_test(cx);
+        app_state
+            .fs
+            .as_fake()
+            .insert_tree(path!("/release"), json!({ "a.txt": "a" }))
+            .await;
+        let window = open_test_project_window_with_tabs(
+            &app_state,
+            Path::new(path!("/release")),
+            &[rel_path("a.txt")],
+            cx,
+        )
+        .await;
+
+        let (project_handle, extension_handles) = window
+            .read_with(cx, |multi_workspace, cx| {
+                let project = multi_workspace.workspace().read(cx).project().read(cx);
+                let extension_handles = project
+                    .extensions()
+                    .entities()
+                    .map(gpui::AnyEntity::downgrade)
+                    .collect::<Vec<_>>();
+                (
+                    multi_workspace.workspace().read(cx).project().downgrade(),
+                    extension_handles,
+                )
+            })
+            .expect("workspace window is open");
+        assert!(!extension_handles.is_empty());
+
+        // The test platform remembers its active window, along with the focused editor's text
+        // input handler, after the window is gone; a real platform window releases both.
+        VisualTestContext::from_window(window.into(), cx).deactivate_window();
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("workspace window is open");
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        cx.update(|_| {});
+
+        project_handle.assert_released();
+        for extension_handle in extension_handles {
+            extension_handle.assert_released();
+        }
     }
 
     async fn open_test_project_window_with_tabs(

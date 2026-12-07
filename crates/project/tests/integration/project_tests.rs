@@ -18173,6 +18173,47 @@ async fn diagnostics_pull_project(
     (project, fake_servers)
 }
 
+#[gpui::test]
+async fn test_project_extensions_are_released_with_the_project(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+
+    struct ExampleStore;
+
+    let _attach_example_store = cx.update(|cx| {
+        cx.observe_new(|project: &mut Project, _, cx| {
+            let store = cx.new(|_| ExampleStore);
+            project.extensions_mut().attach(store).unwrap();
+        })
+    });
+
+    let fs = FakeFs::new(cx.executor());
+    let project = Project::test(fs, [], cx).await;
+    let extension_handles = project.update(cx, |project, cx| {
+        assert!(project.extensions().get::<ExampleStore>().is_some());
+        assert!(project.toolchain_store().is_some());
+        assert!(
+            project
+                .extensions_mut()
+                .attach(cx.new(|_| ExampleStore))
+                .is_err(),
+            "a project carries at most one store of each type"
+        );
+        project
+            .extensions()
+            .entities()
+            .map(gpui::AnyEntity::downgrade)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(extension_handles.len(), 5);
+
+    drop(project);
+    cx.run_until_parked();
+    cx.update(|_| {});
+    for handle in extension_handles {
+        handle.assert_released();
+    }
+}
+
 pub fn init_test(cx: &mut gpui::TestAppContext) {
     zlog::init_test();
 

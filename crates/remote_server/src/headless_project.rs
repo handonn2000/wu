@@ -15,8 +15,8 @@ use http_client::HttpClient;
 use language::{Buffer, BufferEvent, LanguageRegistry, proto::serialize_operation};
 use node_runtime::NodeRuntime;
 use project::{
-    LspStore, LspStoreEvent, ManifestTree, PrettierStore, ProjectEnvironment, ProjectPath,
-    ToolchainStore, WorktreeId,
+    LspStore, LspStoreEvent, ManifestTree, PrettierStore, ProjectEnvironment, ProjectExtensions,
+    ProjectPath, ToolchainStore, WorktreeId,
     buffer_store::{BufferStore, BufferStoreEvent},
     debugger::{breakpoint_store::BreakpointStore, dap_store::DapStore},
     git_store::GitStore,
@@ -59,8 +59,6 @@ pub struct HeadlessProject {
     pub buffer_store: Entity<BufferStore>,
     pub lsp_store: Entity<LspStore>,
     pub task_store: Entity<TaskStore>,
-    pub dap_store: Entity<DapStore>,
-    pub breakpoint_store: Entity<BreakpointStore>,
     pub settings_observer: Entity<SettingsObserver>,
     pub next_entry_id: Arc<AtomicUsize>,
     pub languages: Arc<LanguageRegistry>,
@@ -68,9 +66,8 @@ pub struct HeadlessProject {
     pub git_store: Entity<GitStore>,
     pub environment: Entity<ProjectEnvironment>,
     pub profiling_collector: gpui::ProfilingCollector,
-    // Used mostly to keep alive the toolchain store for RPC handlers.
-    // Local variant is used within LSP store, but that's a separate entity.
-    pub _toolchain_store: Entity<ToolchainStore>,
+    /// Keeps the toolchain, breakpoint and debug adapter stores alive for their RPC handlers.
+    pub project_extensions: ProjectExtensions,
     pub kernels: HashMap<String, Child>,
     search_buffer_batches: async_channel::Sender<SearchBufferBatch>,
     _search_buffer_sender: Task<()>,
@@ -391,14 +388,15 @@ impl HeadlessProject {
             buffer_store,
             lsp_store,
             task_store,
-            dap_store,
-            breakpoint_store,
             languages,
             extensions,
             git_store,
             environment,
             profiling_collector: gpui::ProfilingCollector::new(startup_time),
-            _toolchain_store: toolchain_store,
+            project_extensions: ProjectExtensions::default()
+                .with(toolchain_store)
+                .with(breakpoint_store)
+                .with(dap_store),
             kernels: Default::default(),
             search_buffer_batches,
             _search_buffer_sender: search_buffer_sender,

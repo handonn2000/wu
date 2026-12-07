@@ -9,6 +9,7 @@ pub mod lsp_command;
 pub mod lsp_store;
 pub mod manifest_tree;
 pub mod prettier_store;
+pub mod project_extensions;
 pub mod project_search;
 pub mod project_settings;
 pub mod search;
@@ -155,6 +156,7 @@ pub use lsp_store::{
     LanguageServerToQuery, LspStore, LspStoreEvent, ProgressToken,
     SERVER_PROGRESS_THROTTLE_TIMEOUT,
 };
+pub use project_extensions::ProjectExtensions;
 pub use toolchain_store::{ToolchainStore, Toolchains};
 const MAX_PROJECT_SEARCH_HISTORY_SIZE: usize = 500;
 
@@ -201,10 +203,7 @@ pub enum OpenedBufferEvent {
 pub struct Project {
     active_entry: Option<ProjectEntryId>,
     languages: Arc<LanguageRegistry>,
-    dap_store: Entity<DapStore>,
-
     bookmark_store: Entity<BookmarkStore>,
-    breakpoint_store: Entity<BreakpointStore>,
     client: Arc<client::Client>,
     task_store: Entity<TaskStore>,
     user_store: Entity<UserStore>,
@@ -224,10 +223,9 @@ pub struct Project {
     search_history: SearchHistory,
     search_included_history: SearchHistory,
     search_excluded_history: SearchHistory,
-    snippets: Entity<SnippetProvider>,
     environment: Entity<ProjectEnvironment>,
     settings_observer: Entity<SettingsObserver>,
-    toolchain_store: Option<Entity<ToolchainStore>>,
+    extensions: ProjectExtensions,
     downloading_files: Arc<Mutex<HashMap<(WorktreeId, String), DownloadingFile>>>,
     last_worktree_paths: WorktreePaths,
 }
@@ -1194,7 +1192,6 @@ impl Project {
                 git_store,
                 _subscriptions: vec![cx.on_release(Self::release)],
                 active_entry: None,
-                snippets,
                 languages,
                 client,
                 task_store,
@@ -1203,8 +1200,6 @@ impl Project {
                 fs,
                 remote_client: None,
                 bookmark_store,
-                breakpoint_store,
-                dap_store,
 
                 buffers_needing_diff: Default::default(),
                 git_diff_debouncer: DebouncedDelay::new(),
@@ -1219,7 +1214,11 @@ impl Project {
                 search_included_history: Self::new_search_history(),
                 search_excluded_history: Self::new_search_history(),
 
-                toolchain_store: Some(toolchain_store),
+                extensions: ProjectExtensions::default()
+                    .with(snippets)
+                    .with(toolchain_store)
+                    .with(breakpoint_store)
+                    .with(dap_store),
 
                 downloading_files: Default::default(),
                 last_worktree_paths: WorktreePaths::default(),
@@ -1388,8 +1387,6 @@ impl Project {
                 image_store,
                 lsp_store,
                 bookmark_store,
-                breakpoint_store,
-                dap_store,
                 git_store,
                 _subscriptions: vec![
                     cx.on_release(Self::release),
@@ -1411,7 +1408,6 @@ impl Project {
                     }),
                 ],
                 active_entry: None,
-                snippets,
                 languages,
                 client,
                 task_store,
@@ -1432,7 +1428,11 @@ impl Project {
                 search_included_history: Self::new_search_history(),
                 search_excluded_history: Self::new_search_history(),
 
-                toolchain_store: Some(toolchain_store),
+                extensions: ProjectExtensions::default()
+                    .with(snippets)
+                    .with(toolchain_store)
+                    .with(breakpoint_store.clone())
+                    .with(dap_store.clone()),
                 downloading_files: Default::default(),
                 last_worktree_paths: WorktreePaths::default(),
             };
@@ -1442,8 +1442,8 @@ impl Project {
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.buffer_store);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.worktree_store);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.lsp_store);
-            remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.dap_store);
-            remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.breakpoint_store);
+            remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &dap_store);
+            remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &breakpoint_store);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.settings_observer);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.git_store);
 
@@ -1635,7 +1635,7 @@ impl Project {
 
     #[inline]
     pub fn dap_store(&self) -> Entity<DapStore> {
-        self.dap_store.clone()
+        self.extensions.required::<DapStore>()
     }
 
     #[inline]
@@ -1645,13 +1645,13 @@ impl Project {
 
     #[inline]
     pub fn breakpoint_store(&self) -> Entity<BreakpointStore> {
-        self.breakpoint_store.clone()
+        self.extensions.required::<BreakpointStore>()
     }
 
     pub fn active_debug_session(&self, cx: &App) -> Option<(Entity<Session>, ActiveStackFrame)> {
-        let active_position = self.breakpoint_store.read(cx).active_position()?;
+        let active_position = self.breakpoint_store().read(cx).active_position()?;
         let session = self
-            .dap_store
+            .dap_store()
             .read(cx)
             .session_by_id(active_position.session_id)?;
         Some((session, active_position.clone()))
@@ -1804,8 +1804,17 @@ impl Project {
     }
 
     #[inline]
-    pub fn snippets(&self) -> &Entity<SnippetProvider> {
-        &self.snippets
+    pub fn snippets(&self) -> Entity<SnippetProvider> {
+        self.extensions.required::<SnippetProvider>()
+    }
+
+    /// The domain stores this project carries besides its core ones.
+    pub fn extensions(&self) -> &ProjectExtensions {
+        &self.extensions
+    }
+
+    pub fn extensions_mut(&mut self) -> &mut ProjectExtensions {
+        &mut self.extensions
     }
 
     #[inline]
@@ -3213,7 +3222,7 @@ impl Project {
         language_name: LanguageName,
         cx: &App,
     ) -> Task<Option<Toolchains>> {
-        if let Some(toolchain_store) = self.toolchain_store.as_ref().map(Entity::downgrade) {
+        if let Some(toolchain_store) = self.toolchain_store().as_ref().map(Entity::downgrade) {
             cx.spawn(async move |cx| {
                 toolchain_store
                     .update(cx, |this, cx| this.list_toolchains(path, language_name, cx))
@@ -3244,7 +3253,7 @@ impl Project {
         cx: &mut Context<Self>,
     ) {
         maybe!({
-            self.toolchain_store.as_ref()?.update(cx, |this, cx| {
+            self.toolchain_store()?.update(cx, |this, cx| {
                 this.add_toolchain(toolchain, scope, cx);
             });
             Some(())
@@ -3258,7 +3267,7 @@ impl Project {
         cx: &mut Context<Self>,
     ) {
         maybe!({
-            self.toolchain_store.as_ref()?.update(cx, |this, cx| {
+            self.toolchain_store()?.update(cx, |this, cx| {
                 this.remove_toolchain(toolchain, scope, cx);
             });
             Some(())
@@ -3269,7 +3278,7 @@ impl Project {
         &self,
         cx: &App,
     ) -> Option<BTreeMap<ToolchainScope, IndexSet<Toolchain>>> {
-        Some(self.toolchain_store.as_ref()?.read(cx).user_toolchains())
+        Some(self.toolchain_store()?.read(cx).user_toolchains())
     }
 
     pub fn resolve_toolchain(
@@ -3278,7 +3287,7 @@ impl Project {
         language_name: LanguageName,
         cx: &App,
     ) -> Task<Result<Toolchain>> {
-        if let Some(toolchain_store) = self.toolchain_store.as_ref().map(Entity::downgrade) {
+        if let Some(toolchain_store) = self.toolchain_store().as_ref().map(Entity::downgrade) {
             cx.spawn(async move |cx| {
                 toolchain_store
                     .update(cx, |this, cx| {
@@ -3292,7 +3301,7 @@ impl Project {
     }
 
     pub fn toolchain_store(&self) -> Option<Entity<ToolchainStore>> {
-        self.toolchain_store.clone()
+        self.extensions.get::<ToolchainStore>()
     }
     pub fn activate_toolchain(
         &self,
@@ -3300,7 +3309,7 @@ impl Project {
         toolchain: Toolchain,
         cx: &mut App,
     ) -> Task<Option<()>> {
-        let Some(toolchain_store) = self.toolchain_store.clone() else {
+        let Some(toolchain_store) = self.toolchain_store() else {
             return Task::ready(None);
         };
         toolchain_store.update(cx, |this, cx| this.activate_toolchain(path, toolchain, cx))
@@ -3311,7 +3320,7 @@ impl Project {
         language_name: LanguageName,
         cx: &App,
     ) -> Task<Option<Toolchain>> {
-        let Some(toolchain_store) = self.toolchain_store.clone() else {
+        let Some(toolchain_store) = self.toolchain_store() else {
             return Task::ready(None);
         };
         toolchain_store
