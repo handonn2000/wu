@@ -110,7 +110,7 @@ pub fn list() -> Result<Vec<TrashItem>, Error> {
             Err(e) => {
                 // After all the earlier checks, it's still possible that the directory does not exist at this point (or is not readable)
                 // because another process may have deleted it or modified its access rights in the meantime.
-                // So let's just pring a warning and continue to the rest of the folders
+                // So let's just print a warning and continue to the rest of the folders
                 warn!("The trash info folder {:?} could not be read. Error was {:?}", info_folder, e);
                 continue;
             }
@@ -164,7 +164,7 @@ pub fn list() -> Result<Vec<TrashItem>, Error> {
                 };
                 let mut split = line.split('=');
 
-                // Just unwraping here because the system is assumed to follow the specification.
+                // Just unwrapping here because the system is assumed to follow the specification.
                 let key = split.next().unwrap().trim();
                 let value = split.next().unwrap().trim();
 
@@ -371,8 +371,8 @@ pub fn restore_all<I>(items: I) -> Result<(), Error>
 where
     I: IntoIterator<Item = TrashItem>,
 {
-    // Simply read the items' original location from the infofile and attemp to move the items there
-    // and delete the infofile if the move operation was sucessful.
+    // Simply read the items' original location from the infofile and attempt to move the items there
+    // and delete the infofile if the move operation was successful.
 
     let mut iter = items.into_iter();
     while let Some(item) = iter.next() {
@@ -390,7 +390,7 @@ where
         // TODO add option to forcefully replace any target at the restore location
         // if it already exists.
         let original_path = item.original_path();
-        // Make sure the parent exists so that `create_dir` doesn't faile due to that.
+        // Make sure the parent exists so that `create_dir` doesn't fail due to that.
         std::fs::create_dir_all(&item.original_parent).map_err(|e| fs_error(&item.original_parent, e))?;
         let mut collision = false;
         if file.is_dir() {
@@ -488,14 +488,14 @@ fn move_to_trash(
     std::fs::create_dir_all(&files_folder).map_err(|e| (files_folder.to_owned(), e))?;
     std::fs::create_dir_all(&info_folder).map_err(|e| (info_folder.to_owned(), e))?;
 
-    // This kind of validity must only apply ot administrator style trash folders
+    // This kind of validity must only apply to administrator style trash folders
     // See Trash directories, (1) at https://specifications.freedesktop.org/trash-spec/trashspec-1.0.html
     //assert_eq!(folder_validity(trash_folder)?, TrashValidity::Valid);
 
     // When trashing a file one must make sure that every trashed item is uniquely named.
     // However the `rename` function -that is used in *nix systems to move files- by default
     // overwrites the destination. Therefore when multiple threads are removing items with identical
-    // names, an implementation might accidently overwrite an item that was just put into the trash
+    // names, an implementation might accidentally overwrite an item that was just put into the trash
     // if it's not careful enough.
     //
     // The strategy here is to use the `create_new` parameter of `OpenOptions` to
@@ -555,7 +555,7 @@ fn move_to_trash(
                 debug!("Failed moving item to the trash (this is usually OK). {:?}", error);
                 // Try to delete the info file
                 if let Err(info_err) = std::fs::remove_file(info_file_path) {
-                    warn!("Created the trash info file, then failed to move the item to the trash. So far it's OK, but then failed remove the initial info file. There's either a bug in this program or another faulty program is manupulating the Trash. The error was: {:?}", info_err);
+                    warn!("Created the trash info file, then failed to move the item to the trash. So far it's OK, but then failed remove the initial info file. There's either a bug in this program or another faulty program is manipulating the Trash. The error was: {:?}", info_err);
                 }
                 if error.kind() == std::io::ErrorKind::AlreadyExists {
                     continue;

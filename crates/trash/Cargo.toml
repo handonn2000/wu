@@ -21,7 +21,6 @@ coinit_speed_over_memory = []
 log.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6.2"
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSError",
@@ -54,3 +53,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 windows-core = "0.62"
+
+[package.metadata.cargo-shear]
+# `#[implement]` from the windows crate expands to paths in `windows_core`.
+ignored = ["windows-core"]

@@ -88,3 +88,9 @@ fof = "fof"
 iz = "iz"
 karam = "karam"
 teh = "teh"
+
+[type.windows_shell_api]
+extend-glob = ["windows.rs"]
+[type.windows_shell_api.extend-words]
+# FOF_* are IFileOperation flag names from the Windows API.
+fof = "fof"

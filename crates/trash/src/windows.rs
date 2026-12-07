@@ -125,8 +125,7 @@ pub fn list() -> Result<Vec<TrashItem>, Error> {
     unsafe {
         let mut item_vec = Vec::new();
 
-        let recycle_bin: IShellItem =
-            SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        let recycle_bin: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
 
         let pesi: IEnumShellItems = recycle_bin.BindToHandler(None, &BHID_EnumItems)?;
 
@@ -172,8 +171,7 @@ pub fn list() -> Result<Vec<TrashItem>, Error> {
 pub fn is_empty() -> Result<bool, Error> {
     ensure_com_initialized();
     unsafe {
-        let recycle_bin: IShellItem =
-            SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        let recycle_bin: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
         let pesi: IEnumShellItems = recycle_bin.BindToHandler(None, &BHID_EnumItems)?;
 
         let mut count = 0u32;
@@ -252,7 +250,7 @@ where
     // Do a quick and dirty check if the target items already exist at the location
     // and if they do, return all of them, if they don't just go ahead with the processing
     // without giving a damn.
-    // Note that this is not 'thread safe' meaning that if a paralell thread (or process)
+    // Note that this is not 'thread safe' meaning that if a parallel thread (or process)
     // does this operation the exact same time or creates files or folders right after this check,
     // then the files that would collide will not be detected and returned as part of an error.
     // Instead Windows will display a prompt to the user whether they want to replace or skip.
