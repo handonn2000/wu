@@ -2603,9 +2603,7 @@ async fn test_paste_external_paths(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-async fn test_paste_prefers_newer_system_clipboard_over_stale_copy(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn test_paste_prefers_newer_system_clipboard_over_stale_copy(cx: &mut gpui::TestAppContext) {
     init_test(cx);
 
     let fs = FakeFs::new(cx.executor());

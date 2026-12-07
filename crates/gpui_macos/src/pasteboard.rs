@@ -399,7 +399,10 @@ mod tests {
         pasteboard.write(item.clone());
 
         let read = pasteboard.read().expect("expected pasteboard contents");
-        assert_eq!(read.external_paths().map(|p| p.paths()), Some(paths.as_slice()));
+        assert_eq!(
+            read.external_paths().map(|p| p.paths()),
+            Some(paths.as_slice())
+        );
         assert_eq!(read.text().as_deref(), Some("/tmp/one.txt\n/tmp/two"));
         assert_eq!(read, item);
     }

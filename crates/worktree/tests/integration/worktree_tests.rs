@@ -5895,7 +5895,8 @@ async fn test_refresh_entry_during_initial_scan(cx: &mut TestAppContext) {
         "deep".into(),
         json!({ "nested": { "providers": { "github.rs": "", "gitlab.rs": "" } } }),
     );
-    fs.insert_tree("/root", serde_json::Value::Object(tree)).await;
+    fs.insert_tree("/root", serde_json::Value::Object(tree))
+        .await;
 
     let tree = Worktree::local(
         Path::new("/root"),

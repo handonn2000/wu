@@ -194,7 +194,10 @@ mod block_tests {
         let blocks = mermaid_blocks(markdown);
         assert_eq!(blocks.len(), 1);
         let (range, source) = &blocks[0];
-        assert_eq!(&markdown[range.clone()], "```mermaid\ngraph TD\nA-->B\n```\n");
+        assert_eq!(
+            &markdown[range.clone()],
+            "```mermaid\ngraph TD\nA-->B\n```\n"
+        );
         assert_eq!(source, "graph TD\nA-->B\n");
         assert_eq!(mermaid_sources(markdown), vec![source.clone()]);
     }

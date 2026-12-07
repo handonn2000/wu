@@ -1156,7 +1156,10 @@ mod tests {
                 (36..42, Text),
             ]
         );
-        assert_eq!(parse_links_and_block_quotes("    > code"), vec![(0..10, Text)]);
+        assert_eq!(
+            parse_links_and_block_quotes("    > code"),
+            vec![(0..10, Text)]
+        );
     }
 
     #[test]

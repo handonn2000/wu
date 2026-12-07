@@ -7,28 +7,30 @@ use gpui::App;
 pub fn load_fonts(cx: &App) -> bool {
     let fonts = [
         Cow::Borrowed(
-            include_bytes!("../../../../assets/fonts/inter/Inter-Regular.ttf")
+            include_bytes!("../../../../assets/fonts/inter/Inter-Regular.ttf").as_slice(),
+        ),
+        Cow::Borrowed(include_bytes!("../../../../assets/fonts/inter/Inter-Italic.ttf").as_slice()),
+        Cow::Borrowed(
+            include_bytes!("../../../../assets/fonts/inter/Inter-SemiBold.ttf").as_slice(),
+        ),
+        Cow::Borrowed(
+            include_bytes!("../../../../assets/fonts/inter/Inter-SemiBoldItalic.ttf").as_slice(),
+        ),
+        Cow::Borrowed(
+            include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf")
                 .as_slice(),
         ),
         Cow::Borrowed(
-            include_bytes!("../../../../assets/fonts/inter/Inter-Italic.ttf")
+            include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf")
                 .as_slice(),
         ),
         Cow::Borrowed(
-            include_bytes!("../../../../assets/fonts/inter/Inter-SemiBold.ttf")
+            include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMono-Italic.ttf")
                 .as_slice(),
         ),
         Cow::Borrowed(
-            include_bytes!("../../../../assets/fonts/inter/Inter-SemiBoldItalic.ttf")
+            include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMono-BoldItalic.ttf")
                 .as_slice(),
-        ),
-        Cow::Borrowed(
-            include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf").as_slice(),
-        ),
-        Cow::Borrowed(include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMono-Bold.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMono-Italic.ttf").as_slice()),
-        Cow::Borrowed(
-            include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMono-BoldItalic.ttf").as_slice(),
         ),
     ];
     if let Err(error) = cx.text_system().add_fonts(fonts.into()) {

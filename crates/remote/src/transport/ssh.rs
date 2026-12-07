@@ -2247,10 +2247,7 @@ mod tests {
     #[test]
     fn test_sftp_put_command_doubles_source_backslashes_for_posix_glob() {
         assert_eq!(
-            sftp_put_command(
-                r"/tmp/zed\server/remote_server",
-                ".wu_server/remote_server",
-            ),
+            sftp_put_command(r"/tmp/zed\server/remote_server", ".wu_server/remote_server",),
             "put \"/tmp/zed\\\\server/remote_server\" \".wu_server/remote_server\"\n"
         );
     }

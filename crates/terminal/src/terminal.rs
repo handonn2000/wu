@@ -3223,8 +3223,21 @@ impl Terminal {
             return None;
         }
         const SHELLS: &[&str] = &[
-            "sh", "bash", "zsh", "fish", "nu", "csh", "tcsh", "ksh", "dash", "rc", "xonsh",
-            "elvish", "pwsh", "powershell", "cmd",
+            "sh",
+            "bash",
+            "zsh",
+            "fish",
+            "nu",
+            "csh",
+            "tcsh",
+            "ksh",
+            "dash",
+            "rc",
+            "xonsh",
+            "elvish",
+            "pwsh",
+            "powershell",
+            "cmd",
         ];
         // A nested interactive shell is idle; a shell given a script or command is a job.
         let runs_script = process

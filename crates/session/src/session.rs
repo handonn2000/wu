@@ -127,7 +127,9 @@ impl AppSession {
     pub fn persist_id(&self, cx: &App) -> Task<anyhow::Result<()>> {
         let db = KeyValueStore::global(cx);
         let session_id = self.session.session_id.clone();
-        cx.background_spawn(async move { db.write_kvp(SESSION_ID_KEY.to_string(), session_id).await })
+        cx.background_spawn(
+            async move { db.write_kvp(SESSION_ID_KEY.to_string(), session_id).await },
+        )
     }
 
     #[cfg(any(test, feature = "test-support"))]

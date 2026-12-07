@@ -118,14 +118,12 @@ impl PlatformAtlas for WgpuAtlas {
             let Some((size, bytes)) = build()? else {
                 return Ok(None);
             };
-            let tile = lock
-                .allocate(size, key.texture_kind())
-                .with_context(|| {
-                    format!(
-                        "failed to allocate atlas tile of size {}x{} (max texture size {})",
-                        size.width.0, size.height.0, lock.max_texture_size
-                    )
-                })?;
+            let tile = lock.allocate(size, key.texture_kind()).with_context(|| {
+                format!(
+                    "failed to allocate atlas tile of size {}x{} (max texture size {})",
+                    size.width.0, size.height.0, lock.max_texture_size
+                )
+            })?;
             lock.upload_texture(tile.texture_id, tile.bounds, &bytes);
             lock.tiles_by_key.insert(key.clone(), tile);
             Ok(Some(tile))

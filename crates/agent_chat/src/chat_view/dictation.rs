@@ -10,12 +10,12 @@ use gpui::{
     SharedString, Styled, Task, Window, div, hsla, linear_color_stop, linear_gradient, point, px,
 };
 use i18n::t;
+use settings::Settings as _;
 use std::{
     collections::VecDeque,
     path::PathBuf,
     time::{Duration, Instant},
 };
-use settings::Settings as _;
 use ui::{ContextMenu, IconName, prelude::*, right_click_menu};
 use util::ResultExt as _;
 
@@ -74,7 +74,9 @@ impl ChatView {
         if event.keystroke.key != "d" {
             return;
         }
-        if let DictationState::Recording { session, started, .. } = &self.dictation
+        if let DictationState::Recording {
+            session, started, ..
+        } = &self.dictation
             && started.elapsed() >= HOLD_TO_TALK
         {
             session.stop_and_transcribe();
@@ -116,7 +118,9 @@ impl ChatView {
                         this.cancel_dictation(cx);
                         return false;
                     }
-                    let DictationState::Recording { session, levels, .. } = &mut this.dictation
+                    let DictationState::Recording {
+                        session, levels, ..
+                    } = &mut this.dictation
                     else {
                         return false;
                     };
@@ -143,7 +147,8 @@ impl ChatView {
                     return;
                 }
             }
-            this.update(cx, |this, cx| this.end_dictation_stream(cx)).ok();
+            this.update(cx, |this, cx| this.end_dictation_stream(cx))
+                .ok();
         });
     }
 
@@ -207,7 +212,8 @@ impl ChatView {
                 async move {
                     loop {
                         cx.background_executor().timer(DOWNLOAD_POLL).await;
-                        if let ModelStatus::Downloading(progress) = dictation::model_status(&directory)
+                        if let ModelStatus::Downloading(progress) =
+                            dictation::model_status(&directory)
                         {
                             let updated = this.update(&mut cx, |this, cx| {
                                 this.dictation = DictationState::Downloading(progress.fraction());
@@ -302,12 +308,8 @@ impl ChatView {
                 let level = levels.back().copied().unwrap_or(0.).clamp(0., 1.);
                 let glow = level * level.sqrt();
                 let side = STOP_SQUARE_SIZE * (1. + 0.08 * glow);
-                glass_accent(content, glow, cx).child(
-                    div()
-                        .size(px(side))
-                        .rounded(px(2.5))
-                        .bg(ON_ACCENT),
-                )
+                glass_accent(content, glow, cx)
+                    .child(div().size(px(side)).rounded(px(2.5)).bg(ON_ACCENT))
             }
             DictationState::Transcribing(_) | DictationState::Downloading(_) => {
                 glass_accent(content, 0., cx).child(mono_spinner(
@@ -345,7 +347,10 @@ impl ChatView {
                             let store = store.clone();
                             move |_, cx| {
                                 store.update(cx, |store, cx| {
-                                    store.update_list_prefs(|prefs| prefs.dictation_device = None, cx)
+                                    store.update_list_prefs(
+                                        |prefs| prefs.dictation_device = None,
+                                        cx,
+                                    )
                                 })
                             }
                         },
@@ -581,7 +586,10 @@ fn glass_accent(element: gpui::Div, glow: f32, cx: &App) -> gpui::Div {
     let highlight = hsla(0., 0., 1., if dark { 0.22 } else { 0.38 });
     let halo = base.opacity(0.22 + 0.4 * glow);
     element
-        .bg(vertical_gradient(lift(if dark { 0.18 } else { 0.32 }), base))
+        .bg(vertical_gradient(
+            lift(if dark { 0.18 } else { 0.32 }),
+            base,
+        ))
         .border_1()
         .border_color(rim)
         .shadow(vec![

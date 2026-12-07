@@ -234,10 +234,18 @@ mod tests {
 
     #[test]
     fn mentions_and_skills_have_their_own_rules() {
-        let kind = |text: &str| completion_token(text, text.len()).map(|(kind, token)| (kind, token.query));
-        assert_eq!(kind("see @src/ma"), Some((TokenKind::Mention, "src/ma".into())));
+        let kind = |text: &str| {
+            completion_token(text, text.len()).map(|(kind, token)| (kind, token.query))
+        };
+        assert_eq!(
+            kind("see @src/ma"),
+            Some((TokenKind::Mention, "src/ma".into()))
+        );
         assert_eq!(kind("mail me@example.com"), None);
-        assert_eq!(kind("use $review"), Some((TokenKind::Skill, "review".into())));
+        assert_eq!(
+            kind("use $review"),
+            Some((TokenKind::Skill, "review".into()))
+        );
         assert_eq!(kind("costs $5"), None);
         assert_eq!(kind("/comp"), Some((TokenKind::Command, "comp".into())));
     }

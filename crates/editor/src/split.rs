@@ -2342,8 +2342,11 @@ mod tests {
                 store.update_user_settings(cx, |settings| {
                     settings.editor.diff_view_style = Some(style);
                     // The soft-wrap expectations assume a gutter wide enough for four digits.
-                    settings.editor.gutter.get_or_insert_default().min_line_number_digits =
-                        Some(4);
+                    settings
+                        .editor
+                        .gutter
+                        .get_or_insert_default()
+                        .min_line_number_digits = Some(4);
                 });
             });
             theme_settings::init(theme::LoadThemes::JustBase, cx);

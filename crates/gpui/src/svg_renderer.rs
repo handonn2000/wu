@@ -360,9 +360,9 @@ mod tests {
     use super::*;
     use usvg::fontdb::{Database, Family, Query};
 
-    const INTER_REGULAR: &[u8] =
-        include_bytes!("../../../assets/fonts/inter/Inter-Regular.ttf");
-    const JETBRAINS_MONO_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf");
+    const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/inter/Inter-Regular.ttf");
+    const JETBRAINS_MONO_REGULAR: &[u8] =
+        include_bytes!("../../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf");
 
     #[test]
     fn renders_parsed_svg_at_requested_size() -> Result<()> {
@@ -519,7 +519,9 @@ mod tests {
         let id = db.query(&query).expect("Monospace should resolve");
         let face = db.face(id).expect("Face should exist");
         assert!(
-            face.families.iter().any(|(name, _)| name.contains("JetBrains Mono")),
+            face.families
+                .iter()
+                .any(|(name, _)| name.contains("JetBrains Mono")),
             "Monospace should map to JetBrains Mono, got {:?}",
             face.families
         );

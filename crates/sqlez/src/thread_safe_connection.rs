@@ -187,9 +187,9 @@ impl ThreadSafeConnection {
             Some(write_channel) => {
                 let thread_safe_connection = (*self).clone();
                 write_channel(Box::new(move || {
-                    let result = thread_safe_connection
-                        .connection()
-                        .and_then(|connection| connection.with_write(|connection| callback(connection)));
+                    let result = thread_safe_connection.connection().and_then(|connection| {
+                        connection.with_write(|connection| callback(connection))
+                    });
                     // When this is the last handle (a failed open in the builder), dropping it
                     // closes the file before the caller learns of the failure and may move it.
                     drop(thread_safe_connection);
@@ -209,7 +209,9 @@ impl ThreadSafeConnection {
         let uri = self.uri.clone();
         receiver.map(move |response| {
             response.unwrap_or_else(|_canceled| {
-                Err(anyhow!("Write queue for database {uri} closed before the write ran"))
+                Err(anyhow!(
+                    "Write queue for database {uri} closed before the write ran"
+                ))
             })
         })
     }
@@ -334,7 +336,9 @@ pub fn background_thread_queue() -> WriteQueueConstructor {
                 }
             });
         if let Err(error) = spawned {
-            log::error!("Could not spawn the sqlez worker thread, database writes will fail: {error}");
+            log::error!(
+                "Could not spawn the sqlez worker thread, database writes will fail: {error}"
+            );
         }
 
         let sender = UnboundedSyncSender::new(sender);

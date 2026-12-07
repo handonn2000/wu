@@ -443,7 +443,10 @@ mod tests {
         let content = user_content("  ", std::slice::from_ref(&image));
         assert_eq!(content.as_array().map(Vec::len), Some(1));
         assert_eq!(content[0]["type"], "image");
-        assert_eq!(user_content("hi", &[]), serde_json::Value::String("hi".into()));
+        assert_eq!(
+            user_content("hi", &[]),
+            serde_json::Value::String("hi".into())
+        );
     }
 
     #[test]

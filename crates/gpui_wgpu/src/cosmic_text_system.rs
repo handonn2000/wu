@@ -1082,8 +1082,7 @@ mod tests {
         }
     }
 
-    const INTER: &[u8] =
-        include_bytes!("../../../assets/fonts/inter/Inter-Regular.ttf");
+    const INTER: &[u8] = include_bytes!("../../../assets/fonts/inter/Inter-Regular.ttf");
 
     /// Every code point of `Bidi_Class=B`, each of which starts a new bidi
     /// paragraph and so can split one line into mixed-direction paragraphs.

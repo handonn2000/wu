@@ -4,8 +4,8 @@ use crate::PlatformStyle;
 use crate::utils::capitalize;
 use crate::{Icon, IconName, IconSize, h_flex, prelude::*};
 use gpui::{
-    Action, AnyElement, App, FocusHandle, IntoElement, KeybindingKeystroke, Keystroke,
-    Modifiers, Window, relative,
+    Action, AnyElement, App, FocusHandle, IntoElement, KeybindingKeystroke, Keystroke, Modifiers,
+    Window, relative,
 };
 use itertools::Itertools;
 
@@ -149,11 +149,7 @@ impl KeyBinding {
         let text = keystrokes
             .iter()
             .map(|keystroke| {
-                keystroke_text(
-                    keystroke.modifiers(),
-                    keystroke.key(),
-                    self.platform_style,
-                )
+                keystroke_text(keystroke.modifiers(), keystroke.key(), self.platform_style)
             })
             .join(" ");
         Some(text.into())
@@ -241,11 +237,7 @@ pub fn render_keybinding_keystroke(
 
     if use_text {
         let element = Key::new(
-            keystroke_text(
-                keystroke.modifiers(),
-                keystroke.key(),
-                platform_style,
-            ),
+            keystroke_text(keystroke.modifiers(), keystroke.key(), platform_style),
             color,
         )
         .size(size)
@@ -488,11 +480,7 @@ pub fn text_for_keystroke(modifiers: &Modifiers, key: &str, _cx: &App) -> String
 }
 
 /// Returns a textual representation of the given [`Keystroke`].
-fn keystroke_text(
-    modifiers: &Modifiers,
-    key: &str,
-    platform_style: PlatformStyle,
-) -> String {
+fn keystroke_text(modifiers: &Modifiers, key: &str, platform_style: PlatformStyle) -> String {
     let mut text = String::new();
     let delimiter = '-';
 
@@ -571,31 +559,29 @@ impl Component for KeyBinding {
 
         v_flex()
             .gap_6()
-            .children(vec![
-                example_group_with_title(
-                    "Platform Styles",
-                    vec![
-                        single_example(
-                            "Mac Style",
-                            keybinding("cmd-s")
-                                .platform_style(PlatformStyle::Mac)
-                                .into_any_element(),
-                        ),
-                        single_example(
-                            "Linux Style",
-                            keybinding("ctrl-s")
-                                .platform_style(PlatformStyle::Linux)
-                                .into_any_element(),
-                        ),
-                        single_example(
-                            "Windows Style",
-                            keybinding("ctrl-s")
-                                .platform_style(PlatformStyle::Windows)
-                                .into_any_element(),
-                        ),
-                    ],
-                ),
-            ])
+            .children(vec![example_group_with_title(
+                "Platform Styles",
+                vec![
+                    single_example(
+                        "Mac Style",
+                        keybinding("cmd-s")
+                            .platform_style(PlatformStyle::Mac)
+                            .into_any_element(),
+                    ),
+                    single_example(
+                        "Linux Style",
+                        keybinding("ctrl-s")
+                            .platform_style(PlatformStyle::Linux)
+                            .into_any_element(),
+                    ),
+                    single_example(
+                        "Windows Style",
+                        keybinding("ctrl-s")
+                            .platform_style(PlatformStyle::Windows)
+                            .into_any_element(),
+                    ),
+                ],
+            )])
             .into_any_element()
     }
 }
@@ -623,79 +609,43 @@ mod tests {
     fn test_text_for_keystroke() {
         let keystroke = Keystroke::parse("cmd-c").unwrap();
         assert_eq!(
-            keystroke_text(
-                &keystroke.modifiers,
-                &keystroke.key,
-                PlatformStyle::Mac
-            ),
+            keystroke_text(&keystroke.modifiers, &keystroke.key, PlatformStyle::Mac),
             "Command-C".to_string()
         );
         assert_eq!(
-            keystroke_text(
-                &keystroke.modifiers,
-                &keystroke.key,
-                PlatformStyle::Linux
-            ),
+            keystroke_text(&keystroke.modifiers, &keystroke.key, PlatformStyle::Linux),
             "Super-C".to_string()
         );
         assert_eq!(
-            keystroke_text(
-                &keystroke.modifiers,
-                &keystroke.key,
-                PlatformStyle::Windows
-            ),
+            keystroke_text(&keystroke.modifiers, &keystroke.key, PlatformStyle::Windows),
             "Win-C".to_string()
         );
 
         let keystroke = Keystroke::parse("ctrl-alt-delete").unwrap();
         assert_eq!(
-            keystroke_text(
-                &keystroke.modifiers,
-                &keystroke.key,
-                PlatformStyle::Mac
-            ),
+            keystroke_text(&keystroke.modifiers, &keystroke.key, PlatformStyle::Mac),
             "Control-Option-Delete".to_string()
         );
         assert_eq!(
-            keystroke_text(
-                &keystroke.modifiers,
-                &keystroke.key,
-                PlatformStyle::Linux
-            ),
+            keystroke_text(&keystroke.modifiers, &keystroke.key, PlatformStyle::Linux),
             "Ctrl-Alt-Delete".to_string()
         );
         assert_eq!(
-            keystroke_text(
-                &keystroke.modifiers,
-                &keystroke.key,
-                PlatformStyle::Windows
-            ),
+            keystroke_text(&keystroke.modifiers, &keystroke.key, PlatformStyle::Windows),
             "Ctrl-Alt-Delete".to_string()
         );
 
         let keystroke = Keystroke::parse("shift-pageup").unwrap();
         assert_eq!(
-            keystroke_text(
-                &keystroke.modifiers,
-                &keystroke.key,
-                PlatformStyle::Mac
-            ),
+            keystroke_text(&keystroke.modifiers, &keystroke.key, PlatformStyle::Mac),
             "Shift-PageUp".to_string()
         );
         assert_eq!(
-            keystroke_text(
-                &keystroke.modifiers,
-                &keystroke.key,
-                PlatformStyle::Linux
-            ),
+            keystroke_text(&keystroke.modifiers, &keystroke.key, PlatformStyle::Linux),
             "Shift-PageUp".to_string()
         );
         assert_eq!(
-            keystroke_text(
-                &keystroke.modifiers,
-                &keystroke.key,
-                PlatformStyle::Windows
-            ),
+            keystroke_text(&keystroke.modifiers, &keystroke.key, PlatformStyle::Windows),
             "Shift-PageUp".to_string()
         );
     }

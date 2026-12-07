@@ -952,10 +952,8 @@ impl SettingsStore {
         }
         self.last_user_settings_content = Some(user_settings_content.to_string());
 
-        let (settings, parse_result) = self.parse_zed_settings::<UserSettingsContent>(
-            user_settings_content,
-            SettingsFile::User,
-        );
+        let (settings, parse_result) = self
+            .parse_zed_settings::<UserSettingsContent>(user_settings_content, SettingsFile::User);
 
         if let Some(settings) = settings {
             self.user_settings = Some(settings);
@@ -978,10 +976,8 @@ impl SettingsStore {
         }
         self.last_global_settings_content = Some(global_settings_content.to_string());
 
-        let (settings, parse_result) = self.parse_zed_settings::<SettingsContent>(
-            global_settings_content,
-            SettingsFile::Global,
-        );
+        let (settings, parse_result) = self
+            .parse_zed_settings::<SettingsContent>(global_settings_content, SettingsFile::Global);
 
         if let Some(settings) = settings {
             self.global_settings = Some(Box::new(settings));

@@ -245,14 +245,12 @@ async fn open_or_recreate_main_db<M: Migrator>(db_path: &Path) -> Option<ThreadS
 }
 
 fn is_unrecoverable_db_error(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| {
-            cause.downcast_ref::<MigrationChangedError>().is_some()
-                || cause
-                    .downcast_ref::<SqliteError>()
-                    .is_some_and(SqliteError::is_corruption)
-        })
+    error.chain().any(|cause| {
+        cause.downcast_ref::<MigrationChangedError>().is_some()
+            || cause
+                .downcast_ref::<SqliteError>()
+                .is_some_and(SqliteError::is_corruption)
+    })
 }
 
 /// Renames the database file and its `-wal` / `-shm` sidecars to a timestamped backup name

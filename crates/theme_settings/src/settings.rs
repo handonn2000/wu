@@ -224,8 +224,8 @@ impl IconThemeSelection {
             },
         };
 
-        let is_symbols = [SYMBOLS_ICON_THEME_NAME, SYMBOLS_ICON_THEME_LIGHT_NAME]
-            .contains(&name.0.as_ref());
+        let is_symbols =
+            [SYMBOLS_ICON_THEME_NAME, SYMBOLS_ICON_THEME_LIGHT_NAME].contains(&name.0.as_ref());
         if !is_symbols {
             return name;
         }

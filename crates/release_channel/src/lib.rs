@@ -215,7 +215,6 @@ impl ReleaseChannel {
         }
     }
 
-
     /// Returns the Zed docs URL for this [`ReleaseChannel`] for the given
     /// `slug`.
     pub fn docs_url(&self, slug: &str) -> String {

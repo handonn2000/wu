@@ -38,7 +38,9 @@ use language::{
 
 use async_channel::{self, Sender};
 use parking_lot::Mutex;
-use paths::{legacy_local_settings_folder_name, local_settings_folder_name, local_vscode_folder_name};
+use paths::{
+    legacy_local_settings_folder_name, local_settings_folder_name, local_vscode_folder_name,
+};
 use postage::{
     barrier,
     prelude::{Sink as _, Stream as _},

@@ -29,7 +29,13 @@ use parking_lot::Mutex;
 unsafe extern "C" {}
 
 use std::{
-    cell::Cell, ffi::c_void, mem, mem::MaybeUninit, ops::Range, ptr, slice, sync::Arc,
+    cell::Cell,
+    ffi::c_void,
+    mem,
+    mem::MaybeUninit,
+    ops::Range,
+    ptr, slice,
+    sync::Arc,
     time::{Duration, Instant},
 };
 

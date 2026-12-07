@@ -50,7 +50,10 @@ fn play(sound: Sound, cx: &mut App) {
 
 #[cfg(target_os = "macos")]
 async fn run_player(path: &std::path::Path) -> anyhow::Result<()> {
-    util::command::new_command("afplay").arg(path).status().await?;
+    util::command::new_command("afplay")
+        .arg(path)
+        .status()
+        .await?;
     Ok(())
 }
 

@@ -209,8 +209,7 @@ impl Clipboard {
     }
 
     pub fn send_primary(&self, mime_type: String, fd: OwnedFd) {
-        if let Some(bytes) = Self::bytes_for_mime_type(self.primary_contents.as_ref(), &mime_type)
-        {
+        if let Some(bytes) = Self::bytes_for_mime_type(self.primary_contents.as_ref(), &mime_type) {
             self.send_bytes(fd, bytes);
         }
     }

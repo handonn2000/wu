@@ -1167,7 +1167,10 @@ impl KeymapEditor {
                         Tooltip::with_meta(
                             t!("View conflicts"),
                             Some(&ToggleConflictFilter),
-                            t!("Use {key}+click to show all conflicts", key = ui::alt_key_name!()),
+                            t!(
+                                "Use {key}+click to show all conflicts",
+                                key = ui::alt_key_name!()
+                            ),
                             cx,
                         )
                     })
@@ -3739,9 +3742,9 @@ async fn remove_keybinding(
 }
 
 fn collect_contexts_from_assets() -> Vec<SharedString> {
-    let mut keymap_assets = vec![
-        util::asset_str::<SettingsAssets>(settings::DEFAULT_KEYMAP_PATH),
-    ];
+    let mut keymap_assets = vec![util::asset_str::<SettingsAssets>(
+        settings::DEFAULT_KEYMAP_PATH,
+    )];
     keymap_assets.extend(
         BaseKeymap::OPTIONS
             .iter()

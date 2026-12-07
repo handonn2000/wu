@@ -77,28 +77,52 @@ fn build(diff: &ToolDiff) -> FileDiffView {
         }
         for old_index in leading_start..before.start {
             let new_index = (old_index as i64 + delta) as u32;
-            let text = old_lines.get(old_index as usize).copied().unwrap_or_default();
-            lines.push(line(LineKind::Context, Some(old_index), Some(new_index), text));
+            let text = old_lines
+                .get(old_index as usize)
+                .copied()
+                .unwrap_or_default();
+            lines.push(line(
+                LineKind::Context,
+                Some(old_index),
+                Some(new_index),
+                text,
+            ));
         }
         for old_index in before.clone() {
             deletions += 1;
-            let text = old_lines.get(old_index as usize).copied().unwrap_or_default();
+            let text = old_lines
+                .get(old_index as usize)
+                .copied()
+                .unwrap_or_default();
             lines.push(line(LineKind::Removed, Some(old_index), None, text));
         }
         for new_index in after.clone() {
             additions += 1;
-            let text = new_lines.get(new_index as usize).copied().unwrap_or_default();
+            let text = new_lines
+                .get(new_index as usize)
+                .copied()
+                .unwrap_or_default();
             lines.push(line(LineKind::Added, None, Some(new_index), text));
         }
         let trailing_delta = after.end as i64 - before.end as i64;
         let next_start = hunks
             .get(index + 1)
             .map_or(old_lines.len() as u32, |(next, _)| next.start);
-        let trailing_end = (before.end + CONTEXT_LINES).min(next_start).min(old_lines.len() as u32);
+        let trailing_end = (before.end + CONTEXT_LINES)
+            .min(next_start)
+            .min(old_lines.len() as u32);
         for old_index in before.end..trailing_end {
             let new_index = (old_index as i64 + trailing_delta) as u32;
-            let text = old_lines.get(old_index as usize).copied().unwrap_or_default();
-            lines.push(line(LineKind::Context, Some(old_index), Some(new_index), text));
+            let text = old_lines
+                .get(old_index as usize)
+                .copied()
+                .unwrap_or_default();
+            lines.push(line(
+                LineKind::Context,
+                Some(old_index),
+                Some(new_index),
+                text,
+            ));
         }
         old_position = trailing_end.max(before.end);
     }
@@ -128,14 +152,19 @@ fn build(diff: &ToolDiff) -> FileDiffView {
     }
 }
 
-fn highlight_lines(language: &Arc<language::Language>, text: &str) -> Vec<Vec<(Range<usize>, HighlightId)>> {
+fn highlight_lines(
+    language: &Arc<language::Language>,
+    text: &str,
+) -> Vec<Vec<(Range<usize>, HighlightId)>> {
     let rope = Rope::from(text);
     let highlights = language.highlight_text(&rope, 0..text.len());
     let mut line_starts = vec![0];
     line_starts.extend(text.match_indices('\n').map(|(index, _)| index + 1));
     let mut per_line = vec![Vec::new(); line_starts.len()];
     for (range, id) in highlights {
-        let first = line_starts.partition_point(|start| *start <= range.start).saturating_sub(1);
+        let first = line_starts
+            .partition_point(|start| *start <= range.start)
+            .saturating_sub(1);
         let mut line_index = first;
         while let Some(start) = line_starts.get(line_index).copied() {
             if start >= range.end {
@@ -157,7 +186,12 @@ fn highlight_lines(language: &Arc<language::Language>, text: &str) -> Vec<Vec<(R
 }
 
 impl ChatView {
-    pub(super) fn diff_view(&self, tool_id: &str, diff: &ToolDiff, cx: &Context<Self>) -> Arc<FileDiffView> {
+    pub(super) fn diff_view(
+        &self,
+        tool_id: &str,
+        diff: &ToolDiff,
+        cx: &Context<Self>,
+    ) -> Arc<FileDiffView> {
         if let Some(view) = self.diff_cache.borrow().get(tool_id) {
             return view.clone();
         }
@@ -271,8 +305,7 @@ impl ChatView {
                     .into_any_element(),
             );
             for line in hunk {
-                let (marker, marker_color, row_background, accent, number_color) = match line.kind
-                {
+                let (marker, marker_color, row_background, accent, number_color) = match line.kind {
                     LineKind::Added => (
                         "+",
                         status.created,
@@ -425,7 +458,9 @@ mod tests {
     #[test]
     fn hunks_keep_three_lines_of_context_and_split_with_gaps() {
         let old: String = (1..=20).map(|line| format!("line {line}\n")).collect();
-        let new = old.replace("line 2\n", "line two\n").replace("line 18\n", "line eighteen\n");
+        let new = old
+            .replace("line 2\n", "line two\n")
+            .replace("line 18\n", "line eighteen\n");
         let view = build(&ToolDiff {
             path: "a.rs".into(),
             old_text: Some(old),
@@ -483,6 +518,10 @@ mod tests {
             .count();
         assert_eq!(shown, MAX_DIFF_LINES);
         assert_eq!(view.hidden, 800 - MAX_DIFF_LINES);
-        assert!(view.lines.last().is_some_and(|line| line.kind != LineKind::Gap));
+        assert!(
+            view.lines
+                .last()
+                .is_some_and(|line| line.kind != LineKind::Gap)
+        );
     }
 }

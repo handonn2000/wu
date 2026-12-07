@@ -232,15 +232,19 @@ mod tests {
             let cache = cache.clone();
             async move {
                 cache
-                    .get_with(true, || Ok([1; 32]), || {
-                        let released = released.clone();
-                        async move {
-                            if let Some(released) = released.lock().await.take() {
-                                released.await.ok();
+                    .get_with(
+                        true,
+                        || Ok([1; 32]),
+                        || {
+                            let released = released.clone();
+                            async move {
+                                if let Some(released) = released.lock().await.take() {
+                                    released.await.ok();
+                                }
+                                Ok(models("newer"))
                             }
-                            Ok(models("newer"))
-                        }
-                    })
+                        },
+                    )
                     .await
             }
         });
@@ -252,10 +256,18 @@ mod tests {
         refreshing.await.unwrap().unwrap();
         assert_eq!(cache.peek(), Some(models("newer")));
         cache
-            .get_with(true, || Ok([2; 32]), || async { Err(HarnessError::Protocol("logged out".into())) })
+            .get_with(
+                true,
+                || Ok([2; 32]),
+                || async { Err(HarnessError::Protocol("logged out".into())) },
+            )
             .await
             .ok();
-        assert_eq!(cache.peek(), None, "another account never sees the old list");
+        assert_eq!(
+            cache.peek(),
+            None,
+            "another account never sees the old list"
+        );
     }
 
     #[tokio::test]

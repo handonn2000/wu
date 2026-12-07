@@ -9,7 +9,6 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use util::ResultExt;
 use workspace::WorkspaceStore;
 
-
 pub fn init(workspace_store: Entity<WorkspaceStore>, cx: &mut App) {
     start_memory_usage_logging(workspace_store, cx);
 }

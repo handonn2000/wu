@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use auto_update::{AutoUpdater, release_notes_url};
 use gpui::{
-    App, DismissEvent, EventEmitter, FocusHandle, Focusable, TaskExt, Window, actions,
-    prelude::*,
+    App, DismissEvent, EventEmitter, FocusHandle, Focusable, TaskExt, Window, actions, prelude::*,
 };
 use i18n::t;
 use release_channel::ReleaseChannel;

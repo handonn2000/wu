@@ -59,7 +59,9 @@ impl TodoPanelState {
     }
 
     fn observe_working(&mut self, working: bool) {
-        if working && !self.was_working && self.dismissed.is_some_and(|dismissed| !dismissed.finished)
+        if working
+            && !self.was_working
+            && self.dismissed.is_some_and(|dismissed| !dismissed.finished)
         {
             self.dismissed = None;
         }
@@ -136,7 +138,11 @@ enum Fold {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
     Item(usize),
-    Fold { side: Fold, count: usize, open: bool },
+    Fold {
+        side: Fold,
+        count: usize,
+        open: bool,
+    },
 }
 
 fn rows(items: &[TodoItem], show_earlier: bool, show_later: bool) -> Vec<Row> {
@@ -276,32 +282,29 @@ impl ChatView {
                 this.todo_panel.expanded = Some(!expanded);
                 cx.notify();
             }));
-        let header = h_flex()
-            .gap(px(2.))
-            .child(toggle)
-            .when(!live, |this| {
-                this.child(
-                    div()
-                        .id("agent-todo-dismiss")
-                        .size(px(ACTION_SIZE))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(hover))
-                        .child(icon(
-                            IconName::AgentClose,
-                            px(11.),
-                            colors.text_muted.opacity(0.8),
-                        ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.todo_panel.dismiss(signature, summary.finished());
-                            cx.notify();
-                        })),
-                )
-            });
+        let header = h_flex().gap(px(2.)).child(toggle).when(!live, |this| {
+            this.child(
+                div()
+                    .id("agent-todo-dismiss")
+                    .size(px(ACTION_SIZE))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .child(icon(
+                        IconName::AgentClose,
+                        px(11.),
+                        colors.text_muted.opacity(0.8),
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.todo_panel.dismiss(signature, summary.finished());
+                        cx.notify();
+                    })),
+            )
+        });
         let list = expanded.then(|| {
             v_flex().mt(px(2.)).pb(px(6.)).children(
                 rows(items, state.show_earlier, state.show_later)
@@ -444,16 +447,26 @@ mod tests {
     #[test]
     fn long_lists_fold_around_the_current_item() {
         use TodoStatus::*;
-        let list = items(&[Completed, Completed, Completed, InProgress, Pending, Pending, Pending, Pending]);
+        let list = items(&[
+            Completed, Completed, Completed, InProgress, Pending, Pending, Pending, Pending,
+        ]);
         assert_eq!(focus_window(&list), 2..5);
         assert_eq!(
             rows(&list, false, false),
             vec![
-                Row::Fold { side: Fold::Earlier, count: 2, open: false },
+                Row::Fold {
+                    side: Fold::Earlier,
+                    count: 2,
+                    open: false
+                },
                 Row::Item(2),
                 Row::Item(3),
                 Row::Item(4),
-                Row::Fold { side: Fold::Later, count: 3, open: false },
+                Row::Fold {
+                    side: Fold::Later,
+                    count: 3,
+                    open: false
+                },
             ]
         );
         let short = items(&[Pending, Pending]);

@@ -1,8 +1,8 @@
 use super::ChatView;
 use editor::Editor;
 use gpui::{
-    AnyElement, ClipboardItem, Context, DismissEvent, Entity, IntoElement, ParentElement,
-    Focusable as _, Pixels, Point, SharedString, Subscription, Window, anchored, deferred,
+    AnyElement, ClipboardItem, Context, DismissEvent, Entity, Focusable as _, IntoElement,
+    ParentElement, Pixels, Point, SharedString, Subscription, Window, anchored, deferred,
 };
 use i18n::t;
 use std::{
@@ -75,7 +75,10 @@ pub(super) struct FileTarget {
 
 fn split_line(text: &str) -> (&str, Option<u32>) {
     if let Some((path, anchor)) = text.rsplit_once("#L") {
-        let line = anchor.split(['-', 'C', 'L']).next().and_then(|line| line.parse().ok());
+        let line = anchor
+            .split(['-', 'C', 'L'])
+            .next()
+            .and_then(|line| line.parse().ok());
         return (path, line);
     }
     let mut parts = text.rsplitn(3, ':');
@@ -121,10 +124,12 @@ fn looks_like_path(text: &str) -> bool {
         && text.len() < 300
         && !text.contains(char::is_whitespace)
         && !text.contains("://")
-        && (text.contains('/') || text.rsplit_once('.').is_some_and(|(stem, extension)| {
-            !stem.is_empty() && (1..=6).contains(&extension.len())
-                && extension.chars().all(char::is_alphanumeric)
-        }))
+        && (text.contains('/')
+            || text.rsplit_once('.').is_some_and(|(stem, extension)| {
+                !stem.is_empty()
+                    && (1..=6).contains(&extension.len())
+                    && extension.chars().all(char::is_alphanumeric)
+            }))
 }
 
 impl ChatView {
@@ -234,7 +239,12 @@ impl ChatView {
         }
     }
 
-    pub(super) fn open_link(&mut self, url: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_link(
+        &mut self,
+        url: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let cwd = self.session.read(cx).metadata().cwd.clone();
         match file_target(&url, &cwd) {
             Some(target) if target.path.exists() => self.open_file(target, window, cx),

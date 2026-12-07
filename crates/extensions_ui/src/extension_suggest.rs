@@ -286,12 +286,7 @@ fn suggest_for_buffer(
             };
             show_suggestion(workspace, suggestion.extension_id, cx, |cx| {
                 let markdown = cx.new(|cx| {
-                    Markdown::new(
-                        i18n::translate(suggestion.description),
-                        None,
-                        None,
-                        cx,
-                    )
+                    Markdown::new(i18n::translate(suggestion.description), None, None, cx)
                 });
                 MessageNotification::new_from_builder(cx, move |window, cx| {
                     MarkdownElement::new(markdown.clone(), markdown_style(window, cx))

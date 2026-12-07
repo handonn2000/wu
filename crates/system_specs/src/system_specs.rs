@@ -43,9 +43,7 @@ impl SystemSpecs {
         let memory = system.total_memory();
         let architecture = env::consts::ARCH;
         let commit_sha = match release_channel {
-            ReleaseChannel::Dev => {
-                AppCommitSha::try_global(cx).map(|sha| sha.full())
-            }
+            ReleaseChannel::Dev => AppCommitSha::try_global(cx).map(|sha| sha.full()),
             _ => None,
         };
         let bundle_type = bundle_type();

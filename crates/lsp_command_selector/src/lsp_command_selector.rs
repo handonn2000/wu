@@ -615,7 +615,8 @@ mod tests {
             PickerState {
                 executing: false,
                 error: Some(
-                    "Failed to execute language server command mdo.today: server rejected command".to_string()
+                    "Failed to execute language server command mdo.today: server rejected command"
+                        .to_string()
                 ),
                 arguments_read_only: false,
                 command_selectable: true,
