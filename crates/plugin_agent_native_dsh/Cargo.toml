@@ -23,6 +23,7 @@ smol.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 http_client.workspace = true
+i18n.workspace = true
 log.workspace = true
 rhai.workspace = true
 serde.workspace = true

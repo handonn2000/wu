@@ -9131,6 +9131,7 @@ dependencies = [
  "futures",
  "gpui",
  "http_client",
+ "i18n",
  "log",
  "rhai",
  "serde",

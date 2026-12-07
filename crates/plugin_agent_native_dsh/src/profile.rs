@@ -10,6 +10,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use gpui::{App, SharedString};
+use i18n::n;
 use wu_kernel::{Plugin, PluginContext, PluginId, PluginManifest};
 
 use crate::NativeAgentLoop;
@@ -44,7 +45,12 @@ impl NativeAgentPlugin {
                     PermissionMode::FullAccess,
                 ]
                 .into_iter()
-                .map(PermissionChoice::standard)
+                .map(|mode| match mode {
+                    // The native agent refuses changes outright in read-only mode instead of asking.
+                    PermissionMode::ReadOnly => PermissionChoice::standard(mode)
+                        .with_description(n!("Reads files, never changes anything")),
+                    _ => PermissionChoice::standard(mode),
+                })
                 .collect(),
             )
             .with_loop_factory(move |_| new_session());
