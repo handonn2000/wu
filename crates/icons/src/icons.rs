@@ -243,6 +243,7 @@ pub enum IconName {
     UserCheck,
     Warning,
     Wu,
+    WuMark,
     WholeWord,
     XCircle,
 }

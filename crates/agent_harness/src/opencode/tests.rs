@@ -3098,6 +3098,8 @@ async fn stalled_prompt_post_has_a_bounded_timeout() {
     tokio::task::yield_now().await;
     tokio::time::pause();
     tokio::time::advance(server::CALL_TIMEOUT + Duration::from_secs(1)).await;
+    // Keep the assertion deadline from advancing while the real socket is still draining.
+    tokio::time::resume();
     assert_eq!(wire.done().await.0, DoneStatus::Errored);
 }
 

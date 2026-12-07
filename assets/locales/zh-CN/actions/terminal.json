@@ -7,6 +7,10 @@
     "name": "复制",
     "description": "将所选文本复制到剪贴板。"
   },
+  "terminal::CopyCommandBlock": {
+    "name": "复制命令块",
+    "description": "复制选中的终端命令及其输出。"
+  },
   "terminal::Paste": {
     "name": "粘贴",
     "description": "从剪贴板粘贴。"

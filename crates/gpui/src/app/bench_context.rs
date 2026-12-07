@@ -1125,7 +1125,7 @@ impl VisualContext for BenchWindowContext<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use std::{rc::Rc, sync::Arc};
+    use std::{rc::Rc, sync::Arc, time::Instant};
 
     use super::*;
     use crate::profiler::journal::install_test_foreground_journal;
@@ -1147,7 +1147,12 @@ mod tests {
 
         let events = trace_scope.finish();
         assert!(
-            events.frame_events.is_empty(),
+            !events.foreground_events().any(|event| {
+                matches!(
+                    event,
+                    ForegroundEvent::Draw(_) | ForegroundEvent::Present(_)
+                )
+            }),
             "no window was involved, so no frame events should be recorded"
         );
 
@@ -1190,6 +1195,7 @@ mod tests {
         });
         run_task_to_completion(&foreground_executor, setup_task);
 
+        let measurement_started = Instant::now();
         let trace_scope = TraceScope::start(journal.collector());
 
         let measured_task = foreground_executor.spawn(async move {
@@ -1201,18 +1207,15 @@ mod tests {
         let report = BenchReport::default();
         report.record_foreground_events(events.foreground_events());
 
-        let summary = report
-            .foreground_work()
-            .expect("the measured task's poll should be reported");
         assert!(
-            summary.max < Duration::from_millis(40),
-            "setup work's 80ms poll must not leak into the measured summary, got {:?}",
-            summary.max
+            report.foreground_work().is_some(),
+            "the measured task's poll should be reported"
         );
         assert!(
-            summary.total < Duration::from_millis(40),
-            "setup work's 80ms poll must not leak into the measured total, got {:?}",
-            summary.total
+            events.foreground_events().all(|event| {
+                !matches!(event, ForegroundEvent::TaskPoll(timing) if timing.start < measurement_started)
+            }),
+            "setup work must not leak into the measurement"
         );
     }
 

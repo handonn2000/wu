@@ -1513,23 +1513,26 @@ mod tests {
                 let release_available = release_available.load(atomic::Ordering::Relaxed);
                 let dmg_rx = dmg_rx.clone();
                 async move {
-                if req.uri().path() == "/releases/stable/latest/asset" {
-                    if release_available {
-                        return Ok(Response::builder().status(200).body(
-                            r#"{"version":"0.100.1","url":"https://test.example/new-download"}"#.into()
-                        ).unwrap());
-                    } else {
-                        return Ok(Response::builder().status(200).body(
-                            r#"{"version":"0.100.0","url":"https://test.example/old-download"}"#.into()
-                        ).unwrap());
-                    }
-                } else if req.uri().path() == "/new-download" {
-                    return Ok(Response::builder().status(200).body({
+                    if req.uri().to_string() == format!("{GITHUB_RELEASES_API_URL}/latest") {
+                        let (version, download_path) = if release_available {
+                            ("v0.100.1", "new-download")
+                        } else {
+                            ("v0.100.0", "old-download")
+                        };
+                        let release = serde_json::json!({
+                            "tag_name": version,
+                            "assets": [{
+                                "name": github_asset_name("zed", OS, ARCH).unwrap(),
+                                "browser_download_url": format!("https://test.example/{download_path}"),
+                            }],
+                        });
+                        Ok(Response::new(release.to_string().into()))
+                    } else if req.uri().path() == "/new-download" {
                         let dmg_rx = dmg_rx.lock().take().unwrap();
-                        dmg_rx.await.unwrap().into()
-                    }).unwrap());
-                }
-                Ok(Response::builder().status(404).body("".into()).unwrap())
+                        Ok(Response::new(dmg_rx.await.unwrap().into()))
+                    } else {
+                        Ok(Response::builder().status(404).body("".into()).unwrap())
+                    }
                 }
             });
             let client = Client::new(fake_client_http);
@@ -1549,14 +1552,10 @@ mod tests {
         cx.background_executor.advance_clock(POLL_INTERVAL);
         cx.background_executor.run_until_parked();
 
-        loop {
-            cx.background_executor.timer(Duration::from_millis(0)).await;
-            cx.run_until_parked();
-            let status = auto_updater.read_with(cx, |updater, _| updater.status());
-            if !matches!(status, AutoUpdateStatus::Idle) {
-                break;
-            }
-        }
+        cx.condition(&auto_updater, |updater, _| {
+            matches!(updater.status(), AutoUpdateStatus::Downloading { .. })
+        })
+        .await;
         let status = auto_updater.read_with(cx, |updater, _| updater.status());
         assert_eq!(
             status,
@@ -1565,8 +1564,6 @@ mod tests {
                 progress: None,
             }
         );
-
-        dmg_tx.send("<fake-zed-update>".to_owned()).unwrap();
 
         let tmp_dir = Arc::new(tempdir().unwrap());
 
@@ -1580,14 +1577,14 @@ mod tests {
             })));
         });
 
-        loop {
-            cx.background_executor.timer(Duration::from_millis(0)).await;
-            cx.run_until_parked();
-            let status = auto_updater.read_with(cx, |updater, _| updater.status());
-            if !matches!(status, AutoUpdateStatus::Downloading { .. }) {
-                break;
-            }
-        }
+        dmg_tx.send("<fake-zed-update>".to_owned()).unwrap();
+        cx.condition(&auto_updater, |updater, _| {
+            matches!(
+                updater.status(),
+                AutoUpdateStatus::Updated { .. } | AutoUpdateStatus::Errored { .. }
+            )
+        })
+        .await;
         let status = auto_updater.read_with(cx, |updater, _| updater.status());
         assert_eq!(
             status,

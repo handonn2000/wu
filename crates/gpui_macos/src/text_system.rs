@@ -773,8 +773,9 @@ mod tests {
     #[test]
     fn raised_glyphs_sit_above_the_baseline() {
         let fonts = MacTextSystem::new();
-        let font_id = fonts.font_id(&font("Helvetica")).unwrap();
-        // Urdu falls back to Noto Nastaliq, which raises the start of each word.
+        // Core Text's fallback font for Urdu varies by system.
+        let native_font = core_text::font::new_from_name("Noto Nastaliq Urdu", 16.).unwrap();
+        let font_id = fonts.0.write().id_for_native_font(native_font);
         let line = "مجھے";
         let layout = fonts.layout_line(
             line,

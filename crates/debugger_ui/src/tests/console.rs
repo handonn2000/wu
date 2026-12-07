@@ -293,8 +293,12 @@ async fn test_escape_code_processing(executor: BackgroundExecutor, cx: &mut Test
         active_debug_session_panel(workspace, cx).update_in(cx, |item, window, cx| {
             cx.focus_self(window);
             item.running_state().update(cx, |this, cx| {
-                this.console()
-                    .update(cx, |this, cx| this.update_output(window, cx));
+                this.console().update(cx, |console, cx| {
+                    console.editor().update(cx, |editor, cx| {
+                        editor.set_soft_wrap_mode(language::language_settings::SoftWrap::None, cx);
+                    });
+                    console.update_output(window, cx);
+                });
             });
 
             item.running_state().clone()

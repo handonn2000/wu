@@ -2,6 +2,7 @@
   "Clear": "清除",
   "Close Terminal Tab": "关闭终端标签页",
   "Copy": "复制",
+  "Copy Command Block": "复制命令块",
   "Do you want to terminate running processes in this window?": "是否终止此窗口中正在运行的进程？",
   "Edit Settings": "编辑设置",
   "Edit settings.json": "编辑 settings.json",

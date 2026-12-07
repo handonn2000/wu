@@ -225,7 +225,8 @@ mod tests {
     #[test]
     fn test_extract_zip() {
         let test_dir = make_test_data();
-        let zip_file = test_dir.path().join("test.zip");
+        let zip_dir = tempfile::tempdir().unwrap();
+        let zip_file = zip_dir.path().join("test.zip");
 
         smol::block_on(async {
             compress_zip(test_dir.path(), &zip_file, true)
@@ -260,7 +261,8 @@ mod tests {
             std::fs::set_permissions(&executable_path, perms).unwrap();
 
             // Create zip
-            let zip_file = test_dir.path().join("test.zip");
+            let zip_dir = tempfile::tempdir().unwrap();
+            let zip_file = zip_dir.path().join("test.zip");
             compress_zip(test_dir.path(), &zip_file, true)
                 .await
                 .unwrap();
@@ -292,7 +294,8 @@ mod tests {
             let original_perms = std::fs::metadata(&file_path).unwrap().permissions();
 
             // Create zip
-            let zip_file = test_dir.path().join("test.zip");
+            let zip_dir = tempfile::tempdir().unwrap();
+            let zip_file = zip_dir.path().join("test.zip");
             compress_zip(test_dir.path(), &zip_file, false)
                 .await
                 .unwrap();
