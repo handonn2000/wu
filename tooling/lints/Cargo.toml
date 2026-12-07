@@ -9,19 +9,19 @@ description = "Dylint lints for catching bad Zed specific patterns."
 crate-type = ["cdylib"]
 
 [dependencies]
-clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "86390a3c03438b660c5efc64d4e18ae65982f5c0" }
 dylint_linting = "6.0"
 
 [dev-dependencies]
 # `deny_warnings` restores `-D warnings` for the UI fixtures (off by default
 # since dylint 3.0), so toolchain drift surfaces as a failing test.
 dylint_testing = { version = "6.0", features = ["deny_warnings"] }
+# compiletest accepts filetime releases that require newer filesystem APIs.
+filetime = "=0.2.29"
 
 [package.metadata.rust-analyzer]
 rustc_private = true
 
-# Keep this crate out of the zed workspace. It pins its own nightly toolchain
-# (see `rust-toolchain.toml`) to match `clippy_utils`.
+# The lint library needs a pinned nightly for the compiler's private APIs.
 [workspace]
 
 [lints.rust.unexpected_cfgs]

@@ -17,8 +17,6 @@ default = []
 [dependencies]
 workspace_spi.workspace = true
 anyhow.workspace = true
-client.workspace = true
-collections.workspace = true
 component.workspace = true
 db.workspace = true
 documented.workspace = true

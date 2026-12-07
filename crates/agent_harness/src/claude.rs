@@ -1121,7 +1121,7 @@ async fn run_session(session: Session) {
                                 let line = control_error_line(&request_id, "Wu couldn't read this request.");
                                 stdin_tx.send(StdinMsg::Line(line)).ok();
                             } else {
-                                log::debug!("unparseable frame (skipped): {e}");
+                                log::debug!("unparsable frame (skipped): {e}");
                             }
                             continue;
                         }

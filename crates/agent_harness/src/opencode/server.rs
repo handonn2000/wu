@@ -135,7 +135,7 @@ impl Server {
             .and_then(|child| child.try_wait().ok().flatten())
     }
 
-    /// Requires a version, since 1.18 answers `/api/health` without one and web UI catch-alls return HTML.
+    /// Requires a version, since 1.18 answers `/api/health` without one and the web UI returns HTML for unmatched routes.
     pub(super) async fn detect(&self) -> Result<Option<Protocol>, HarnessError> {
         for (path, protocol) in [
             ("/api/info", Protocol::V2),

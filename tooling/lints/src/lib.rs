@@ -9,11 +9,8 @@ extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
 
-use clippy_utils::diagnostics::{span_lint_and_help, span_lint_and_then};
-use clippy_utils::is_def_id_trait_method;
-use clippy_utils::source::snippet_opt;
 use rustc_ast::ast::LitKind;
-use rustc_errors::Applicability;
+use rustc_errors::{Applicability, Diag, DiagCtxtHandle, Diagnostic, Level};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::intravisit::{Visitor, walk_expr};
@@ -21,9 +18,10 @@ use rustc_hir::{
     Closure, ClosureKind, CoroutineDesugaring, CoroutineKind, CoroutineSource, Expr, ExprKind,
     YieldSource,
 };
-use rustc_lint::{LateContext, LateLintPass};
+use rustc_lint::{LateContext, LateLintPass, LintContext};
 use rustc_middle::hir::nested_filter;
 use rustc_middle::ty::Ty;
+use rustc_session::lint::Lint;
 use rustc_span::Span;
 
 mod blocking_io_on_foreground;
@@ -36,6 +34,43 @@ use blocking_io_on_foreground::BLOCKING_IO_ON_FOREGROUND;
 use entity_update_in_render::ENTITY_UPDATE_IN_RENDER;
 use notify_in_render::NOTIFY_IN_RENDER;
 use owned_string_into_shared::OWNED_STRING_INTO_SHARED;
+
+struct LintDiagnostic<F> {
+    span: Span,
+    message: &'static str,
+    decorate: F,
+}
+
+impl<'a, F: FnOnce(&mut Diag<'a, ()>)> Diagnostic<'a, ()> for LintDiagnostic<F> {
+    fn into_diag(self, context: DiagCtxtHandle<'a>, level: Level) -> Diag<'a, ()> {
+        let mut diagnostic = Diag::new(context, level, self.message);
+        diagnostic.span(self.span);
+        (self.decorate)(&mut diagnostic);
+        diagnostic
+    }
+}
+
+fn span_lint_and_then(
+    cx: &LateContext<'_>,
+    lint: &'static Lint,
+    span: Span,
+    message: &'static str,
+    decorate: impl for<'a> FnOnce(&mut Diag<'a, ()>),
+) {
+    cx.emit_span_lint(
+        lint,
+        span,
+        LintDiagnostic {
+            span,
+            message,
+            decorate,
+        },
+    );
+}
+
+fn span_lint(cx: &LateContext<'_>, lint: &'static Lint, span: Span, message: &'static str) {
+    span_lint_and_then(cx, lint, span, message, |_| {});
+}
 
 // ---------------------------------------------------------------------------
 // Boilerplate: export the dylint ABI version symbol.
@@ -57,12 +92,18 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut rustc_lint
         NOTIFY_IN_RENDER,
         OWNED_STRING_INTO_SHARED,
     ]);
-    lint_store.register_late_pass(|_| Box::new(SharedStringFromStrLiteral));
-    lint_store.register_late_pass(|_| Box::new(AsyncBlockWithoutAwait));
-    lint_store.register_late_pass(|_| Box::new(blocking_io_on_foreground::BlockingIoOnForeground));
-    lint_store.register_late_pass(|_| Box::new(entity_update_in_render::EntityUpdateInRender));
-    lint_store.register_late_pass(|_| Box::new(notify_in_render::NotifyInRender));
-    lint_store.register_late_pass(|_| Box::new(owned_string_into_shared::OwnedStringIntoShared));
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(SharedStringFromStrLiteral)));
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(AsyncBlockWithoutAwait)));
+    lint_store.register_late_lint_pass(Box::new(|_| {
+        Box::new(blocking_io_on_foreground::BlockingIoOnForeground)
+    }));
+    lint_store.register_late_lint_pass(Box::new(|_| {
+        Box::new(entity_update_in_render::EntityUpdateInRender)
+    }));
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(notify_in_render::NotifyInRender)));
+    lint_store.register_late_lint_pass(Box::new(|_| {
+        Box::new(owned_string_into_shared::OwnedStringIntoShared)
+    }));
 }
 
 // ===========================================================================
@@ -282,7 +323,11 @@ fn emit_shared_string(cx: &LateContext<'_>, call_span: Span, literal: LiteralSou
     // Use the original source text for the replacement where possible so we
     // preserve raw-string syntax, escapes, etc. Fall back to debug-formatting
     // the decoded contents if the source is unavailable (e.g. macro-generated).
-    let replacement_lit = snippet_opt(cx, replace_span)
+    let replacement_lit = cx
+        .sess()
+        .source_map()
+        .span_to_snippet(replace_span)
+        .ok()
         .and_then(extract_embedded_string_literal)
         .unwrap_or_else(|| format!("{contents:?}"));
 
@@ -445,7 +490,11 @@ impl<'tcx> LateLintPass<'tcx> for AsyncBlockWithoutAwait {
         // requires a method that returns a future, the implementor must produce
         // an async block even when their implementation has nothing to await.
         let enclosing_body_owner = cx.tcx.hir_enclosing_body_owner(expr.hir_id);
-        if is_def_id_trait_method(cx, enclosing_body_owner) {
+        if cx
+            .tcx
+            .impl_of_assoc(enclosing_body_owner.to_def_id())
+            .is_some_and(|owner| cx.tcx.impl_is_of_trait(owner))
+        {
             return;
         }
 
@@ -458,13 +507,15 @@ impl<'tcx> LateLintPass<'tcx> for AsyncBlockWithoutAwait {
         walk_expr(&mut visitor, body.value);
 
         if !visitor.found_await {
-            span_lint_and_help(
+            span_lint_and_then(
                 cx,
                 ASYNC_BLOCK_WITHOUT_AWAIT,
                 expr.span,
                 "this `async` block contains no `.await`",
-                None,
-                "consider removing the `async` block or adding the missing `.await`",
+                |diagnostic| {
+                    diagnostic
+                        .help("consider removing the `async` block or adding the missing `.await`");
+                },
             );
         }
     }
@@ -532,16 +583,18 @@ mod tests {
         let fixture_dir: PathBuf = [env!("CARGO_MANIFEST_DIR"), "test_fixture"]
             .iter()
             .collect();
+        let target_dir = fixture_dir.join("target");
 
         let status = Command::new("cargo")
-            .args(["build", "--package", "gpui"])
+            .args(["build", "--package", "gpui", "--target-dir"])
+            .arg(&target_dir)
             .current_dir(&fixture_dir)
             .status()
             .expect("failed to run cargo build for gpui fixture");
         assert!(status.success(), "gpui fixture build failed");
 
-        let rlib: PathBuf = fixture_dir.join("target/debug/libgpui.rlib");
-        let deps: PathBuf = fixture_dir.join("target/debug/deps");
+        let rlib = target_dir.join("debug/libgpui.rlib");
+        let deps = target_dir.join("debug/deps");
 
         vec![
             "--edition=2021".to_string(),

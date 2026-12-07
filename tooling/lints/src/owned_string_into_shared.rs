@@ -1,4 +1,4 @@
-use clippy_utils::diagnostics::span_lint;
+use crate::span_lint;
 use rustc_ast::ast::LitKind;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::{Expr, ExprKind};

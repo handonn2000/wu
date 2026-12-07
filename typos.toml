@@ -1,0 +1,90 @@
+[files]
+# Preserve upstream schemas and recorded provider traffic byte for byte.
+extend-exclude = [
+    "crates/agent_harness/tests/fixtures/**",
+    "crates/json_schema_store/src/schemas/**",
+]
+
+[default.extend-words]
+ags = "ags"
+edn = "edn"
+lod = "lod"
+noet = "noet"
+numer = "numer"
+protols = "protols"
+rcall = "rcall"
+ptd = "ptd"
+sav = "sav"
+styl = "styl"
+tese = "tese"
+tme = "tme"
+writeable = "writeable"
+
+[type.external_tokens]
+extend-glob = [
+    "normalize.rs",
+    "auth.rs",
+    "changelog-section",
+    "index.css",
+]
+[type.external_tokens.extend-words]
+ba = "ba"
+ede = "ede"
+ue = "ue"
+
+[type.symbols_theme]
+extend-glob = ["icon_theme.json", "severless.svg"]
+[type.symbols_theme.extend-words]
+severless = "severless"
+
+[type.editor_test_inputs]
+extend-glob = [
+    "document_symbols.rs",
+    "editor_tests.rs",
+    "hover_links.rs",
+    "multi_buffer_tests.rs",
+]
+[type.editor_test_inputs.extend-words]
+afe = "afe"
+ariable = "ariable"
+ba = "ba"
+channe = "channe"
+fo = "fo"
+hel = "hel"
+hree = "hree"
+ine = "ine"
+som = "som"
+somethin = "somethin"
+ue = "ue"
+
+[type.fuzzy_test_inputs]
+extend-glob = [
+    "buffer_search.rs",
+    "file_finder_tests.rs",
+    "strings.rs",
+    "project_search.rs",
+    "tree_map.rs",
+    "wu.rs",
+]
+[type.fuzzy_test_inputs.extend-words]
+ba = "ba"
+caf = "caf"
+hel = "hel"
+nothin = "nothin"
+thi = "thi"
+
+[type.literal_test_data]
+extend-glob = [
+    "claude.rs",
+    "blame_incremental_complex.json",
+    "blame_incremental_complex",
+    "chat_view.rs",
+    "color_extractor.rs",
+    "runtime_tests.rs",
+    "tests.rs",
+]
+[type.literal_test_data.extend-words]
+fof = "fof"
+iz = "iz"
+karam = "karam"
+teh = "teh"

@@ -1,4 +1,4 @@
-use clippy_utils::diagnostics::span_lint;
+use crate::span_lint;
 use rustc_hir::def::Res;
 use rustc_hir::{Expr, ExprKind, HirId, Node};
 use rustc_lint::{LateContext, LateLintPass};
@@ -212,7 +212,7 @@ fn owner_has_foreground_param(
     local_def_id: rustc_hir::def_id::LocalDefId,
 ) -> bool {
     let def_id = local_def_id.to_def_id();
-    let sig = cx.tcx.fn_sig(def_id).instantiate_identity();
+    let sig = cx.tcx.fn_sig(def_id).instantiate_identity().skip_norm_wip();
     sig.inputs()
         .skip_binder()
         .iter()

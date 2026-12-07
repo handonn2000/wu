@@ -1922,7 +1922,7 @@ fn compute_format_target(
 
 /// Computes the buffer ranges that have unstaged changes, expanded to full lines and
 /// with adjacent hunks merged, for use with format-on-save. An empty result means the
-/// buffer has no formatable modifications.
+/// buffer has no formattable modifications.
 fn compute_modified_ranges(
     buffer_snapshot: &language::BufferSnapshot,
     diff_snapshot: &buffer_diff::BufferDiffSnapshot,

@@ -12904,7 +12904,7 @@ async fn test_add_selection_above_below_multi_cursor_existing_state(cx: &mut Tes
            line four"#
     ));
 
-    // intial state with two selection groups
+    // initial state with two selection groups
     cx.set_state(indoc!(
         r#"abcd
            ef«ghˇ»
@@ -17028,7 +17028,7 @@ async fn test_document_format_during_save(cx: &mut TestAppContext) {
 
     {
         editor.update_in(cx, |editor, window, cx| {
-            editor.set_text("somehting_new\n", window, cx)
+            editor.set_text("something_new\n", window, cx)
         });
         assert!(cx.read(|cx| editor.is_dirty(cx)));
         let _formatting_request_signal = fake_server
@@ -20599,7 +20599,7 @@ async fn test_handle_input_with_different_show_signature_settings(cx: &mut TestA
         active_parameter: Some(0),
     };
 
-    // Ensure that signature_help is called when enabled afte edits
+    // Ensure that signature_help is called when enabled after edits
     cx.update(|_, cx| {
         cx.update_global::<SettingsStore, _>(|settings, cx| {
             settings.update_user_settings(cx, |settings| {
@@ -31830,7 +31830,7 @@ async fn test_goto_definition_with_find_all_references_fallback(cx: &mut TestApp
         "Should have navigated to references as a fallback after empty GoToDefinition response"
     );
     // We should not change the selections in the existing file,
-    // if opening another milti buffer with the references
+    // if opening another multi buffer with the references
     cx.assert_editor_state(
         &r#"fn one() {
             let mut a = two();

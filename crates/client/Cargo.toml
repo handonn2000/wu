@@ -33,7 +33,6 @@ url.workspace = true
 util.workspace = true
 
 [dev-dependencies]
-fs.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 http_client = { workspace = true, features = ["test-support"] }
 rpc = { workspace = true, features = ["test-support"] }

@@ -1,4 +1,4 @@
-use clippy_utils::diagnostics::span_lint;
+use crate::span_lint;
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 
