@@ -1,0 +1,27 @@
+name: check-rings
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+concurrency:
+  group: check-rings-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+jobs:
+  check_rings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: xtask
+      - name: Check plugin rings
+        run: cargo xtask check-rings
