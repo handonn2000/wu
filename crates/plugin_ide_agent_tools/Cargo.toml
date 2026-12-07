@@ -26,6 +26,7 @@ language.workspace = true
 project.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+workspace_spi.workspace = true
 wu_kernel.workspace = true
 
 [dev-dependencies]

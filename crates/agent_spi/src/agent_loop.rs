@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -225,6 +225,15 @@ pub trait AgentLoop: Send + Sync + 'static {
     fn loop_id(&self) -> &str;
 
     fn capabilities(&self) -> LoopCapabilities;
+
+    /// The sandbox a loop that runs workspace tools itself uses until the session picks another.
+    /// Loops that leave tools to an external agent return `None`, and get no workspace tools.
+    fn default_sandbox(
+        &self,
+        _working_directory: &Path,
+    ) -> Option<Arc<dyn crate::SandboxProvider>> {
+        None
+    }
 
     async fn execute_run(
         &self,

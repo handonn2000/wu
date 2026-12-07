@@ -16,12 +16,14 @@ doctest = false
 default = []
 
 [dependencies]
+agent_spi.workspace = true
 anyhow.workspace = true
 collections.workspace = true
 futures.workspace = true
 gpui.workspace = true
 language.workspace = true
 log.workspace = true
+project.workspace = true
 ui.workspace = true
 util.workspace = true
 workspace.workspace = true

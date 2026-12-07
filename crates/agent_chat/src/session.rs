@@ -70,7 +70,6 @@ pub(crate) const KEEPS_LIMITS_NOTICE: &str =
 pub(crate) fn init_runtime_services(cx: &mut App) {
     agent_spi::ensure_session_storage_registry(cx);
     agent_spi::ensure_agent_middleware_registry(cx);
-    init_native_agent(cx).log_err();
     let kernel = wu_kernel::init(cx);
     match kernel.register(JsonFileSessionStoragePlugin::default()) {
         Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
@@ -85,62 +84,6 @@ pub(crate) fn init_runtime_services(cx: &mut App) {
         Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
         Err(error) => log::error!("failed to register sqlez session storage plugin: {error}"),
     }
-}
-
-fn init_native_agent(cx: &mut App) -> anyhow::Result<()> {
-    let Ok(api_key) = std::env::var("WU_NATIVE_DEEPSEEK_API_KEY") else {
-        return Ok(());
-    };
-    let plugin_id = wu_kernel::PluginId::new_static("wu.agent.native");
-    let kernel = wu_kernel::init(cx);
-    if kernel.is_active(&plugin_id) {
-        return Ok(());
-    }
-    agent_spi::ensure_agent_registry(cx);
-    let model =
-        std::env::var("WU_NATIVE_DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-flash".into());
-    let provider = std::sync::Arc::new(plugin_agent_native_dsh::DeepSeekProvider::new(
-        cx.http_client(),
-        api_key,
-        model,
-    )?);
-    let tools = [
-        std::sync::Arc::new(plugin_agent_native_dsh::ReadSandboxFile)
-            as std::sync::Arc<dyn agent_spi::AgentTool>,
-    ];
-    let programmatic = std::env::var("WU_NATIVE_DEEPSEEK_LOOP")
-        .is_ok_and(|selected| selected == plugin_agent_native_dsh::PROGRAMMATIC_TOOL_LOOP_ID);
-    let ide_plugin = &plugin_ide_agent_tools::IDE_AGENT_TOOLS_PLUGIN_ID;
-    if !kernel.is_active(ide_plugin) {
-        match kernel.register(plugin_ide_agent_tools::IdeAgentToolsPlugin) {
-            Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
-            Err(error) => return Err(error.into()),
-        }
-        kernel.activate_plugin(ide_plugin, cx)?;
-    }
-    let profile_id = agent_spi::AgentProfileId::new_static("dsh-native");
-    let display_name = SharedString::new_static("DeepSeek");
-    let plugin = if programmatic {
-        let native_loop =
-            plugin_agent_native_dsh::ProgrammaticToolLoop::new(provider.clone(), tools)?;
-        plugin_agent_native_dsh::NativeAgentPlugin::new(
-            profile_id,
-            display_name,
-            provider,
-            std::sync::Arc::new(native_loop),
-        )
-    } else {
-        let native_loop = plugin_agent_native_dsh::NativeReactLoop::new(provider.clone(), tools)?;
-        plugin_agent_native_dsh::NativeAgentPlugin::new(
-            profile_id,
-            display_name,
-            provider,
-            std::sync::Arc::new(native_loop),
-        )
-    };
-    kernel.register(plugin)?;
-    kernel.activate_plugin(&plugin_id, cx)?;
-    Ok(())
 }
 
 pub(crate) fn display_title(title: &str) -> SharedString {

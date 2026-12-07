@@ -19,17 +19,30 @@ use language::{Anchor, Buffer, OffsetRangeExt as _, PointUtf16};
 use project::{Project, lsp_store::SymbolLocation};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use wu_kernel::{Plugin, PluginContext, PluginId, PluginManifest, SharedServiceKey};
+use workspace_spi::{PROJECT_AGENT_TOOLS, ProjectAgentToolSession, ProjectAgentTools};
+use wu_kernel::{KernelError, Plugin, PluginContext, PluginId, PluginManifest};
 
-pub const IDE_AGENT_TOOLS: SharedServiceKey<IdeAgentTools> =
-    SharedServiceKey::new("wu.agent.ide_tools");
 pub const IDE_AGENT_TOOLS_PLUGIN_ID: PluginId = PluginId::new_static("wu.agent.ide_tools");
 
-pub struct IdeAgentTools;
+/// Registers the tools that let in-process agents use open buffers, language servers, and git.
+pub fn init(cx: &mut App) -> Result<()> {
+    let kernel = wu_kernel::init(cx);
+    if kernel.is_active(&IDE_AGENT_TOOLS_PLUGIN_ID) {
+        return Ok(());
+    }
+    match kernel.register(IdeAgentToolsPlugin) {
+        Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
+        Err(error) => return Err(error.into()),
+    }
+    kernel.activate_plugin(&IDE_AGENT_TOOLS_PLUGIN_ID, cx)?;
+    Ok(())
+}
 
-impl IdeAgentTools {
-    pub fn bind(&self, project: &Entity<Project>, cx: &App) -> IdeToolSession {
-        IdeToolSession::new(project, cx)
+struct IdeAgentTools;
+
+impl ProjectAgentTools for IdeAgentTools {
+    fn bind(&self, project: &Entity<Project>, cx: &App) -> Box<dyn ProjectAgentToolSession> {
+        Box::new(IdeToolSession::new(project, cx))
     }
 }
 
@@ -41,11 +54,14 @@ impl Plugin for IdeAgentToolsPlugin {
             IDE_AGENT_TOOLS_PLUGIN_ID,
             SharedString::new_static("IDE Tools"),
         )
-        .provides_shared(&IDE_AGENT_TOOLS)
+        .provides_shared(&PROJECT_AGENT_TOOLS)
     }
 
     fn activate(&self, context: &mut PluginContext<'_>, _: &mut App) -> Result<()> {
-        context.provide_shared(&IDE_AGENT_TOOLS, Arc::new(IdeAgentTools))?;
+        context.provide_shared(
+            &PROJECT_AGENT_TOOLS,
+            Arc::new(IdeAgentTools) as Arc<dyn ProjectAgentTools>,
+        )?;
         Ok(())
     }
 }
@@ -104,6 +120,12 @@ impl IdeToolSession {
     }
 
     pub fn tools(&self) -> &[Arc<dyn AgentTool>] {
+        &self.tools
+    }
+}
+
+impl ProjectAgentToolSession for IdeToolSession {
+    fn tools(&self) -> &[Arc<dyn AgentTool>] {
         &self.tools
     }
 }

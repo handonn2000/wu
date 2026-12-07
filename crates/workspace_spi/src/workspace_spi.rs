@@ -15,6 +15,7 @@ use std::{
     sync::Arc,
 };
 
+use agent_spi::AgentTool;
 use anyhow::Result;
 use collections::HashSet;
 use futures::{
@@ -26,6 +27,7 @@ use gpui::{
     Task, TaskExt as _, WeakEntity, Window, WindowHandle,
 };
 use language::LanguageRegistry;
+use project::Project;
 use ui::ContextMenu;
 use util::ResultExt as _;
 use workspace::{
@@ -74,6 +76,21 @@ pub fn activate_contributions(
     if !registry.is_active(&plugin_id) {
         registry.activate_plugin(&plugin_id, cx).log_err();
     }
+}
+
+/// Shared service key for agent tools that act on a project's open buffers, language servers, and
+/// git state.
+pub const PROJECT_AGENT_TOOLS: SharedServiceKey<dyn ProjectAgentTools> =
+    SharedServiceKey::new("wu.agent.ide_tools");
+
+pub trait ProjectAgentTools: Send + Sync + 'static {
+    fn bind(&self, project: &Entity<Project>, cx: &App) -> Box<dyn ProjectAgentToolSession>;
+}
+
+/// Tools bound to one project. The tools stop working once the session is dropped, so it must
+/// outlive every run that uses them.
+pub trait ProjectAgentToolSession {
+    fn tools(&self) -> &[Arc<dyn AgentTool>];
 }
 
 /// Shared service key for AI-assisted text generation (for example, commit message drafting).

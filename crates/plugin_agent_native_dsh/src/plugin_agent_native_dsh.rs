@@ -1,15 +1,17 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use agent_spi::{
     AgentEvent, AgentLoop, AgentMiddleware, AgentProfileId, AgentTool, DoneStatus, HarnessError,
     LoopCapabilities, MiddlewareDecision, ModelCompletionRequest, ModelFinishReason, ModelMessage,
     ModelProvider, ModelStreamChunk, ModelToolCall, ModelToolDefinition, PendingToolCall,
-    PermissionMode, RunControls, RunRequest, SandboxSelection, SessionEnvironment, SteeringMode,
-    StepContext, ToolExecutionContext, ToolPermissionRequirement, TurnEnvelope, TurnSettings,
-    UserInputQuestion,
+    PermissionMode, RunControls, RunRequest, SandboxProvider, SandboxSelection, SessionEnvironment,
+    SteeringMode, StepContext, ToolExecutionContext, ToolPermissionRequirement, TurnEnvelope,
+    TurnSettings, UserInputQuestion,
 };
 use anyhow::{Result, anyhow, bail};
+use gpui::{App, SharedString};
 use util::redact::{redact_command, redact_secrets};
+use wu_kernel::{KernelError, PluginId};
 
 mod deepseek;
 mod profile;
@@ -30,12 +32,43 @@ pub use sandbox::{
 
 pub const NATIVE_REACT_LOOP_ID: &str = "native-react";
 
+pub(crate) const NATIVE_AGENT_PLUGIN_ID: PluginId = PluginId::new_static("wu.agent.native");
+
+/// Registers the DeepSeek agent when `WU_NATIVE_DEEPSEEK_API_KEY` is set.
+pub fn init(cx: &mut App) -> Result<()> {
+    let Ok(api_key) = std::env::var("WU_NATIVE_DEEPSEEK_API_KEY") else {
+        return Ok(());
+    };
+    let kernel = wu_kernel::init(cx);
+    if kernel.is_active(&NATIVE_AGENT_PLUGIN_ID) {
+        return Ok(());
+    }
+    agent_spi::ensure_agent_registry(cx);
+    let model =
+        std::env::var("WU_NATIVE_DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-flash".into());
+    let provider = Arc::new(DeepSeekProvider::new(cx.http_client(), api_key, model)?);
+    let tools = [Arc::new(ReadSandboxFile) as Arc<dyn AgentTool>];
+    let programmatic = std::env::var("WU_NATIVE_DEEPSEEK_LOOP")
+        .is_ok_and(|selected| selected == PROGRAMMATIC_TOOL_LOOP_ID);
+    let profile_id = AgentProfileId::new_static("dsh-native");
+    let display_name = SharedString::new_static("DeepSeek");
+    let plugin = if programmatic {
+        let native_loop = ProgrammaticToolLoop::new(provider.clone(), tools)?;
+        NativeAgentPlugin::new(profile_id, display_name, provider, Arc::new(native_loop))
+    } else {
+        let native_loop = NativeReactLoop::new(provider.clone(), tools)?;
+        NativeAgentPlugin::new(profile_id, display_name, provider, Arc::new(native_loop))
+    };
+    match kernel.register(plugin) {
+        Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}
+        Err(error) => return Err(error.into()),
+    }
+    kernel.activate_plugin(&NATIVE_AGENT_PLUGIN_ID, cx)?;
+    Ok(())
+}
+
 const MAX_STEPS: usize = 16;
 const MAX_TOOLS_PER_STEP: usize = 32;
-
-pub fn is_native_loop(loop_id: &str) -> bool {
-    loop_id == NATIVE_REACT_LOOP_ID || loop_id == PROGRAMMATIC_TOOL_LOOP_ID
-}
 
 /// A native loop that can start a fresh conversation sharing its model, tools, and sandbox.
 pub trait NativeAgentLoop: AgentLoop + Sized {
@@ -90,6 +123,12 @@ impl NativeAgentLoop for NativeReactLoop {
 impl AgentLoop for NativeReactLoop {
     fn loop_id(&self) -> &str {
         NATIVE_REACT_LOOP_ID
+    }
+
+    fn default_sandbox(&self, working_directory: &Path) -> Option<Arc<dyn SandboxProvider>> {
+        Some(Arc::new(WorktreeJailedSandbox::new(
+            working_directory.to_path_buf(),
+        )))
     }
 
     fn capabilities(&self) -> LoopCapabilities {

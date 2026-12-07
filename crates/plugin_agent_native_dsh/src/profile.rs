@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use gpui::{App, SharedString};
 use i18n::n;
-use wu_kernel::{Plugin, PluginContext, PluginId, PluginManifest};
+use wu_kernel::{Plugin, PluginContext, PluginManifest};
 
 use crate::NativeAgentLoop;
 
@@ -61,7 +61,7 @@ impl NativeAgentPlugin {
 impl Plugin for NativeAgentPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest::new(
-            PluginId::new_static("wu.agent.native"),
+            crate::NATIVE_AGENT_PLUGIN_ID,
             self.descriptor.display_name.clone(),
         )
         .requires_shared(&AGENT_REGISTRY_SERVICE)

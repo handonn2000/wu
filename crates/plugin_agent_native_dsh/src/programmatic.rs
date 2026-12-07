@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -9,8 +10,8 @@ use std::{
 
 use agent_spi::{
     AgentEvent, AgentLoop, AgentProfileId, HarnessError, LoopCapabilities, ModelProvider,
-    ModelToolCall, ModelToolDefinition, PendingToolCall, RunControls, RunRequest, SandboxSelection,
-    SessionEnvironment, ToolCall, ToolExecutionContext,
+    ModelToolCall, ModelToolDefinition, PendingToolCall, RunControls, RunRequest, SandboxProvider,
+    SandboxSelection, SessionEnvironment, ToolCall, ToolExecutionContext,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -26,7 +27,7 @@ use util::redact::{redact_command, redact_secrets};
 
 use crate::{
     AgentTool, LoopMode, NativeAgentLoop, NativeLoopCore, RegisteredTool, TurnRunner,
-    check_decision,
+    WorktreeJailedSandbox, check_decision,
 };
 
 pub const PROGRAMMATIC_TOOL_LOOP_ID: &str = "native-programmatic";
@@ -68,6 +69,12 @@ impl NativeAgentLoop for ProgrammaticToolLoop {
 impl AgentLoop for ProgrammaticToolLoop {
     fn loop_id(&self) -> &str {
         PROGRAMMATIC_TOOL_LOOP_ID
+    }
+
+    fn default_sandbox(&self, working_directory: &Path) -> Option<Arc<dyn SandboxProvider>> {
+        Some(Arc::new(WorktreeJailedSandbox::new(
+            working_directory.to_path_buf(),
+        )))
     }
 
     fn capabilities(&self) -> LoopCapabilities {

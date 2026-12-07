@@ -917,12 +917,10 @@ impl AgentSession {
     }
 
     pub(crate) fn bind_native_project(&mut self, project: &gpui::Entity<project::Project>) {
-        if plugin_agent_native_dsh::is_native_loop(self.agent_loop.loop_id()) {
+        if let Some(sandbox) = self.agent_loop.default_sandbox(&self.metadata.cwd) {
             self.native_project = Some(project.downgrade());
             if self.native_sandbox.is_none() {
-                self.set_native_sandbox(Arc::new(
-                    plugin_agent_native_dsh::WorktreeJailedSandbox::new(self.metadata.cwd.clone()),
-                ));
+                self.set_native_sandbox(sandbox);
             }
         }
     }
@@ -955,7 +953,7 @@ impl AgentSession {
             .and_then(gpui::WeakEntity::upgrade)
             .and_then(|project| {
                 let tools = wu_kernel::PluginRegistry::try_global(cx)?
-                    .try_shared(&plugin_ide_agent_tools::IDE_AGENT_TOOLS)?;
+                    .try_shared(&workspace_spi::PROJECT_AGENT_TOOLS)?;
                 Some(tools.bind(&project, cx))
             });
         if let Some(tools) = &ide_tools {

@@ -41,8 +41,6 @@ parking_lot.workspace = true
 paths.workspace = true
 picker.workspace = true
 project.workspace = true
-plugin_agent_native_dsh.workspace = true
-plugin_ide_agent_tools.workspace = true
 resvg.workspace = true
 schemars.workspace = true
 serde.workspace = true
@@ -65,6 +63,7 @@ agent_spi = { workspace = true, features = ["test-support"] }
 editor = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 language = { workspace = true, features = ["test-support"] }
+plugin_agent_native_dsh.workspace = true
 project = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
 tempfile.workspace = true

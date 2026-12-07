@@ -57,7 +57,7 @@ fn native_agent_plugins_release_their_registrations(cx: &mut TestAppContext) {
             &kernel,
             &IDE_AGENT_TOOLS_PLUGIN_ID,
             |kernel, _| {
-                kernel.shared(&IDE_AGENT_TOOLS)?;
+                kernel.shared(&PROJECT_AGENT_TOOLS)?;
                 Ok(())
             },
             cx,

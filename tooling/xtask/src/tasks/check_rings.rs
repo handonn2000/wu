@@ -49,6 +49,8 @@ const HIGH_LEVEL_NON_SPI_CRATES: &[&str] = &[
 ];
 
 const PLUGIN_BRIDGE_ALLOWLIST: &[&str] = &[];
+/// Plugins are wired up only at bootstrap, so that every other crate reaches them through an SPI.
+const PLUGIN_HOSTS: &[&str] = &["wu"];
 const HYGIENE_ALLOW_COMMENT: &str = "// wu-kernel-allow: legacy-bootstrap";
 
 pub fn run_check_rings(_args: CheckRingsArgs) -> Result<()> {
@@ -118,6 +120,17 @@ pub fn check_ring_dependencies(graph: &BTreeMap<String, BTreeSet<String>>) -> Ve
                     violations.push(format!(
                         "SPI boundary violation: `{crate_name}` transitively depends on `{target}` via {}",
                         path.join(" -> ")
+                    ));
+                }
+            }
+        }
+
+        if !crate_name.starts_with("plugin_") && !PLUGIN_HOSTS.contains(&crate_name.as_str()) {
+            for dependency in graph.get(crate_name).into_iter().flatten() {
+                if dependency.starts_with("plugin_") {
+                    violations.push(format!(
+                        "Plugin isolation violation: `{crate_name}` depends on `{dependency}`; only {} may depend on plugin crates",
+                        PLUGIN_HOSTS.join(", ")
                     ));
                 }
             }
@@ -326,6 +339,24 @@ mod tests {
         assert!(violations.iter().any(|message| {
             message.contains("Sibling plugin violation") && message.contains("plugin_agent")
         }));
+    }
+
+    #[test]
+    fn test_only_plugin_hosts_depend_on_plugins() {
+        let graph = map(&[
+            ("wu", &["agent_chat", "plugin_agent"]),
+            ("agent_chat", &["agent_spi", "plugin_agent"]),
+            ("agent_spi", &[]),
+            ("plugin_agent", &["agent_spi"]),
+        ]);
+        let violations = check_ring_dependencies(&graph);
+        assert_eq!(
+            violations,
+            vec![
+                "Plugin isolation violation: `agent_chat` depends on `plugin_agent`; only wu may depend on plugin crates"
+                    .to_owned()
+            ]
+        );
     }
 
     #[test]

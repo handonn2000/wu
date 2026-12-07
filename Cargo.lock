@@ -182,7 +182,6 @@ dependencies = [
  "paths",
  "picker",
  "plugin_agent_native_dsh",
- "plugin_ide_agent_tools",
  "project",
  "resvg",
  "schemars",
@@ -9164,6 +9163,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "workspace",
+ "workspace_spi",
  "wu_kernel",
 ]
 
@@ -15830,12 +15830,14 @@ dependencies = [
 name = "workspace_spi"
 version = "0.1.0"
 dependencies = [
+ "agent_spi",
  "anyhow",
  "collections",
  "futures",
  "gpui",
  "language",
  "log",
+ "project",
  "ui",
  "util",
  "workspace",
@@ -15986,6 +15988,8 @@ dependencies = [
  "parking_lot",
  "paths",
  "pkg-config",
+ "plugin_agent_native_dsh",
+ "plugin_ide_agent_tools",
  "pretty_assertions",
  "profiling",
  "project",
