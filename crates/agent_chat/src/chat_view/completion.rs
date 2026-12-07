@@ -692,9 +692,12 @@ impl ChatView {
             "model" | "effort" | "fast" => self.run_app_command(AppCommand::Model, window, cx),
             "resume" => self.run_app_command(AppCommand::Resume, window, cx),
             _ => {
+                let agent =
+                    agent_spi::agent_registry(cx).display_name(self.session.read(cx).kind());
                 let message = t!(
-                    "/{name} only works in Claude Code in the terminal.",
-                    name = name
+                    "/{name} only works in {agent} in the terminal.",
+                    name = name,
+                    agent = agent
                 )
                 .to_string();
                 self.workspace

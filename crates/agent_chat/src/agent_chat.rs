@@ -35,7 +35,6 @@ use gpui::{
 };
 use i18n::t;
 use language::LanguageRegistry;
-use serde::Deserialize;
 use settings::{Settings as _, SettingsStore};
 use ui::ContextMenu;
 use util::ResultExt as _;
@@ -47,19 +46,7 @@ actions!(
     [
         /// Toggles focus on the agent panel.
         ToggleFocus,
-        /// Starts a new Claude Code chat.
-        #[action(deprecated = "Use agent_chat::NewAgentChat instead")]
-        NewClaudeChat,
-        /// Starts a new Codex chat.
-        #[action(deprecated = "Use agent_chat::NewAgentChat instead")]
-        NewCodexChat,
-        /// Starts a new OpenCode chat.
-        #[action(deprecated = "Use agent_chat::NewAgentChat instead")]
-        NewOpencodeChat,
-        /// Starts a new Antigravity chat.
-        #[action(deprecated = "Use agent_chat::NewAgentChat instead")]
-        NewAntigravityChat,
-        /// Continues a chat started in Claude Code, Codex, OpenCode or Antigravity.
+        /// Continues a chat started in an agent's own app.
         ContinueSavedChat,
         /// Sends the message in the chat box.
         Send,
@@ -88,12 +75,7 @@ actions!(
     ]
 );
 
-/// Starts a new chat with the specified agent profile.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema, gpui::Action)]
-#[action(namespace = agent_chat)]
-pub struct NewAgentChat {
-    pub profile_id: AgentProfileId,
-}
+pub use agent_spi::NewAgentChat;
 
 const AGENT_CHAT_PLUGIN_ID: PluginId = PluginId::new_static("wu.agent_chat");
 
@@ -232,6 +214,14 @@ fn retain_chat_teardown(effects: &mut EffectScope) {
 }
 
 #[cfg(test)]
+pub(crate) fn init_test_agents(cx: &mut App) {
+    plugin_agent_claude::init(cx).expect("start Claude Code");
+    plugin_agent_codex::init(cx).expect("start Codex");
+    plugin_agent_opencode::init(cx).expect("start OpenCode");
+    plugin_agent_antigravity::init(cx).expect("start Antigravity");
+}
+
+#[cfg(test)]
 pub(crate) fn close_agent_chats(cx: &mut App) {
     let mut effects = EffectScope::default();
     retain_chat_teardown(&mut effects);
@@ -240,9 +230,7 @@ pub(crate) fn close_agent_chats(cx: &mut App) {
 
 /// `shell_env_loaded` resolves once the login shell's PATH is applied, so agent CLIs can be found.
 pub fn init(shell_env_loaded: Option<futures::channel::oneshot::Receiver<()>>, cx: &mut App) {
-    if let Err(error) = agent_harness::profiles::init(cx) {
-        log::error!("failed to initialize built-in agent profiles: {error}");
-    }
+    agent_spi::ensure_agent_registry(cx);
     if let Some(loaded) = shell_env_loaded {
         cx.set_global(session::ShellEnvLoaded(loaded.shared()));
     }
@@ -390,7 +378,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -421,7 +409,7 @@ mod tests {
         let hidden = |cx: &mut gpui::VisualTestContext| {
             cx.update(|_, cx| {
                 CommandPaletteFilter::try_global(cx)
-                    .is_some_and(|filter| filter.is_hidden(&NewClaudeChat))
+                    .is_some_and(|filter| filter.is_hidden(&ContinueSavedChat))
             })
         };
         assert_eq!(chat_count(cx), 1);
@@ -459,7 +447,7 @@ mod tests {
         for _cycle in 0..10 {
             let session = store.update(cx, |store, cx| {
                 store.create_session(
-                    AgentProfileId::CLAUDE_CODE,
+                    plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                     directory.path().to_path_buf(),
                     cx,
                 )
@@ -538,27 +526,27 @@ mod tests {
                         Some(serde_json::json!({ "profile_id": "claude" })),
                     )
                     .expect("build NewAgentChat for claude alias"),
-                    AgentProfileId::CLAUDE_CODE,
+                    plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 ),
                 (
                     cx.build_action("agent_chat::NewClaudeChat", None)
                         .expect("build legacy NewClaudeChat"),
-                    AgentProfileId::CLAUDE_CODE,
+                    plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 ),
                 (
                     cx.build_action("agent_chat::NewCodexChat", None)
                         .expect("build legacy NewCodexChat"),
-                    AgentProfileId::CODEX,
+                    plugin_agent_codex::CODEX_PROFILE_ID,
                 ),
                 (
                     cx.build_action("agent_chat::NewOpencodeChat", None)
                         .expect("build legacy NewOpencodeChat"),
-                    AgentProfileId::OPENCODE,
+                    plugin_agent_opencode::OPENCODE_PROFILE_ID,
                 ),
                 (
                     cx.build_action("agent_chat::NewAntigravityChat", None)
                         .expect("build legacy NewAntigravityChat"),
-                    AgentProfileId::ANTIGRAVITY,
+                    plugin_agent_antigravity::ANTIGRAVITY_PROFILE_ID,
                 ),
             ]
         });

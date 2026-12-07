@@ -6,23 +6,23 @@ use std::{
 };
 
 #[derive(Default)]
-pub(crate) struct Catalog {
-    pub(crate) state: tokio::sync::Mutex<State>,
+pub struct Catalog {
+    pub state: tokio::sync::Mutex<State>,
     // Refreshes hold `state` across the discovery request, so readers that must not wait use this copy.
     snapshot: std::sync::Mutex<Option<Vec<Model>>>,
 }
 
 #[derive(Default)]
-pub(crate) struct State {
+pub struct State {
     context: Option<[u8; 32]>,
     models: Option<Vec<Model>>,
-    pub(crate) retry_at: Option<Instant>,
+    pub retry_at: Option<Instant>,
     error: Option<CatalogFailure>,
     completed_at: Option<Instant>,
 }
 
 impl Catalog {
-    pub(crate) fn peek(&self) -> Option<Vec<Model>> {
+    pub fn peek(&self) -> Option<Vec<Model>> {
         match self.snapshot.lock() {
             Ok(snapshot) => snapshot.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
@@ -38,11 +38,7 @@ impl Catalog {
     }
 
     #[cfg(test)]
-    pub(crate) async fn get<F, Fut, K>(
-        &self,
-        context: K,
-        discover: F,
-    ) -> Result<Vec<Model>, HarnessError>
+    pub async fn get<F, Fut, K>(&self, context: K, discover: F) -> Result<Vec<Model>, HarnessError>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<Vec<Model>, HarnessError>>,
@@ -53,7 +49,7 @@ impl Catalog {
             .map(|r| r.models)
     }
 
-    pub(crate) async fn get_with<F, Fut, K>(
+    pub async fn get_with<F, Fut, K>(
         &self,
         force: bool,
         context: K,
@@ -68,7 +64,7 @@ impl Catalog {
             .await
     }
 
-    pub(crate) async fn get_with_timeout<F, Fut, K>(
+    pub async fn get_with_timeout<F, Fut, K>(
         &self,
         force: bool,
         timeout: Duration,
@@ -196,6 +192,31 @@ fn cached(state: &State) -> Result<Vec<Model>, HarnessError> {
             })
             .into()
     })
+}
+
+/// Splits a context size suffix such as `[1m]` off a model id.
+pub fn split_context_size(id: &str) -> (&str, Option<String>) {
+    let parsed = id
+        .strip_suffix(']')
+        .and_then(|rest| rest.rsplit_once('['))
+        .filter(|(base, size)| !base.is_empty() && context_tokens(size).is_some());
+    match parsed {
+        Some((base, size)) => (base, Some(size.to_ascii_lowercase())),
+        None => (id, None),
+    }
+}
+
+pub fn context_tokens(size: &str) -> Option<u64> {
+    let size = size.to_ascii_lowercase();
+    let (digits, scale) = match size.strip_suffix('m') {
+        Some(digits) => (digits, 1_000_000),
+        None => (size.strip_suffix('k')?, 1_000),
+    };
+    digits
+        .parse::<u64>()
+        .ok()
+        .filter(|count| *count > 0)
+        .map(|count| count * scale)
 }
 
 #[cfg(test)]

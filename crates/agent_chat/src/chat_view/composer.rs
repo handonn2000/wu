@@ -842,8 +842,8 @@ impl ChatView {
         let is_last_page = page_index + 1 >= count;
         let header = if is_permission {
             t!("Permission").to_string()
-        } else if question.header == agent_harness::claude::QUESTION_HEADER {
-            i18n::translate(agent_harness::claude::QUESTION_HEADER).to_string()
+        } else if question.header == agent_harness::QUESTION_HEADER {
+            i18n::translate(agent_harness::QUESTION_HEADER).to_string()
         } else {
             question.header.clone()
         };

@@ -4,13 +4,17 @@ use super::*;
 fn unloaded_profile_is_not_reused_for_new_harnesses(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = new_store(directory.path(), cx);
-    let original = store.update(cx, |store, _| store.harness(&AgentProfileId::CLAUDE_CODE));
+    let original = store.update(cx, |store, _| {
+        store.harness(&plugin_agent_claude::CLAUDE_CODE_PROFILE_ID)
+    });
     cx.update(|cx| {
         wu_kernel::init(cx)
             .deactivate_plugin(&wu_kernel::PluginId::new_static("wu.agent.claude"), cx)
             .expect("deactivate Claude");
     });
-    let unavailable = store.update(cx, |store, _| store.harness(&AgentProfileId::CLAUDE_CODE));
+    let unavailable = store.update(cx, |store, _| {
+        store.harness(&plugin_agent_claude::CLAUDE_CODE_PROFILE_ID)
+    });
     assert!(!Arc::ptr_eq(&original, &unavailable));
     assert!(!unavailable.installed());
 }
@@ -21,7 +25,7 @@ async fn says_once_when_claude_did_not_start_in_auto(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -52,7 +56,7 @@ async fn saved_chats_load_only_while_agent_chat_is_on(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -81,13 +85,16 @@ fn each_agent_is_updated_at_most_once_per_interval() {
     let attempts = agent_updates_path(&directory.path().join("missing"));
     assert!(claim_update_attempt(
         &attempts,
-        &AgentProfileId::CLAUDE_CODE
+        &plugin_agent_claude::CLAUDE_CODE_PROFILE_ID
     ));
     assert!(!claim_update_attempt(
         &attempts,
-        &AgentProfileId::CLAUDE_CODE
+        &plugin_agent_claude::CLAUDE_CODE_PROFILE_ID
     ));
-    assert!(claim_update_attempt(&attempts, &AgentProfileId::CODEX));
+    assert!(claim_update_attempt(
+        &attempts,
+        &plugin_agent_codex::CODEX_PROFILE_ID
+    ));
 
     let interval_old = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -97,11 +104,11 @@ fn each_agent_is_updated_at_most_once_per_interval() {
     std::fs::write(&attempts, format!(r#"{{"claude":{interval_old}}}"#)).expect("write attempts");
     assert!(claim_update_attempt(
         &attempts,
-        &AgentProfileId::CLAUDE_CODE
+        &plugin_agent_claude::CLAUDE_CODE_PROFILE_ID
     ));
     assert!(!claim_update_attempt(
         &attempts,
-        &AgentProfileId::CLAUDE_CODE
+        &plugin_agent_claude::CLAUDE_CODE_PROFILE_ID
     ));
 }
 
@@ -111,7 +118,7 @@ async fn saved_chats_open_before_the_chat_list_finishes_loading(cx: &mut TestApp
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -141,7 +148,7 @@ async fn a_chosen_permission_mode_stays_with_its_chat(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -171,7 +178,7 @@ async fn a_chosen_permission_mode_stays_with_its_chat(cx: &mut TestAppContext) {
     );
     let fresh = reopened_store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -189,7 +196,7 @@ async fn claude_reply_streams_into_the_transcript_and_is_saved(cx: &mut TestAppC
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -249,7 +256,7 @@ async fn permissions_and_questions_wait_for_the_user(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -341,7 +348,11 @@ async fn withdrawn_questions_leave_the_picker(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
+        store.create_session(
+            plugin_agent_codex::CODEX_PROFILE_ID,
+            directory.path().to_path_buf(),
+            cx,
+        )
     });
     let pending = |id: &str, responder| PendingQuestion {
         questions: vec![UserInputQuestion {
@@ -382,7 +393,7 @@ fn only_allow_or_deny_permission_requests_count_as_tool_permissions() {
     let question = |options: &[&str]| PendingQuestion {
         questions: vec![UserInputQuestion {
             id: "q".into(),
-            header: agent_harness::claude::PERMISSION_HEADER.into(),
+            header: agent_harness::PERMISSION_HEADER.into(),
             question: "Proceed?".into(),
             options: options.iter().map(|option| option.to_string()).collect(),
             multi_select: false,
@@ -404,13 +415,25 @@ async fn agent_activity_is_reported_per_project(cx: &mut TestAppContext) {
     let waiting_root = directory.path().join("waiting");
     let idle_root = directory.path().join("idle");
     let working = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CLAUDE_CODE, working_root.clone(), cx)
+        store.create_session(
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+            working_root.clone(),
+            cx,
+        )
     });
     let waiting = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CLAUDE_CODE, waiting_root.clone(), cx)
+        store.create_session(
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+            waiting_root.clone(),
+            cx,
+        )
     });
     store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CLAUDE_CODE, idle_root.clone(), cx)
+        store.create_session(
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+            idle_root.clone(),
+            cx,
+        )
     });
     working.update(cx, |session, _| session.working = true);
     waiting.update(cx, |session, _| {
@@ -461,7 +484,7 @@ async fn agent_activity_changes_are_announced_only_when_they_change(cx: &mut Tes
     });
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -501,7 +524,7 @@ async fn switching_to_full_access_approves_a_waiting_permission(cx: &mut TestApp
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -535,7 +558,11 @@ async fn picked_settings_become_the_default_for_new_chats(cx: &mut TestAppContex
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = new_store(directory.path(), cx);
     let first = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
+        store.create_session(
+            plugin_agent_codex::CODEX_PROFILE_ID,
+            directory.path().to_path_buf(),
+            cx,
+        )
     });
     first.update(cx, |session, cx| {
         session.update_settings(
@@ -548,7 +575,11 @@ async fn picked_settings_become_the_default_for_new_chats(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     let second = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
+        store.create_session(
+            plugin_agent_codex::CODEX_PROFILE_ID,
+            directory.path().to_path_buf(),
+            cx,
+        )
     });
     second.read_with(cx, |session, _| {
         assert_eq!(session.settings().model.as_deref(), Some("gpt-5.6-sol"));
@@ -556,7 +587,7 @@ async fn picked_settings_become_the_default_for_new_chats(cx: &mut TestAppContex
     });
     let claude = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -572,7 +603,7 @@ async fn context_usage_keeps_known_fields_across_partial_reports(cx: &mut TestAp
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -632,13 +663,13 @@ done
     let store = new_store(directory.path(), cx);
     store.update(cx, |store, _| {
         store.harnesses.insert(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             Arc::new(ClaudeHarness::new().with_executable(script)),
         );
     });
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -713,13 +744,13 @@ done
     let store = new_store(directory.path(), cx);
     store.update(cx, |store, _| {
         store.harnesses.insert(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             Arc::new(ClaudeHarness::new().with_executable(script)),
         );
     });
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -773,7 +804,11 @@ async fn agent_titles_replace_the_first_message_but_not_a_rename(cx: &mut TestAp
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::OPENCODE, directory.path().to_path_buf(), cx)
+        store.create_session(
+            plugin_agent_opencode::OPENCODE_PROFILE_ID,
+            directory.path().to_path_buf(),
+            cx,
+        )
     });
     let prompt = "Can you look at why login redirects twice after the session expires?";
     let title_changed = |title: &str| AgentEvent::TitleChanged {
@@ -806,7 +841,7 @@ async fn compacting_label_follows_the_agent(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -855,7 +890,7 @@ async fn commands_are_never_glued_to_messages_sent_while_stopping(cx: &mut TestA
     use_quick_stopping_claude(&store, cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -896,7 +931,7 @@ async fn message_sent_while_stopping_runs_after_the_stop(cx: &mut TestAppContext
     use_quick_stopping_claude(&store, cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -925,7 +960,7 @@ async fn stopping_keeps_the_agent_for_the_next_message(cx: &mut TestAppContext) 
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -967,7 +1002,7 @@ async fn deleting_a_running_chat_removes_its_files_for_good(cx: &mut TestAppCont
     use_quick_stopping_claude(&store, cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -1009,7 +1044,11 @@ async fn a_steer_started_after_a_turn_ends_counts_as_working(cx: &mut TestAppCon
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
+        store.create_session(
+            plugin_agent_codex::CODEX_PROFILE_ID,
+            directory.path().to_path_buf(),
+            cx,
+        )
     });
     session.update(cx, |session, cx| {
         session.apply_event(
@@ -1038,7 +1077,11 @@ async fn the_computer_stays_awake_while_an_agent_works(cx: &mut TestAppContext) 
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
+        store.create_session(
+            plugin_agent_codex::CODEX_PROFILE_ID,
+            directory.path().to_path_buf(),
+            cx,
+        )
     });
     let set_working = |working: bool, cx: &mut TestAppContext| {
         session.update(cx, |session, cx| {
@@ -1101,7 +1144,7 @@ async fn a_stopped_message_can_be_edited_until_the_agent_changes_something(
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -1169,7 +1212,7 @@ async fn a_turn_the_agent_starts_on_its_own_counts_as_working(cx: &mut TestAppCo
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -1226,7 +1269,7 @@ async fn a_chat_deleted_while_opening_stays_deleted(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let id = store.update(cx, |store, cx| {
         let session = store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         );
@@ -1246,7 +1289,7 @@ async fn background_tasks_follow_the_live_list(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -1363,7 +1406,7 @@ async fn empty_reasoning_never_adds_a_thought(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )

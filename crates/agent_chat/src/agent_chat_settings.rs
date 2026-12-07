@@ -22,10 +22,10 @@ pub struct AgentChatSettings {
     pub default_effort: Option<ReasoningLevel>,
     default_permissions: HashMap<AgentProfileId, PermissionMode>,
     hidden_agents: HashSet<AgentProfileId>,
+    agent_options: HashMap<AgentProfileId, serde_json::Map<String, serde_json::Value>>,
     pub steer_while_working: bool,
     pub confirm_quit_while_working: bool,
     pub prevent_idle_sleep: bool,
-    pub claude_in_chrome: bool,
     pub commit_message: CommitMessageSettings,
 }
 
@@ -54,28 +54,25 @@ impl AgentChatSettings {
         if visible.is_empty() { all } else { visible }
     }
 
-    pub(crate) fn from_setting_agent(agent: AgentChatAgent) -> Option<AgentProfileId> {
-        match agent {
-            AgentChatAgent::Automatic => None,
-            AgentChatAgent::ClaudeCode => Some(AgentProfileId::CLAUDE_CODE),
-            AgentChatAgent::Codex => Some(AgentProfileId::CODEX),
-            AgentChatAgent::Opencode => Some(AgentProfileId::OPENCODE),
-            AgentChatAgent::Antigravity => Some(AgentProfileId::ANTIGRAVITY),
-        }
+    /// The settings an agent declares for itself, with their defaults filled in.
+    pub fn agent_options(
+        &self,
+        kind: &AgentProfileId,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        self.agent_options.get(kind).cloned().unwrap_or_default()
     }
 
-    pub(crate) fn to_setting_agent(id: &AgentProfileId) -> Option<AgentChatAgent> {
-        if *id == AgentProfileId::CLAUDE_CODE {
-            Some(AgentChatAgent::ClaudeCode)
-        } else if *id == AgentProfileId::CODEX {
-            Some(AgentChatAgent::Codex)
-        } else if *id == AgentProfileId::OPENCODE {
-            Some(AgentChatAgent::Opencode)
-        } else if *id == AgentProfileId::ANTIGRAVITY {
-            Some(AgentChatAgent::Antigravity)
-        } else {
-            None
-        }
+    pub(crate) fn from_setting_agent(agent: &AgentChatAgentKey) -> Option<AgentProfileId> {
+        let key = agent.agent()?;
+        let declaration = agent_settings_declaration(key)?;
+        Some(AgentProfileId::new(declaration.profile_id))
+    }
+
+    pub(crate) fn to_setting_agent(id: &AgentProfileId) -> Option<AgentChatAgentKey> {
+        agent_settings_declarations()
+            .into_iter()
+            .find(|declaration| declaration.profile_id == id.as_str())
+            .map(|declaration| AgentChatAgentKey(declaration.key.to_string()))
     }
 }
 
@@ -85,37 +82,37 @@ impl Settings for AgentChatSettings {
             .namespace::<AgentChatSettingsContent>()
             .cloned()
             .unwrap_or_default();
-        let permission = content.default_permission.clone().unwrap_or_default();
-        let shown = content.agents.clone().unwrap_or_default();
         let mut hidden_agents = HashSet::default();
-        for (id, flag) in [
-            (AgentProfileId::CLAUDE_CODE, shown.claude_code),
-            (AgentProfileId::CODEX, shown.codex),
-            (AgentProfileId::OPENCODE, shown.opencode),
-            (AgentProfileId::ANTIGRAVITY, shown.antigravity),
-        ] {
-            if flag == Some(false) {
-                hidden_agents.insert(id);
+        let mut default_permissions = HashMap::default();
+        let mut agent_options = HashMap::default();
+        for declaration in agent_settings_declarations() {
+            let id = AgentProfileId::new(declaration.profile_id);
+            let agent = content
+                .agents
+                .as_ref()
+                .and_then(|agents| agents.get(declaration.key));
+            if agent.and_then(AgentChatAgentContent::shown) == Some(&false) {
+                hidden_agents.insert(id.clone());
             }
+            let permission = content
+                .agent_default_permission(declaration.key)
+                .copied()
+                .unwrap_or_default();
+            default_permissions.insert(id.clone(), permission_mode(permission));
+            let options = declaration
+                .options
+                .iter()
+                .map(|option| {
+                    let value = content
+                        .agent_option(declaration, option.key)
+                        .filter(|value| value.is_boolean())
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Bool(option.default));
+                    (option.key.to_string(), value)
+                })
+                .collect();
+            agent_options.insert(id, options);
         }
-        let default_permissions = HashMap::from_iter([
-            (
-                AgentProfileId::CLAUDE_CODE,
-                claude_permission(permission.claude_code.unwrap_or_default()),
-            ),
-            (
-                AgentProfileId::CODEX,
-                codex_permission(permission.codex.unwrap_or_default()),
-            ),
-            (
-                AgentProfileId::OPENCODE,
-                opencode_permission(permission.opencode.unwrap_or_default()),
-            ),
-            (
-                AgentProfileId::ANTIGRAVITY,
-                antigravity_permission(permission.antigravity.unwrap_or_default()),
-            ),
-        ]);
         Self {
             enabled: content.enabled.unwrap_or(true),
             dock: content.dock.unwrap_or(DockSide::Left),
@@ -138,16 +135,17 @@ impl Settings for AgentChatSettings {
             default_effort: effort(content.default_effort.unwrap_or_default()),
             default_permissions,
             hidden_agents,
+            agent_options,
             steer_while_working: content.while_working.unwrap_or_default()
                 == AgentChatWhileWorking::Steer,
             confirm_quit_while_working: content.confirm_quit_while_working.unwrap_or(true),
             prevent_idle_sleep: content.prevent_idle_sleep.unwrap_or(true),
-            claude_in_chrome: content.claude_in_chrome.unwrap_or(true),
             commit_message: {
                 let commit_message = content.commit_message.unwrap_or_default();
                 CommitMessageSettings {
                     agent: commit_message
                         .agent
+                        .as_ref()
                         .and_then(AgentChatSettings::from_setting_agent),
                     model: commit_message
                         .model
@@ -173,39 +171,16 @@ fn effort(effort: AgentChatDefaultEffort) -> Option<ReasoningLevel> {
     }
 }
 
-fn claude_permission(mode: ClaudeCodePermissionDefault) -> PermissionMode {
-    match mode {
-        ClaudeCodePermissionDefault::Ask => PermissionMode::Ask,
-        ClaudeCodePermissionDefault::AcceptEdits => PermissionMode::AcceptEdits,
-        ClaudeCodePermissionDefault::Auto => PermissionMode::Auto,
-        ClaudeCodePermissionDefault::DontAsk => PermissionMode::DontAsk,
-        ClaudeCodePermissionDefault::Bypass => PermissionMode::FullAccess,
-    }
-}
-
-fn codex_permission(mode: CodexPermissionDefault) -> PermissionMode {
-    match mode {
-        CodexPermissionDefault::ReadOnly => PermissionMode::ReadOnly,
-        CodexPermissionDefault::Auto => PermissionMode::Auto,
-        CodexPermissionDefault::ApproveForMe => PermissionMode::ApproveForMe,
-        CodexPermissionDefault::FullAccess => PermissionMode::FullAccess,
-    }
-}
-
-fn opencode_permission(mode: OpencodePermissionDefault) -> PermissionMode {
-    match mode {
-        OpencodePermissionDefault::Ask => PermissionMode::Ask,
-        OpencodePermissionDefault::AcceptEdits => PermissionMode::AcceptEdits,
-        OpencodePermissionDefault::Auto => PermissionMode::Auto,
-        OpencodePermissionDefault::FullAccess => PermissionMode::FullAccess,
-    }
-}
-
-fn antigravity_permission(mode: AntigravityPermissionDefault) -> PermissionMode {
-    match mode {
-        AntigravityPermissionDefault::Ask => PermissionMode::Ask,
-        AntigravityPermissionDefault::AcceptEdits => PermissionMode::AcceptEdits,
-        AntigravityPermissionDefault::Auto => PermissionMode::Auto,
-        AntigravityPermissionDefault::FullAccess => PermissionMode::FullAccess,
+fn permission_mode(permission: AgentPermissionDefault) -> PermissionMode {
+    match permission {
+        AgentPermissionDefault::Ask => PermissionMode::Ask,
+        AgentPermissionDefault::ReadOnly => PermissionMode::ReadOnly,
+        AgentPermissionDefault::AcceptEdits => PermissionMode::AcceptEdits,
+        AgentPermissionDefault::Auto => PermissionMode::Auto,
+        AgentPermissionDefault::ApproveForMe => PermissionMode::ApproveForMe,
+        AgentPermissionDefault::DontAsk => PermissionMode::DontAsk,
+        AgentPermissionDefault::FullAccess | AgentPermissionDefault::Bypass => {
+            PermissionMode::FullAccess
+        }
     }
 }

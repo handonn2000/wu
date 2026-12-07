@@ -71,9 +71,9 @@ async fn differential_equivalence_json_vs_sqlez_storage(cx: &mut TestAppContext)
         PathBuf::from("/projects/three"),
     ];
     let profiles = [
-        AgentProfileId::CLAUDE_CODE,
-        AgentProfileId::CODEX,
-        AgentProfileId::OPENCODE,
+        plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+        plugin_agent_codex::CODEX_PROFILE_ID,
+        plugin_agent_opencode::OPENCODE_PROFILE_ID,
         AgentProfileId::new_static("custom.acp"),
     ];
 
@@ -203,7 +203,7 @@ async fn differential_equivalence_json_vs_sqlez_storage(cx: &mut TestAppContext)
 
     let mut defaults = HashMap::default();
     defaults.insert(
-        AgentProfileId::CLAUDE_CODE,
+        plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
         RunSettings {
             model: Some("haiku".into()),
             reasoning: Some(ReasoningLevel::Low),
@@ -259,7 +259,7 @@ async fn agent_store_runs_end_to_end_with_sqlez_storage_backend(cx: &mut TestApp
 
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -392,8 +392,12 @@ async fn external_cli_loop_and_middleware_intercept_live_session_turns(cx: &mut 
     let loop_check = cx.update(|cx| {
         gpui_tokio::init(cx);
         gpui_tokio::Tokio::spawn(cx, async move {
-            assert_agent_loop_contract(&cli_loop, AgentProfileId::CLAUDE_CODE, "scenario:happy")
-                .await
+            assert_agent_loop_contract(
+                &cli_loop,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+                "scenario:happy",
+            )
+            .await
         })
     });
     loop_check
@@ -418,7 +422,7 @@ async fn external_cli_loop_and_middleware_intercept_live_session_turns(cx: &mut 
 
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -436,7 +440,7 @@ async fn external_cli_loop_and_middleware_intercept_live_session_turns(cx: &mut 
     cx.update(|cx| scope.dispose(cx));
     let second = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )

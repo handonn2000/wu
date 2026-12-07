@@ -1,0 +1,27 @@
+{
+  "id": "fixture-opencode",
+  "kind": "opencode",
+  "title": "Untitled chat",
+  "cwd": "/repo",
+  "created_at": 1765002000,
+  "updated_at": 1765002100,
+  "native_session_id": "ses_6f1a2b3c4d",
+  "settings": {
+    "model": "anthropic/claude-sonnet",
+    "reasoning": null,
+    "options": {
+      "agent": "build"
+    },
+    "permission": "ask"
+  },
+  "context": null,
+  "pinned": false,
+  "parent_id": "fixture-claude",
+  "side_chat": true,
+  "fork_context": "Continue from the login fix.",
+  "outcome": null,
+  "unseen": false,
+  "project_root": null,
+  "branch": null,
+  "dropped_prompt": "msg_01dropped"
+}

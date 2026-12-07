@@ -6,7 +6,7 @@ async fn the_store_is_notified_of_state_changes_but_not_of_streamed_text(cx: &mu
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -60,7 +60,11 @@ async fn queued_agent_events_are_applied_together_and_in_order(cx: &mut TestAppC
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
+        store.create_session(
+            plugin_agent_codex::CODEX_PROFILE_ID,
+            directory.path().to_path_buf(),
+            cx,
+        )
     });
     cx.run_until_parked();
     let (notifications, _subscription) = count_notifications(&session, cx);
@@ -121,7 +125,7 @@ async fn saved_chats_keep_their_file_format(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -202,7 +206,7 @@ async fn only_diffs_from_the_agent_are_saved(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -276,7 +280,7 @@ async fn saving_encodes_only_the_entries_that_changed(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -317,7 +321,11 @@ async fn every_kind_of_change_reaches_the_next_save(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
-        store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
+        store.create_session(
+            plugin_agent_codex::CODEX_PROFILE_ID,
+            directory.path().to_path_buf(),
+            cx,
+        )
     });
     feed_user(&session, "first", cx);
     feed_events(&session, vec![text("reply"), exec_call("t1", "ls")], cx);
@@ -363,7 +371,7 @@ async fn saves_are_spaced_out_while_working_and_prompt_when_a_turn_ends(cx: &mut
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -411,7 +419,7 @@ async fn unsaved_chats_are_written_when_the_app_quits(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -453,13 +461,13 @@ done
     let store = new_store(directory.path(), cx);
     store.update(cx, |store, _| {
         store.harnesses.insert(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             Arc::new(ClaudeHarness::new().with_executable(script)),
         );
     });
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -515,7 +523,7 @@ async fn an_agent_with_work_pending_is_not_ended(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -573,7 +581,7 @@ async fn idle_chats_leave_memory_once_saved_and_reload_on_demand(cx: &mut TestAp
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -648,11 +656,11 @@ async fn legacy_v1_6_persistence_fixtures_load_and_preserve_disk_compatibility(
     .expect("write agent_updates.json");
     assert!(!claim_update_attempt(
         &legacy_updates,
-        &AgentProfileId::CLAUDE_CODE
+        &plugin_agent_claude::CLAUDE_CODE_PROFILE_ID
     ));
     assert!(!claim_update_attempt(
         &legacy_updates,
-        &AgentProfileId::CODEX
+        &plugin_agent_codex::CODEX_PROFILE_ID
     ));
 
     let custom_id = AgentProfileId::new_static("test.custom-acp");
@@ -668,26 +676,31 @@ async fn legacy_v1_6_persistence_fixtures_load_and_preserve_disk_compatibility(
         (
             "v16-claude",
             "claude",
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             "Claude fix",
         ),
         (
             "v16-claude-alias",
             "claude_code",
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             "Alias fix",
         ),
-        ("v16-codex", "codex", AgentProfileId::CODEX, "Codex fix"),
+        (
+            "v16-codex",
+            "codex",
+            plugin_agent_codex::CODEX_PROFILE_ID,
+            "Codex fix",
+        ),
         (
             "v16-opencode",
             "open-code",
-            AgentProfileId::OPENCODE,
+            plugin_agent_opencode::OPENCODE_PROFILE_ID,
             "OpenCode fix",
         ),
         (
             "v16-agy",
             "antigravity",
-            AgentProfileId::ANTIGRAVITY,
+            plugin_agent_antigravity::ANTIGRAVITY_PROFILE_ID,
             "Antigravity fix",
         ),
         (
@@ -736,7 +749,7 @@ async fn legacy_v1_6_persistence_fixtures_load_and_preserve_disk_compatibility(
             assert_eq!(&meta.kind, expected_kind);
             assert_eq!(meta.title, *expected_title);
             let round_tripped = serde_json::to_value(meta).expect("re-serialize metadata");
-            if *expected_kind == AgentProfileId::CLAUDE_CODE {
+            if *expected_kind == plugin_agent_claude::CLAUDE_CODE_PROFILE_ID {
                 assert_eq!(round_tripped["kind"], "claude");
             } else {
                 assert_eq!(round_tripped["kind"], expected_kind.as_str());
@@ -745,28 +758,28 @@ async fn legacy_v1_6_persistence_fixtures_load_and_preserve_disk_compatibility(
         assert_eq!(
             store
                 .defaults
-                .get(&AgentProfileId::CLAUDE_CODE)
+                .get(&plugin_agent_claude::CLAUDE_CODE_PROFILE_ID)
                 .and_then(|s| s.model.as_deref()),
             Some("opus")
         );
         assert_eq!(
             store
                 .defaults
-                .get(&AgentProfileId::CODEX)
+                .get(&plugin_agent_codex::CODEX_PROFILE_ID)
                 .and_then(|s| s.model.as_deref()),
             Some("gpt-5")
         );
         assert_eq!(
             store
                 .defaults
-                .get(&AgentProfileId::OPENCODE)
+                .get(&plugin_agent_opencode::OPENCODE_PROFILE_ID)
                 .and_then(|s| s.model.as_deref()),
             Some("local")
         );
         assert_eq!(
             store
                 .defaults
-                .get(&AgentProfileId::ANTIGRAVITY)
+                .get(&plugin_agent_antigravity::ANTIGRAVITY_PROFILE_ID)
                 .and_then(|s| s.model.as_deref()),
             Some("gemini-flash")
         );
@@ -780,7 +793,7 @@ async fn legacy_v1_6_persistence_fixtures_load_and_preserve_disk_compatibility(
 
     store.update(cx, |store, cx| {
         store.remember_settings(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             RunSettings {
                 model: Some("sonnet".into()),
                 ..RunSettings::default()
@@ -794,4 +807,160 @@ async fn legacy_v1_6_persistence_fixtures_load_and_preserve_disk_compatibility(
         serde_json::from_str(&saved_defaults).expect("parse saved defaults");
     assert_eq!(saved_defaults_json["claude"]["model"], "sonnet");
     assert!(saved_defaults_json.get("claude-code").is_none());
+}
+
+struct SavedChatFixture {
+    name: &'static str,
+    kind: AgentProfileId,
+    agent_name: &'static str,
+    title: &'static str,
+    first_user_text: &'static str,
+    entry_count: usize,
+    subagent_count: usize,
+}
+
+fn saved_chat_fixtures() -> [SavedChatFixture; 4] {
+    [
+        SavedChatFixture {
+            name: "claude",
+            kind: plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+            agent_name: "Claude Code",
+            title: "Fix the flaky login test",
+            first_user_text: "/review the login test",
+            entry_count: 7,
+            subagent_count: 1,
+        },
+        SavedChatFixture {
+            name: "codex",
+            kind: plugin_agent_codex::CODEX_PROFILE_ID,
+            agent_name: "Codex",
+            title: "Add a retry to the uploader",
+            first_user_text: "Retry uploads three times",
+            entry_count: 6,
+            subagent_count: 1,
+        },
+        SavedChatFixture {
+            name: "opencode",
+            kind: plugin_agent_opencode::OPENCODE_PROFILE_ID,
+            agent_name: "OpenCode",
+            title: "Untitled chat",
+            first_user_text: "Explain the auth module",
+            entry_count: 5,
+            subagent_count: 0,
+        },
+        SavedChatFixture {
+            name: "antigravity",
+            kind: plugin_agent_antigravity::ANTIGRAVITY_PROFILE_ID,
+            agent_name: "Antigravity",
+            title: "Draft the release notes",
+            first_user_text: "Draft the release notes",
+            entry_count: 6,
+            subagent_count: 0,
+        },
+    ]
+}
+
+fn saved_chat_fixture_bytes(name: &str, suffix: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/session/tests/fixtures/saved_chats")
+        .join(format!("{name}.{suffix}.json"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        panic!("failed to read fixture {}: {error}", path.display());
+    });
+    bytes
+        .strip_suffix(b"\n")
+        .map(<[u8]>::to_vec)
+        .unwrap_or(bytes)
+}
+
+#[gpui::test]
+async fn saved_chats_of_every_built_in_agent_load_and_save_unchanged(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let root = directory.path();
+    let fixtures = saved_chat_fixtures();
+    for fixture in &fixtures {
+        let id = format!("fixture-{}", fixture.name);
+        std::fs::write(
+            metadata_path(root, &id),
+            saved_chat_fixture_bytes(fixture.name, "meta"),
+        )
+        .expect("write fixture metadata");
+        std::fs::write(
+            entries_path(root, &id),
+            saved_chat_fixture_bytes(fixture.name, "entries"),
+        )
+        .expect("write fixture entries");
+    }
+
+    let store = new_store(root, cx);
+    cx.run_until_parked();
+
+    for fixture in &fixtures {
+        let id = format!("fixture-{}", fixture.name);
+        let metadata = store.read_with(cx, |store, _| {
+            store
+                .sessions_metadata()
+                .find(|metadata| metadata.id == id)
+                .cloned()
+                .unwrap_or_else(|| panic!("{id} is listed"))
+        });
+        assert_eq!(metadata.kind, fixture.kind, "{id}");
+        assert_eq!(metadata.title, fixture.title, "{id}");
+        assert_eq!(
+            super::super::display_title(&metadata.title).as_ref(),
+            fixture.title,
+            "{id}"
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                agent_spi::agent_registry(cx).display_name(&fixture.kind),
+                fixture.agent_name,
+                "{id}"
+            );
+        });
+
+        let session = store
+            .update(cx, |store, cx| store.open_session(&id, cx))
+            .await
+            .unwrap_or_else(|error| panic!("{id} opens: {error}"));
+        assert_eq!(
+            user_texts(&session, cx).first().map(String::as_str),
+            Some(fixture.first_user_text),
+            "{id}"
+        );
+        session.read_with(cx, |session, _| {
+            assert_eq!(session.entries().len(), fixture.entry_count, "{id}");
+            assert_eq!(session.subagents.len(), fixture.subagent_count, "{id}");
+            assert_eq!(session.kind(), &fixture.kind, "{id}");
+        });
+
+        let storage = super::super::storage::JsonFileSessionStorage::new(root.into());
+        let transcript = agent_spi::SessionStorageBackend::load_transcript(&storage, &id)
+            .await
+            .expect("transcript loads");
+        agent_spi::SessionStorageBackend::append_or_save(
+            &storage,
+            &metadata,
+            agent_spi::SessionDelta {
+                save_metadata: true,
+                transcript: Some(agent_spi::TranscriptPayload::Structured(transcript)),
+            },
+        )
+        .await
+        .expect("chat saves");
+        assert_eq!(
+            String::from_utf8(std::fs::read(metadata_path(root, &id)).expect("read metadata"))
+                .expect("utf-8 metadata"),
+            String::from_utf8(saved_chat_fixture_bytes(fixture.name, "meta"))
+                .expect("utf-8 fixture"),
+            "{id} metadata is saved byte for byte as it was read"
+        );
+        assert_eq!(
+            String::from_utf8(std::fs::read(entries_path(root, &id)).expect("read entries"))
+                .expect("utf-8 entries"),
+            String::from_utf8(saved_chat_fixture_bytes(fixture.name, "entries"))
+                .expect("utf-8 fixture"),
+            "{id} transcript is saved byte for byte as it was read"
+        );
+    }
 }

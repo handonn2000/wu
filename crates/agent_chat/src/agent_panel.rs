@@ -1,6 +1,5 @@
 use crate::{
-    AgentChatSettings, ContinueSavedChat, NewAgentChat, NewAntigravityChat, NewClaudeChat,
-    NewCodexChat, NewOpencodeChat, ToggleFocus,
+    AgentChatSettings, ContinueSavedChat, NewAgentChat, ToggleFocus,
     chat_style::{accent, ink, selected_row, text_faint, ui, wash, working_animation},
     chat_view::ChatView,
     session::{AgentSession, AgentStore, ChatListPrefs, ChatOutcome, SessionSummary},
@@ -68,26 +67,6 @@ pub fn init(cx: &mut App) {
             .register_action(|workspace, action: &NewAgentChat, window, cx| {
                 if agent_chat_enabled(cx) {
                     new_chat(workspace, action.profile_id.clone(), window, cx);
-                }
-            })
-            .register_action(|workspace, _: &NewClaudeChat, window, cx| {
-                if agent_chat_enabled(cx) {
-                    new_chat(workspace, AgentProfileId::CLAUDE_CODE, window, cx);
-                }
-            })
-            .register_action(|workspace, _: &NewCodexChat, window, cx| {
-                if agent_chat_enabled(cx) {
-                    new_chat(workspace, AgentProfileId::CODEX, window, cx);
-                }
-            })
-            .register_action(|workspace, _: &NewOpencodeChat, window, cx| {
-                if agent_chat_enabled(cx) {
-                    new_chat(workspace, AgentProfileId::OPENCODE, window, cx);
-                }
-            })
-            .register_action(|workspace, _: &NewAntigravityChat, window, cx| {
-                if agent_chat_enabled(cx) {
-                    new_chat(workspace, AgentProfileId::ANTIGRAVITY, window, cx);
                 }
             })
             .register_action(|workspace, _: &ContinueSavedChat, window, cx| {
@@ -2002,7 +1981,7 @@ mod tests {
     fn session(id: &str, project: &str) -> SessionSummary {
         SessionSummary {
             id: id.to_string(),
-            kind: AgentProfileId::CLAUDE_CODE,
+            kind: plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             title: SharedString::from(id.to_string()),
             created_at: 0,
             updated_at: 0,
@@ -2156,7 +2135,11 @@ mod tests {
             cx.new(|cx| AgentPanel::new(store.clone(), project, workspace, window, cx))
         });
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentProfileId::CLAUDE_CODE, paths::home_dir().clone(), cx)
+            store.create_session(
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+                paths::home_dir().clone(),
+                cx,
+            )
         });
         let text = |text: &str| vec![AgentEvent::TextDelta { text: text.into() }];
         let rows = |cx: &mut gpui::VisualTestContext| {

@@ -121,7 +121,7 @@
     // On macOS, also allow Wu in System Settings > Notifications.
     "notifications": false,
     "notify_only_in_background": true,
-    // Claude Code and Codex only. When off, each agent compacts when its context is nearly full.
+    // For agents that can compact on request. When off, each agent compacts when its context is nearly full.
     "auto_compact": false,
     // Tokens, between 100000 and 1000000.
     "auto_compact_limit": 200000,

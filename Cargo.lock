@@ -182,10 +182,13 @@ dependencies = [
  "parking_lot",
  "paths",
  "picker",
+ "plugin_agent_antigravity",
+ "plugin_agent_claude",
+ "plugin_agent_codex",
  "plugin_agent_native_dsh",
+ "plugin_agent_opencode",
  "project",
  "resvg",
- "schemars",
  "serde",
  "serde_json",
  "settings",
@@ -207,8 +210,10 @@ dependencies = [
 name = "agent_chat_settings_content"
 version = "0.1.0"
 dependencies = [
+ "inventory",
  "schemars",
  "serde",
+ "serde_json",
  "settings",
  "strum",
 ]
@@ -226,11 +231,8 @@ dependencies = [
  "gpui",
  "http_client",
  "i18n",
- "icons",
- "indexmap",
  "libc",
  "log",
- "security-framework",
  "semver",
  "serde",
  "serde_json",
@@ -239,12 +241,10 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
- "tokio-util",
  "tracing",
  "util",
  "uuid",
  "wu_kernel",
- "zed-reqwest",
 ]
 
 [[package]]
@@ -260,6 +260,7 @@ dependencies = [
  "http_client",
  "i18n",
  "icons",
+ "inventory",
  "log",
  "parking_lot",
  "schemars",
@@ -9114,6 +9115,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugin_agent_antigravity"
+version = "0.1.0"
+dependencies = [
+ "agent_chat_settings_content",
+ "agent_harness",
+ "futures",
+ "gpui",
+ "i18n",
+ "icons",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "wu_kernel",
+]
+
+[[package]]
+name = "plugin_agent_claude"
+version = "0.1.0"
+dependencies = [
+ "agent_chat_settings_content",
+ "agent_harness",
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "gpui",
+ "i18n",
+ "icons",
+ "log",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "wu_kernel",
+]
+
+[[package]]
+name = "plugin_agent_codex"
+version = "0.1.0"
+dependencies = [
+ "agent_chat_settings_content",
+ "agent_harness",
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "gpui",
+ "i18n",
+ "icons",
+ "log",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "wu_kernel",
+]
+
+[[package]]
 name = "plugin_agent_native_dsh"
 version = "0.1.0"
 dependencies = [
@@ -9136,6 +9199,33 @@ dependencies = [
  "tokio",
  "util",
  "wu_kernel",
+]
+
+[[package]]
+name = "plugin_agent_opencode"
+version = "0.1.0"
+dependencies = [
+ "agent_chat_settings_content",
+ "agent_harness",
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "gpui",
+ "http_client",
+ "i18n",
+ "icons",
+ "indexmap",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "wu_kernel",
+ "zed-reqwest",
 ]
 
 [[package]]
@@ -15762,7 +15852,11 @@ dependencies = [
  "parking_lot",
  "paths",
  "pkg-config",
+ "plugin_agent_antigravity",
+ "plugin_agent_claude",
+ "plugin_agent_codex",
  "plugin_agent_native_dsh",
+ "plugin_agent_opencode",
  "plugin_ide_agent_tools",
  "pretty_assertions",
  "profiling",

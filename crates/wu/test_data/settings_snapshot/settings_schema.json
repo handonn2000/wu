@@ -9613,7 +9613,7 @@
             "boolean",
             "null"
           ],
-          "description": "Compact Claude Code and Codex chats once their context reaches `auto_compact_limit`.\nWhen off, each agent compacts on its own when the context is nearly full.\n\nDefault: false"
+          "description": "Compact chats once their context reaches `auto_compact_limit`, for agents that can compact\non request. When off, each agent compacts on its own when the context is nearly full.\n\nDefault: false"
         },
         "auto_compact_limit": {
           "anyOf": [
@@ -9638,26 +9638,24 @@
           "description": "The effort new chats start with. \"last_used\" keeps the effort of your last chat with that\nagent. A model that doesn't offer the effort uses its own default.\n\nDefault: \"last_used\""
         },
         "default_permission": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatDefaultPermissionContent"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "object",
+            "null"
           ],
-          "description": "The permission mode new chats start with, for each agent."
+          "additionalProperties": {
+            "$ref": "#/$defs/AgentPermissionDefault"
+          },
+          "description": "The permission mode new chats start with, for each agent. Each agent's\n`agents.<agent>.default_permission` takes precedence over this."
         },
         "agents": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AgentChatAgentsContent"
-            },
-            {
-              "type": "null"
-            }
+          "type": [
+            "object",
+            "null"
           ],
-          "description": "Which agents appear in the new chat menu and in Continue Saved Chat."
+          "additionalProperties": {
+            "$ref": "#/$defs/AgentChatAgentContent"
+          },
+          "description": "Settings for each agent, such as `claude_code` or `codex`. `true` or `false` shows or hides\nthe agent in the new chat menu and in Continue Saved Chat, and an object also holds the\nagent's own settings."
         },
         "while_working": {
           "anyOf": [
@@ -9684,13 +9682,6 @@
           ],
           "description": "Keep the computer from going to sleep while an agent is working.\n\nDefault: true"
         },
-        "claude_in_chrome": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Let Claude Code chats use your Chrome browser through the Claude in Chrome extension.\n\nDefault: true"
-        },
         "commit_message": {
           "anyOf": [
             {
@@ -9703,8 +9694,8 @@
           "description": "How the Git panel writes commit messages."
         }
       },
-      "description": "Settings for agent chats.",
-      "additionalProperties": false
+      "additionalProperties": true,
+      "description": "Settings for agent chats."
     },
     "AgentChatSendKey": {
       "oneOf": [
@@ -9752,126 +9743,54 @@
         "max"
       ]
     },
-    "AgentChatDefaultPermissionContent": {
-      "type": "object",
-      "properties": {
-        "claude_code": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ClaudeCodePermissionDefault"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default: \"auto\""
-        },
-        "codex": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CodexPermissionDefault"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default: \"auto\""
-        },
-        "opencode": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/OpencodePermissionDefault"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default: \"auto\""
-        },
-        "antigravity": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AntigravityPermissionDefault"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Default: \"auto\""
-        }
-      },
-      "additionalProperties": false
-    },
-    "ClaudeCodePermissionDefault": {
+    "AgentPermissionDefault": {
       "type": "string",
       "enum": [
         "ask",
-        "accept_edits",
-        "auto",
-        "dont_ask",
-        "bypass"
-      ]
-    },
-    "CodexPermissionDefault": {
-      "type": "string",
-      "enum": [
         "read_only",
+        "accept_edits",
         "auto",
         "approve_for_me",
-        "full_access"
+        "dont_ask",
+        "full_access",
+        "bypass"
+      ],
+      "description": "The permission mode a new chat starts with. Each agent offers some of these."
+    },
+    "AgentChatAgentContent": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/AgentChatAgentSettingsContent"
+        }
       ]
     },
-    "OpencodePermissionDefault": {
-      "type": "string",
-      "enum": [
-        "ask",
-        "accept_edits",
-        "auto",
-        "full_access"
-      ]
-    },
-    "AntigravityPermissionDefault": {
-      "type": "string",
-      "enum": [
-        "ask",
-        "accept_edits",
-        "auto",
-        "full_access"
-      ]
-    },
-    "AgentChatAgentsContent": {
+    "AgentChatAgentSettingsContent": {
       "type": "object",
       "properties": {
-        "claude_code": {
+        "show": {
           "type": [
             "boolean",
             "null"
           ],
-          "description": "Default: true"
+          "description": "Show the agent in the new chat menu and in Continue Saved Chat.\n\nDefault: true"
         },
-        "codex": {
-          "type": [
-            "boolean",
-            "null"
+        "default_permission": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentPermissionDefault"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "description": "Default: true"
-        },
-        "opencode": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Default: true"
-        },
-        "antigravity": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Default: true"
+          "description": "The permission mode new chats with the agent start with. Each agent offers some of these.\n\nDefault: \"auto\""
         }
       },
-      "additionalProperties": false
+      "additionalProperties": true,
+      "description": "Settings an agent declares for itself, by key."
     },
     "AgentChatWhileWorking": {
       "oneOf": [
@@ -9893,13 +9812,13 @@
         "agent": {
           "anyOf": [
             {
-              "$ref": "#/$defs/AgentChatAgent"
+              "$ref": "#/$defs/AgentChatAgentKey"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The agent that writes commit messages. When unset, the first installed agent."
+          "description": "The agent that writes commit messages, such as `claude_code`. When unset or \"automatic\",\nthe first installed agent."
         },
         "model": {
           "type": [
@@ -9918,15 +9837,9 @@
       },
       "additionalProperties": false
     },
-    "AgentChatAgent": {
+    "AgentChatAgentKey": {
       "type": "string",
-      "enum": [
-        "automatic",
-        "claude_code",
-        "codex",
-        "opencode",
-        "antigravity"
-      ]
+      "description": "An agent's settings key, such as `claude_code`, or \"automatic\"."
     },
     "CallHierarchySettingsContent": {
       "type": "object",

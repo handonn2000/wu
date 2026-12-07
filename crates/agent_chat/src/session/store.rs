@@ -268,12 +268,7 @@ impl AgentStore {
         languages: Arc<LanguageRegistry>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let registry_missing = wu_kernel::PluginRegistry::try_global(cx)
-            .and_then(|kernel| kernel.try_shared(&agent_spi::AGENT_REGISTRY_SERVICE))
-            .is_none();
-        if registry_missing && let Err(error) = agent_harness::profiles::init(cx) {
-            log::error!("failed to initialize built-in agent profiles: {error}");
-        }
+        agent_spi::ensure_agent_registry(cx);
         let mut store = Self {
             registry: agent_spi::agent_registry(cx),
             directory,

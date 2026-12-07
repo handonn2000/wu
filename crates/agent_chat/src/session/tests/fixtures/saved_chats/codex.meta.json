@@ -1,0 +1,28 @@
+{
+  "id": "fixture-codex",
+  "kind": "codex",
+  "title": "Add a retry to the uploader",
+  "cwd": "/repo/uploader",
+  "created_at": 1765001000,
+  "updated_at": 1765001500,
+  "native_session_id": "019a7c2e-codex-thread",
+  "settings": {
+    "model": "gpt-5.1-codex",
+    "reasoning": "high",
+    "options": {},
+    "permission": "approve_for_me"
+  },
+  "context": {
+    "tokens": 91000,
+    "window": 272000
+  },
+  "pinned": false,
+  "parent_id": null,
+  "side_chat": false,
+  "fork_context": null,
+  "fork_source": "019a7c2e-codex-parent",
+  "outcome": "errored",
+  "unseen": true,
+  "project_root": "/repo",
+  "branch": null
+}

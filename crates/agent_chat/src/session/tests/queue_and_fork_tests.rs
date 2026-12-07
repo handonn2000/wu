@@ -6,7 +6,7 @@ async fn subagent_activity_gets_its_own_saved_transcript(cx: &mut TestAppContext
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -71,7 +71,7 @@ async fn a_background_subagent_runs_after_the_turn_that_spawned_it(cx: &mut Test
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -129,7 +129,7 @@ async fn claude_background_subagent_traffic_lands_in_its_transcript(cx: &mut Tes
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -179,8 +179,12 @@ async fn new_chats_start_with_the_default_effort_and_permission(cx: &mut TestApp
         ..remembered.clone()
     };
     store.update(cx, |store, cx| {
-        store.remember_settings(AgentProfileId::CLAUDE_CODE, remembered.clone(), cx);
-        store.remember_settings(AgentProfileId::CODEX, remembered.clone(), cx);
+        store.remember_settings(
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+            remembered.clone(),
+            cx,
+        );
+        store.remember_settings(plugin_agent_codex::CODEX_PROFILE_ID, remembered.clone(), cx);
     });
     let new_chat_settings = |kind: AgentProfileId, cx: &mut TestAppContext| {
         store.update(cx, |store, cx| {
@@ -189,24 +193,22 @@ async fn new_chats_start_with_the_default_effort_and_permission(cx: &mut TestApp
         })
     };
     assert_eq!(
-        new_chat_settings(AgentProfileId::CLAUDE_CODE, cx),
+        new_chat_settings(plugin_agent_claude::CLAUDE_CODE_PROFILE_ID, cx),
         remembered_without_permission
     );
 
     update_chat_settings(cx, |content| {
         content.default_effort = Some(crate::agent_chat_settings::AgentChatDefaultEffort::High);
-        content.default_permission = Some(
-            crate::agent_chat_settings::AgentChatDefaultPermissionContent {
-                claude_code: Some(crate::agent_chat_settings::ClaudeCodePermissionDefault::Bypass),
-                ..Default::default()
-            },
-        );
+        content.default_permission = Some(collections::BTreeMap::from_iter([(
+            "claude_code".to_string(),
+            crate::agent_chat_settings::AgentPermissionDefault::Bypass,
+        )]));
     });
-    let claude = new_chat_settings(AgentProfileId::CLAUDE_CODE, cx);
+    let claude = new_chat_settings(plugin_agent_claude::CLAUDE_CODE_PROFILE_ID, cx);
     assert_eq!(claude.model.as_deref(), Some("opus"));
     assert_eq!(claude.reasoning, Some(ReasoningLevel::High));
     assert_eq!(claude.permission, PermissionMode::FullAccess);
-    let codex = new_chat_settings(AgentProfileId::CODEX, cx);
+    let codex = new_chat_settings(plugin_agent_codex::CODEX_PROFILE_ID, cx);
     assert_eq!(codex.reasoning, Some(ReasoningLevel::High));
     assert_eq!(codex.permission, PermissionMode::Auto);
 }
@@ -264,7 +266,7 @@ async fn messages_sent_while_working_steer_when_set_to(cx: &mut TestAppContext) 
     });
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -290,7 +292,7 @@ async fn messages_sent_while_working_queue_and_go_out_after_the_turn(cx: &mut Te
     use_quick_stopping_claude(&store, cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -362,7 +364,7 @@ async fn send_now_shows_the_message_and_queue_order_survives_idle(cx: &mut TestA
     use_quick_stopping_claude(&store, cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -409,7 +411,7 @@ async fn the_queue_continues_after_a_failed_turn_but_not_after_stop(cx: &mut Tes
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -446,7 +448,7 @@ async fn a_queued_message_being_edited_stays_saved_and_is_not_sent(cx: &mut Test
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -491,7 +493,7 @@ async fn retrying_keeps_unrelated_errors(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -539,7 +541,7 @@ async fn pins_and_names_are_saved_without_opening_the_chat(cx: &mut TestAppConte
     let store = new_store(directory.path(), cx);
     let id = store.update(cx, |store, cx| {
         let session = store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         );
@@ -568,7 +570,7 @@ async fn saved_messages_toggle_persist_and_leave_with_their_chat(cx: &mut TestAp
     cx.run_until_parked();
     let id = store.update(cx, |store, cx| {
         let session = store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         );
@@ -660,7 +662,7 @@ async fn saved_chats_load_their_history_and_keep_its_context(cx: &mut TestAppCon
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -726,7 +728,7 @@ async fn forks_get_the_next_free_number(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let parent = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -767,7 +769,7 @@ async fn unlisted_models_stay_pickable_after_switching_away(cx: &mut TestAppCont
     let ids = |selected: &str, cx: &mut TestAppContext| {
         store.read_with(cx, |store, _| {
             store
-                .picker_models(&AgentProfileId::CODEX, Some(selected))
+                .picker_models(&plugin_agent_codex::CODEX_PROFILE_ID, Some(selected))
                 .into_iter()
                 .map(|model| model.id)
                 .collect::<Vec<_>>()
@@ -776,7 +778,7 @@ async fn unlisted_models_stay_pickable_after_switching_away(cx: &mut TestAppCont
     assert_eq!(ids("gpt-6.1-sol", cx), ["gpt-6.1-sol"]);
 
     store.update(cx, |store, _| {
-        store.remember_unlisted_model(&AgentProfileId::CODEX, "gpt-6.1-sol")
+        store.remember_unlisted_model(&plugin_agent_codex::CODEX_PROFILE_ID, "gpt-6.1-sol")
     });
     assert_eq!(ids("gpt-6-astra", cx), ["gpt-6-astra", "gpt-6.1-sol"]);
     assert_eq!(ids("gpt-6.1-sol", cx), ["gpt-6.1-sol"]);
@@ -788,7 +790,7 @@ async fn forks_copy_history_and_send_it_with_their_first_message(cx: &mut TestAp
     let store = new_store(directory.path(), cx);
     let parent = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -872,7 +874,7 @@ async fn a_fork_drops_the_native_copy_once_its_parent_moves_on(cx: &mut TestAppC
     let store = new_store(directory.path(), cx);
     let parent = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )
@@ -935,7 +937,7 @@ async fn finished_runs_stay_unseen_until_viewed(cx: &mut TestAppContext) {
     let store = new_store(directory.path(), cx);
     let session = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )

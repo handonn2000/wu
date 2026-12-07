@@ -1,3 +1,4 @@
+mod agent_settings;
 mod components;
 mod page_data;
 
@@ -551,7 +552,7 @@ fn init_renderers(cx: &mut App) {
         .add_dropdown_renderer::<settings::ProjectPanelSortMode>()
         .add_dropdown_renderer::<settings::ProjectPanelSortOrder>()
         .add_dropdown_renderer::<settings::ProjectPanelOpenMode>()
-        .add_dropdown_renderer::<agent_chat_settings_content::AgentChatAgent>()
+        .add_basic_renderer::<agent_chat_settings_content::AgentChatAgentKey>(render_agent_dropdown)
         .add_dropdown_renderer::<settings::RewrapBehavior>()
         .add_dropdown_renderer::<settings::FormatOnSave>()
         .add_dropdown_renderer::<settings::LineEndingSetting>()
@@ -593,10 +594,9 @@ fn init_renderers(cx: &mut App) {
         .add_dropdown_renderer::<agent_chat_settings_content::AgentChatModelPickerLayout>()
         .add_dropdown_renderer::<agent_chat_settings_content::AgentChatWhileWorking>()
         .add_dropdown_renderer::<agent_chat_settings_content::AgentChatDefaultEffort>()
-        .add_dropdown_renderer::<agent_chat_settings_content::ClaudeCodePermissionDefault>()
-        .add_dropdown_renderer::<agent_chat_settings_content::CodexPermissionDefault>()
-        .add_dropdown_renderer::<agent_chat_settings_content::OpencodePermissionDefault>()
-        .add_dropdown_renderer::<agent_chat_settings_content::AntigravityPermissionDefault>()
+        .add_basic_renderer::<agent_chat_settings_content::AgentPermissionDefault>(
+            render_agent_permission_dropdown,
+        )
         .add_dropdown_renderer::<git_ui_core::git_panel_settings_content::StatusStyle>()
         .add_dropdown_renderer::<git_ui_core::git_panel_settings_content::GitPanelClickBehavior>()
         .add_dropdown_renderer::<git_ui_core::git_panel_settings_content::GitPanelHistoryStyle>()
@@ -4786,6 +4786,112 @@ where
                 (field.write)(settings, Some(value), app);
             })
             .log_err(); // todo(settings_ui) don't log err
+        }
+    })
+    .aria_label(title)
+    .when(!description.is_empty(), |this| {
+        this.aria_description(description)
+    })
+    .tab_index(0)
+    .into_any_element()
+}
+
+/// A dropdown of the permission defaults the agent whose setting this is offers.
+fn render_agent_permission_dropdown(
+    field: SettingField<agent_chat_settings_content::AgentPermissionDefault>,
+    file: SettingsUiFile,
+    _metadata: Option<&SettingsFieldMetadata>,
+    title: SharedString,
+    description: SharedString,
+    _window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    use agent_chat_settings_content::AgentPermissionDefault;
+    let choices: &'static [AgentPermissionDefault] = field
+        .json_path
+        .and_then(agent_settings::permission_choices)
+        .unwrap_or(<AgentPermissionDefault as strum::VariantArray>::VARIANTS);
+    let current_value = get_current_value(&SettingsStore::global(cx), &file, &field)
+        .copied()
+        .unwrap_or_default();
+    let selected_index = choices
+        .iter()
+        .position(|choice| *choice == current_value)
+        .or_else(|| {
+            choices
+                .iter()
+                .position(|choice| *choice == AgentPermissionDefault::default())
+        })
+        .unwrap_or(0);
+    let labels = choices
+        .iter()
+        .map(|choice| setting_value_label(<&'static str>::from(choice), false))
+        .collect::<Rc<[_]>>();
+    EnumVariantDropdown::new_indexed("dropdown", selected_index, labels, {
+        move |index, window, cx| {
+            let Some(value) = choices.get(index).copied() else {
+                return;
+            };
+            if value == current_value {
+                return;
+            }
+            update_settings_file(file.clone(), window, cx, move |settings, app| {
+                (field.write)(settings, Some(value), app);
+            })
+            .log_err();
+        }
+    })
+    .aria_label(title)
+    .when(!description.is_empty(), |this| {
+        this.aria_description(description)
+    })
+    .tab_index(0)
+    .into_any_element()
+}
+
+/// A dropdown of "Automatic" and the agents that declare their settings.
+fn render_agent_dropdown(
+    field: SettingField<agent_chat_settings_content::AgentChatAgentKey>,
+    file: SettingsUiFile,
+    _metadata: Option<&SettingsFieldMetadata>,
+    title: SharedString,
+    description: SharedString,
+    _window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    use agent_chat_settings_content::AgentChatAgentKey;
+    let agents = agent_settings::agent_keys_and_names();
+    let current_agent = get_current_value(&SettingsStore::global(cx), &file, &field)
+        .and_then(AgentChatAgentKey::agent)
+        .map(str::to_string);
+    let selected_index = current_agent
+        .as_deref()
+        .and_then(|current| agents.iter().position(|(key, _)| *key == current))
+        .map_or(0, |index| index + 1);
+    let labels = std::iter::once(setting_value_label("Automatic", false))
+        .chain(
+            agents
+                .iter()
+                .map(|(_, name)| SharedString::new_static(name)),
+        )
+        .collect::<Rc<[_]>>();
+    EnumVariantDropdown::new_indexed("dropdown", selected_index, labels, {
+        move |index, window, cx| {
+            if index == selected_index {
+                return;
+            }
+            let key = match index.checked_sub(1) {
+                None => AgentChatAgentKey::AUTOMATIC,
+                Some(agent) => match agents.get(agent) {
+                    Some((key, _)) => *key,
+                    None => return,
+                },
+            };
+            let value = AgentChatAgentKey(key.to_string());
+            update_settings_file(file.clone(), window, cx, move |settings, app| {
+                (field.write)(settings, Some(value), app);
+            })
+            .log_err();
         }
     })
     .aria_label(title)

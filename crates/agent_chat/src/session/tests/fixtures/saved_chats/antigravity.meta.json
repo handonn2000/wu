@@ -1,0 +1,27 @@
+{
+  "id": "fixture-antigravity",
+  "kind": "antigravity",
+  "title": "Draft the release notes",
+  "cwd": "/repo",
+  "created_at": 1765003000,
+  "updated_at": 1765003200,
+  "native_session_id": "agy-7d0c-session",
+  "settings": {
+    "model": "gemini-3-pro",
+    "reasoning": "medium",
+    "options": {},
+    "permission": "full_access"
+  },
+  "context": {
+    "tokens": 12000,
+    "window": null
+  },
+  "pinned": false,
+  "parent_id": null,
+  "side_chat": false,
+  "fork_context": null,
+  "outcome": "completed",
+  "unseen": false,
+  "project_root": "/repo",
+  "branch": "main"
+}

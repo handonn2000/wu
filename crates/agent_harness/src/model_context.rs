@@ -3,23 +3,20 @@ use crate::{HarnessError, ModelContext};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn root(variable: &str, fallback: PathBuf) -> PathBuf {
+pub fn root(variable: &str, fallback: PathBuf) -> PathBuf {
     std::env::var_os(variable)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or(fallback)
 }
 
-pub(crate) struct ModelContextSpec<'a> {
+pub struct ModelContextSpec<'a> {
     pub files: &'a [PathBuf],
     pub env_prefixes: &'a [&'a str],
     pub ignore_schema_only_json: bool,
 }
 
-pub(crate) fn compute(
-    binary: &Path,
-    spec: ModelContextSpec<'_>,
-) -> Result<ModelContext, HarnessError> {
+pub fn compute(binary: &Path, spec: ModelContextSpec<'_>) -> Result<ModelContext, HarnessError> {
     let binary = binary
         .canonicalize()
         .unwrap_or_else(|_| binary.to_path_buf());
@@ -38,7 +35,7 @@ pub(crate) fn compute(
         );
     }
     if spec.ignore_schema_only_json {
-        hash_opencode_files(&mut hash, spec.files.iter());
+        hash_files_ignoring_schema_only_json(&mut hash, spec.files.iter());
     } else {
         hash_files(&mut hash, spec.files.iter())?;
     }
@@ -61,41 +58,8 @@ pub(crate) fn compute(
     })
 }
 
-/// The files that shape opencode's discovery run, which boots in Wu's scratch folder.
-pub(crate) fn opencode_files(home: &Path) -> Vec<PathBuf> {
-    let data = root("XDG_DATA_HOME", home.join(".local").join("share"));
-    let config = root("XDG_CONFIG_HOME", home.join(".config")).join("opencode");
-    let mut files = vec![
-        data.join("opencode").join("auth.json"),
-        config.join("config.json"),
-        config.join("opencode.json"),
-        config.join("opencode.jsonc"),
-    ];
-    for directory in crate::executable::scratch_dir().ancestors() {
-        for name in [
-            "opencode.json",
-            "opencode.jsonc",
-            ".opencode/opencode.json",
-            ".opencode/opencode.jsonc",
-        ] {
-            files.push(directory.join(name));
-        }
-    }
-    if let Some(directory) =
-        std::env::var_os("OPENCODE_CONFIG_DIR").filter(|value| !value.is_empty())
-    {
-        let directory = PathBuf::from(directory);
-        files.push(directory.join("opencode.json"));
-        files.push(directory.join("opencode.jsonc"));
-    }
-    if let Some(path) = std::env::var_os("OPENCODE_CONFIG").filter(|path| !path.is_empty()) {
-        files.push(path.into());
-    }
-    files
-}
-
-/// opencode writes a schema-only global config on first boot, so that file must hash like a missing one.
-fn is_generated_opencode_config(bytes: &[u8]) -> bool {
+/// Some agents write a schema-only config on first boot, so that file must hash like a missing one.
+fn is_schema_only_json(bytes: &[u8]) -> bool {
     serde_json_lenient::from_slice::<serde_json::Value>(bytes)
         .ok()
         .and_then(|config| {
@@ -106,11 +70,14 @@ fn is_generated_opencode_config(bytes: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
-fn hash_opencode_files<'a>(hash: &mut Sha256, files: impl Iterator<Item = &'a PathBuf>) {
+fn hash_files_ignoring_schema_only_json<'a>(
+    hash: &mut Sha256,
+    files: impl Iterator<Item = &'a PathBuf>,
+) {
     for path in files {
         field(hash, path.as_os_str().as_encoded_bytes());
         match std::fs::read(path) {
-            Ok(bytes) if is_generated_opencode_config(&bytes) => hash.update([0]),
+            Ok(bytes) if is_schema_only_json(&bytes) => hash.update([0]),
             Ok(bytes) => {
                 hash.update([1]);
                 field(hash, &bytes);
@@ -147,7 +114,7 @@ fn hash_files<'a>(
     Ok(())
 }
 
-pub(crate) trait ModelContextExt {
+pub trait ModelContextExt {
     fn key(&self) -> [u8; 32];
     fn log(&self);
 }
@@ -190,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn opencode_first_boot_config_and_unreadable_files_keep_the_key() {
+    fn schema_only_configs_and_unreadable_files_keep_the_key() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("opencode.jsonc");
         let ancestor_file = dir.path().join(".opencode");
@@ -199,12 +166,12 @@ mod tests {
         let files = [config.clone(), unreadable];
         let key = || {
             let mut hash = Sha256::new();
-            hash_opencode_files(&mut hash, files.iter());
+            hash_files_ignoring_schema_only_json(&mut hash, files.iter());
             format!("{:x}", hash.finalize())
         };
         let missing = key();
         std::fs::write(&config, r#"{"$schema":"https://opencode.ai/config.json"}"#).unwrap();
-        assert_eq!(key(), missing, "the config opencode writes on first boot");
+        assert_eq!(key(), missing, "a schema-only config");
         std::fs::write(
             &config,
             r#"{"$schema":"https://opencode.ai/config.json","model":"a/b"}"#,

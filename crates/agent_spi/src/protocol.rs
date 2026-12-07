@@ -211,9 +211,9 @@ pub struct RunRequest {
     /// Context size in tokens at which the agent compacts; `None` keeps the agent's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_compact_tokens: Option<u64>,
-    /// Lets Claude Code use the browser through the Claude in Chrome extension.
-    #[serde(default)]
-    pub chrome: bool,
+    /// The settings the agent declares for itself, such as whether it may use the browser.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub agent_options: serde_json::Map<String, Value>,
     /// A `PromptRecorded` id: the agent forgets that prompt and everything after it before this run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_prompt: Option<String>,
@@ -981,7 +981,9 @@ pub struct AgentCapabilities {
     pub steers_slash_commands: bool,
     pub restarts_on_model_change_when_auto_compact: bool,
     pub applies_permission_limits_mid_turn: bool,
-    pub reports_unavailable_auto_permission: bool,
+    /// An `n!` key shown once when the agent reports that it can't run in Auto mode, for an
+    /// agent that reports it.
+    pub unavailable_auto_permission_notice: Option<&'static str>,
     pub restarts_after_manual_compact: bool,
     pub skills_from_slash_commands: bool,
     pub is_hidden_slash_command: fn(&str) -> bool,
@@ -998,7 +1000,7 @@ impl Default for AgentCapabilities {
             steers_slash_commands: true,
             restarts_on_model_change_when_auto_compact: false,
             applies_permission_limits_mid_turn: true,
-            reports_unavailable_auto_permission: false,
+            unavailable_auto_permission_notice: None,
             restarts_after_manual_compact: false,
             skills_from_slash_commands: false,
             is_hidden_slash_command: no_hidden_slash_commands,

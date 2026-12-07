@@ -15,6 +15,7 @@ use wu_kernel::{KernelError, Plugin, PluginId};
 
 use native_agent_settings::{
     ConfiguredNativeAgentPlugin, NATIVE_AGENT_SETTINGS_PLUGIN_ID, NativeAgentSettingsPlugin,
+    process_environment,
 };
 pub use native_agent_settings::{
     NativeAgentProvider, NativeAgentSettingsContent, NativeAgentToolLoop,
@@ -50,9 +51,12 @@ pub fn init(cx: &mut App) -> Result<()> {
         return Ok(());
     }
     agent_spi::ensure_agent_registry(cx);
+    let environment = process_environment();
     for plugin in [
-        Arc::new(ConfiguredNativeAgentPlugin) as Arc<dyn Plugin>,
-        Arc::new(NativeAgentSettingsPlugin),
+        Arc::new(ConfiguredNativeAgentPlugin {
+            environment: environment.clone(),
+        }) as Arc<dyn Plugin>,
+        Arc::new(NativeAgentSettingsPlugin { environment }),
     ] {
         match kernel.register_arc(plugin) {
             Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}

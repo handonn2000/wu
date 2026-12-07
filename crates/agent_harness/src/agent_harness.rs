@@ -1,19 +1,21 @@
 //! Portions are MIT licensed, see LICENSE-THIRD-PARTY.
 
 pub use agent_spi::{
-    AccountQuotaProvider, AccountSummary, AgentCapabilities, AgentEvent, AgentProfileId,
-    BackgroundTaskInfo, BackgroundTaskKind, CancellationToken, CatalogFailure, CatalogFailureCode,
-    CommitMessageConfig, DoneStatus, ExternalSession, Harness, HarnessDescriptor, HarnessError,
-    LIVE_PLAN_TOOL_ID, Model, ModelCatalog, ModelContext, ModelOption, ModelOptionChoice,
-    PermissionChoice, PermissionMode, PlanUsage, ReasoningLevel, RunControls, RunRequest,
-    SUBAGENT_INPUT_KEEP, SUBAGENT_MODEL_KEYS, SandboxLevel, Skill, SkillRef, SlashCommand,
-    SmallModelHint, Steer, SteerMessage, SteeringMode, TodoItem, TodoStatus, ToolCall, ToolDiff,
-    TurnSettings, UsageWindow, UserInputAnswer, UserInputQuestion, default_permission_description,
-    default_permission_label, standard_permission_choices,
+    AccountQuotaProvider, AccountSummary, AgentCapabilities, AgentEvent, AgentPlaceholderTitle,
+    AgentProfileId, AgentProfileSpellings, BackgroundTaskInfo, BackgroundTaskKind,
+    CancellationToken, CatalogFailure, CatalogFailureCode, CommitMessageConfig, DoneStatus,
+    ExternalSession, Harness, HarnessDescriptor, HarnessError, LIVE_PLAN_TOOL_ID, Model,
+    ModelCatalog, ModelContext, ModelOption, ModelOptionChoice, PermissionChoice, PermissionMode,
+    PlanUsage, ReasoningLevel, RunControls, RunRequest, SUBAGENT_INPUT_KEEP, SUBAGENT_MODEL_KEYS,
+    SandboxLevel, Skill, SkillRef, SlashCommand, SmallModelHint, Steer, SteerMessage, SteeringMode,
+    TodoItem, TodoStatus, ToolCall, ToolDiff, TurnSettings, UsageWindow, UserInputAnswer,
+    UserInputQuestion, agent_placeholder_titles, declare_agent_placeholder_title,
+    declare_agent_profile_spellings, default_permission_description, default_permission_label,
+    standard_permission_choices,
 };
 use tokio::sync::oneshot;
 
-pub(crate) fn acknowledge_stop(stop: &mut Option<oneshot::Sender<()>>) {
+pub fn acknowledge_stop(stop: &mut Option<oneshot::Sender<()>>) {
     if let Some(stop) = stop.take()
         && stop.send(()).is_err()
     {
@@ -22,7 +24,7 @@ pub(crate) fn acknowledge_stop(stop: &mut Option<oneshot::Sender<()>>) {
 }
 
 /// False once the kill timer may have signalled the agent: the run is then ending, not stopped.
-pub(crate) fn confirm_stop(
+pub fn confirm_stop(
     stop: &mut Option<oneshot::Sender<()>>,
     kill_starts_at: Option<tokio::time::Instant>,
     escalation: &mut Option<tokio::task::JoinHandle<()>>,
@@ -39,16 +41,12 @@ pub(crate) fn confirm_stop(
 
 pub mod accounts;
 pub mod acp;
-pub mod antigravity;
-mod catalog;
+pub mod catalog;
 #[cfg(test)]
 mod catalog_failure;
-pub mod claude;
-pub mod codex;
-pub(crate) mod executable;
-pub(crate) mod jsonrpc;
-mod model_context;
-pub mod opencode;
+pub mod executable;
+pub mod jsonrpc;
+pub mod model_context;
 pub mod process;
 pub mod profiles;
 #[cfg(test)]
@@ -99,13 +97,13 @@ fn compose_path<'a>(
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct StderrTail(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);
+pub struct StderrTail(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);
 
 impl StderrTail {
     const KEEP_LINES: usize = 6;
     const KEEP_BYTES: usize = 700;
 
-    pub(crate) fn push(&self, line: &str) {
+    pub fn push(&self, line: &str) {
         let line = line.trim();
         if line.is_empty() {
             return;
@@ -120,7 +118,7 @@ impl StderrTail {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> Option<String> {
+    pub fn snapshot(&self) -> Option<String> {
         let tail = self
             .0
             .lock()
@@ -138,7 +136,7 @@ impl StderrTail {
     }
 }
 
-pub(crate) fn describe_exit(status: Option<std::process::ExitStatus>) -> String {
+pub fn describe_exit(status: Option<std::process::ExitStatus>) -> String {
     let Some(status) = status else {
         return i18n::t!("still running").to_string();
     };
@@ -179,7 +177,7 @@ fn crash_diagnostics_redact_credentials_but_keep_context() {
     assert!(!message.contains("secret-one"));
 }
 
-pub(crate) fn crash_message(
+pub fn crash_message(
     name: &str,
     status: Option<std::process::ExitStatus>,
     stderr: &StderrTail,
@@ -203,12 +201,42 @@ pub(crate) fn crash_message(
 }
 
 pub use acp::{AcpAgent, AcpAgentConfig, AcpHarness};
-pub use claude::ClaudeHarness;
-pub use codex::CodexHarness;
-pub use opencode::OpencodeHarness;
+
+/// The header of a question asking to allow one action, answered with [`PERMISSION_ALLOW`] or
+/// [`PERMISSION_DENY`].
+pub const PERMISSION_HEADER: &str = "Permission";
+pub const PERMISSION_ALLOW: &str = "Allow";
+pub const PERMISSION_DENY: &str = "Deny";
+/// The header of a question an agent asks without giving one of its own.
+pub const QUESTION_HEADER: &str = i18n::n!("Question");
+
+pub fn image_media_type(path: &std::path::Path, bytes: &[u8]) -> Option<&'static str> {
+    let by_extension = match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("png") => Some("image/png"),
+        Some("jpg" | "jpeg") => Some("image/jpeg"),
+        Some("gif") => Some("image/gif"),
+        Some("webp") => Some("image/webp"),
+        _ => None,
+    };
+    let by_content = match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, rest @ ..] if rest.starts_with(b"WEBP") => {
+            Some("image/webp")
+        }
+        _ => None,
+    };
+    by_content.or(by_extension)
+}
 
 #[cfg_attr(not(unix), allow(unused_variables))]
-pub(crate) async fn shutdown_child(child: &mut process::Child, kill_grace: std::time::Duration) {
+pub async fn shutdown_child(child: &mut process::Child, kill_grace: std::time::Duration) {
     #[cfg(not(unix))]
     {
         child.start_kill().ok();
@@ -244,13 +272,13 @@ pub(crate) async fn shutdown_child(child: &mut process::Child, kill_grace: std::
 
 #[cfg(unix)]
 #[derive(Clone, Copy)]
-pub(crate) enum Signal {
+pub enum Signal {
     Term,
     Kill,
 }
 
 #[cfg(unix)]
-pub(crate) fn send_signal(pid: &i32, signal: Signal) {
+pub fn send_signal(pid: &i32, signal: Signal) {
     let sig = match signal {
         Signal::Term => libc::SIGTERM,
         Signal::Kill => libc::SIGKILL,
@@ -258,6 +286,38 @@ pub(crate) fn send_signal(pid: &i32, signal: Signal) {
     // SAFETY: kill(2) targets an owned child or its private process group.
     unsafe {
         libc::kill(*pid, sig);
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::image_media_type;
+
+    #[test]
+    fn image_media_type_prefers_file_contents_over_extension() {
+        let path = std::path::Path::new;
+        assert_eq!(
+            image_media_type(path("renamed.png"), b"\xFF\xD8\xFFjpeg"),
+            Some("image/jpeg")
+        );
+    }
+
+    #[test]
+    fn image_media_type_falls_back_to_extension_then_magic_bytes() {
+        let path = std::path::Path::new;
+        assert_eq!(image_media_type(path("a.PNG"), b""), Some("image/png"));
+        assert_eq!(image_media_type(path("a.jpg"), b""), Some("image/jpeg"));
+        assert_eq!(image_media_type(path("a.gif"), b""), Some("image/gif"));
+        assert_eq!(image_media_type(path("a.webp"), b""), Some("image/webp"));
+        assert_eq!(
+            image_media_type(path("paste"), b"\x89PNG\r\n"),
+            Some("image/png")
+        );
+        assert_eq!(
+            image_media_type(path("paste"), b"RIFF\0\0\0\0WEBPVP8"),
+            Some("image/webp")
+        );
+        assert_eq!(image_media_type(path("a.svg"), b"<svg"), None);
     }
 }
 

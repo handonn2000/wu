@@ -5746,6 +5746,10 @@ mod tests {
             git_ui::init(cx);
             project_panel::init(cx);
             outline_panel::init(cx);
+            plugin_agent_claude::init(cx).unwrap();
+            plugin_agent_codex::init(cx).unwrap();
+            plugin_agent_opencode::init(cx).unwrap();
+            plugin_agent_antigravity::init(cx).unwrap();
             agent_chat::init(None, cx);
             terminal_view::init(cx);
             image_viewer::init(cx);

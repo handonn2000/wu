@@ -5,7 +5,7 @@
   },
   "agent_chat::ContinueSavedChat": {
     "name": "继续已保存的对话",
-    "description": "继续在 Claude Code、Codex、OpenCode 或 Antigravity 中开始的对话。"
+    "description": "继续在智能体自己的应用中开始的对话。"
   },
   "agent_chat::DismissCommands": {
     "name": "关闭命令菜单",

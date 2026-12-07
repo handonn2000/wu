@@ -2,13 +2,13 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Platform {
+pub enum Platform {
     Unix,
     Windows,
 }
 
 impl Platform {
-    pub(crate) fn current() -> Self {
+    pub fn current() -> Self {
         if cfg!(windows) {
             Self::Windows
         } else {
@@ -17,12 +17,12 @@ impl Platform {
     }
 }
 
-pub(crate) fn home_dir() -> Option<PathBuf> {
+pub fn home_dir() -> Option<PathBuf> {
     home_dir_with(&|key| std::env::var_os(key), Platform::current())
 }
 
 // The CLIs walk their working folder on startup; from Wu's `/` that reaches Desktop, Photos and friends.
-pub(crate) fn scratch_dir() -> PathBuf {
+pub fn scratch_dir() -> PathBuf {
     let dir = std::env::temp_dir().join("wu-agent");
     match std::fs::create_dir_all(&dir) {
         Ok(()) => dir,
@@ -33,7 +33,7 @@ pub(crate) fn scratch_dir() -> PathBuf {
     }
 }
 
-pub(crate) fn home_or_current_dir() -> PathBuf {
+pub fn home_or_current_dir() -> PathBuf {
     home_or_current_dir_with(
         &|key| std::env::var_os(key),
         &std::env::current_dir,
@@ -51,7 +51,7 @@ fn home_or_current_dir_with(
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-pub(crate) fn validate_native_override(path: &Path) -> Result<PathBuf, crate::HarnessError> {
+pub fn validate_native_override(path: &Path) -> Result<PathBuf, crate::HarnessError> {
     validate_native_override_with(path, Platform::current())
 }
 
@@ -85,7 +85,7 @@ fn validate_native_override_with(
     Ok(path.to_path_buf())
 }
 
-pub(crate) fn find_on_paths(exe: &str, extra: Vec<PathBuf>) -> Option<PathBuf> {
+pub fn find_on_paths(exe: &str, extra: Vec<PathBuf>) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     find_on_paths_matching_with(
         exe,
@@ -102,7 +102,7 @@ pub(crate) fn find_on_paths(exe: &str, extra: Vec<PathBuf>) -> Option<PathBuf> {
     newest_candidate(candidates)
 }
 
-pub(crate) fn binary_hint(path: &Path) -> String {
+pub fn binary_hint(path: &Path) -> String {
     let version = binary_version(path)
         .map(|v| v.to_string())
         .unwrap_or_else(|| i18n::t!("unknown").to_string());
@@ -114,7 +114,7 @@ pub(crate) fn binary_hint(path: &Path) -> String {
     .to_string()
 }
 
-pub(crate) fn runnable(path: &Path) -> bool {
+pub fn runnable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -158,7 +158,7 @@ static VERSION_CACHE: std::sync::OnceLock<
 > = std::sync::OnceLock::new();
 
 #[cfg(all(test, unix))]
-pub(crate) fn invalidate_versions(names: &[&str]) {
+pub fn invalidate_versions(names: &[&str]) {
     if let Some(cache) = VERSION_CACHE.get() {
         cache
             .lock()
@@ -313,7 +313,7 @@ fn probe_version(path: &Path, key: VersionKey, alias: String) -> Option<semver::
     version
 }
 
-pub(crate) fn parse_version(bytes: &[u8]) -> Option<semver::Version> {
+pub fn parse_version(bytes: &[u8]) -> Option<semver::Version> {
     String::from_utf8_lossy(bytes)
         .split_whitespace()
         .find_map(|word| {
@@ -508,7 +508,7 @@ fn is_runnable_candidate(path: &Path, platform: Platform) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) fn find_on_paths_with(
+pub fn find_on_paths_with(
     exe: &str,
     extra: Vec<PathBuf>,
     env: &impl Fn(&str) -> Option<OsString>,
@@ -517,7 +517,7 @@ pub(crate) fn find_on_paths_with(
     find_on_paths_matching_with(exe, extra, env, platform, |_| true)
 }
 
-pub(crate) fn find_on_paths_matching_with(
+pub fn find_on_paths_matching_with(
     exe: &str,
     extra: Vec<PathBuf>,
     env: &impl Fn(&str) -> Option<OsString>,

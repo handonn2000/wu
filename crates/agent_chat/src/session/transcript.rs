@@ -574,8 +574,8 @@ impl PendingQuestion {
             && self.questions.iter().all(|question| {
                 question.options
                     == [
-                        agent_harness::claude::PERMISSION_ALLOW,
-                        agent_harness::claude::PERMISSION_DENY,
+                        agent_harness::PERMISSION_ALLOW,
+                        agent_harness::PERMISSION_DENY,
                     ]
             })
     }
@@ -585,7 +585,7 @@ impl PendingQuestion {
             && self
                 .questions
                 .iter()
-                .all(|question| question.header == agent_harness::claude::PERMISSION_HEADER)
+                .all(|question| question.header == agent_harness::PERMISSION_HEADER)
     }
 }
 

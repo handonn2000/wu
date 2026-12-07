@@ -4345,7 +4345,7 @@ impl EventEmitter<workspace::searchable::SearchEvent> for ChatView {}
 mod tests {
     use super::*;
     use crate::{
-        AcceptCommand, AgentProfileId, DismissCommands, SelectNextCommand, SelectPreviousCommand,
+        AcceptCommand, DismissCommands, SelectNextCommand, SelectPreviousCommand,
         session::tests::{new_store, run_until},
     };
     use gpui::{KeyBinding, TestAppContext, VisualTestContext};
@@ -4477,7 +4477,7 @@ mod tests {
         let store = new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -4605,7 +4605,7 @@ mod tests {
 
         let other = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -4637,7 +4637,7 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -4738,7 +4738,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -4823,7 +4823,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -4873,7 +4873,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -4937,7 +4937,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -5035,7 +5035,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -5150,7 +5150,11 @@ mod tests {
         store.update(cx, |store, _| store.skip_plan_usage());
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentProfileId::CODEX, directory.path().to_path_buf(), cx)
+            store.create_session(
+                plugin_agent_codex::CODEX_PROFILE_ID,
+                directory.path().to_path_buf(),
+                cx,
+            )
         });
         let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
             workspace::MultiWorkspace::test_new(project.clone(), window, cx)
@@ -5213,7 +5217,7 @@ mod tests {
         let open_chat = |cx: &mut VisualTestContext| {
             let session = store.update(cx, |store, cx| {
                 store.create_session(
-                    AgentProfileId::CLAUDE_CODE,
+                    plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                     directory.path().to_path_buf(),
                     cx,
                 )
@@ -5293,7 +5297,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -5351,7 +5355,7 @@ mod tests {
         let first_reply = first_reply.expect("an assistant reply");
         let other_session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -5416,7 +5420,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -5458,7 +5462,11 @@ mod tests {
         .await;
         let project = project::Project::test(fs, [std::path::Path::new("/proj")], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentProfileId::CLAUDE_CODE, "/proj".into(), cx)
+            store.create_session(
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+                "/proj".into(),
+                cx,
+            )
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             ChatView::new(
@@ -5507,7 +5515,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -5584,7 +5592,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -5643,7 +5651,11 @@ mod tests {
         .await;
         let project = project::Project::test(fs, [std::path::Path::new("/proj")], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentProfileId::CLAUDE_CODE, "/proj".into(), cx)
+            store.create_session(
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+                "/proj".into(),
+                cx,
+            )
         });
         let (multi_workspace, cx) = cx.add_window_view(|window, cx| {
             workspace::MultiWorkspace::test_new(project.clone(), window, cx)
@@ -5700,7 +5712,11 @@ mod tests {
         .await;
         let project = project::Project::test(fs, [std::path::Path::new("/proj")], cx).await;
         let session = store.update(cx, |store, cx| {
-            store.create_session(AgentProfileId::CLAUDE_CODE, "/proj".into(), cx)
+            store.create_session(
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+                "/proj".into(),
+                cx,
+            )
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             ChatView::new(
@@ -5749,7 +5765,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -5772,7 +5788,10 @@ mod tests {
         run_until(cx, |cx| {
             store.read_with(cx, |store, _| {
                 store
-                    .commands(&AgentProfileId::CLAUDE_CODE, directory.path())
+                    .commands(
+                        &plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+                        directory.path(),
+                    )
                     .is_some_and(|catalog| catalog.loaded)
             })
         });
@@ -5803,7 +5822,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -5826,7 +5845,10 @@ mod tests {
         run_until(cx, |cx| {
             store.read_with(cx, |store, _| {
                 store
-                    .commands(&AgentProfileId::CLAUDE_CODE, directory.path())
+                    .commands(
+                        &plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
+                        directory.path(),
+                    )
                     .is_some_and(|catalog| catalog.loaded)
             })
         });

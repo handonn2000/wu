@@ -1,0 +1,29 @@
+{
+  "id": "fixture-claude",
+  "kind": "claude",
+  "title": "Fix the flaky login test",
+  "cwd": "/repo",
+  "created_at": 1765000000,
+  "updated_at": 1765000300,
+  "native_session_id": "0b5e4c3a-claude-session",
+  "settings": {
+    "model": "opus",
+    "reasoning": "xhigh",
+    "options": {
+      "fast_mode": "off"
+    },
+    "permission": "accept_edits"
+  },
+  "context": {
+    "tokens": 48211,
+    "window": 200000
+  },
+  "pinned": true,
+  "parent_id": null,
+  "side_chat": false,
+  "fork_context": null,
+  "outcome": "completed",
+  "unseen": false,
+  "project_root": "/repo",
+  "branch": "fix/login"
+}

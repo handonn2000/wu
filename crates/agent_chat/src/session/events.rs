@@ -57,18 +57,13 @@ impl AgentSession {
                 }
             }
             AgentEvent::PermissionModeReported { mode } => {
-                let asked_for_auto = self.capabilities.reports_unavailable_auto_permission
-                    && self.metadata.settings.permission == PermissionMode::Auto;
-                if asked_for_auto && mode != "auto" && !self.noticed_auto_unavailable {
+                if let Some(notice) = self.capabilities.unavailable_auto_permission_notice
+                    && self.metadata.settings.permission == PermissionMode::Auto
+                    && mode != "auto"
+                    && !self.noticed_auto_unavailable
+                {
                     self.noticed_auto_unavailable = true;
-                    self.push_notice(
-                        n!(
-                            "Auto mode isn't available here, so Claude will ask before acting. It's off with fast mode, and on some plans and models."
-                        )
-                        .into(),
-                        false,
-                        cx,
-                    );
+                    self.push_notice(notice.into(), false, cx);
                 }
             }
             AgentEvent::TextDelta { text } => {

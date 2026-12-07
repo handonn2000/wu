@@ -23,28 +23,65 @@ use wu_kernel::{
     EffectScope, KernelError, Plugin, PluginContext, PluginId, PluginManifest, SharedServiceKey,
 };
 
-/// Open, extensible identifier for an agent profile (for example, `"claude-code"`, `"codex"`,
-/// `"opencode"`, `"antigravity"`, or `"test.custom-acp"`).
+/// Open, extensible identifier for an agent profile (for example, `"codex"` or
+/// `"test.custom-acp"`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AgentProfileId(pub SharedString);
 
-impl AgentProfileId {
-    pub const CLAUDE_CODE: Self = Self::new_static("claude-code");
-    pub const CODEX: Self = Self::new_static("codex");
-    pub const OPENCODE: Self = Self::new_static("opencode");
-    pub const ANTIGRAVITY: Self = Self::new_static("antigravity");
+/// Other spellings of an agent profile's id, declared at link time by the plugin that provides
+/// the agent with [`declare_agent_profile_spellings!`]. Settings files and saved chats are read
+/// before any plugin starts, and must keep naming the same agent when written with an older
+/// spelling.
+pub struct AgentProfileSpellings {
+    pub id: &'static str,
+    /// The spelling `.meta.json` and `defaults.json` store, which older versions of Wu read.
+    pub stored_as: &'static str,
+    pub aliases: &'static [&'static str],
+}
 
+inventory::collect!(AgentProfileSpellings);
+
+#[doc(hidden)]
+pub use inventory;
+
+/// Declares an [`AgentProfileSpellings`] for an agent profile.
+#[macro_export]
+macro_rules! declare_agent_profile_spellings {
+    ($spellings:expr) => {
+        $crate::inventory::submit! { $spellings }
+    };
+}
+
+/// A title an agent gives a chat before the chat has one of its own, declared with
+/// [`declare_agent_placeholder_title!`] so that Wu shows it translated.
+pub struct AgentPlaceholderTitle(pub &'static str);
+
+inventory::collect!(AgentPlaceholderTitle);
+
+/// Declares an [`AgentPlaceholderTitle`], an `n!` key.
+#[macro_export]
+macro_rules! declare_agent_placeholder_title {
+    ($title:expr) => {
+        $crate::inventory::submit! { $crate::AgentPlaceholderTitle($title) }
+    };
+}
+
+pub fn agent_placeholder_titles() -> impl Iterator<Item = &'static str> {
+    inventory::iter::<AgentPlaceholderTitle>().map(|title| title.0)
+}
+
+impl AgentProfileId {
     pub const fn new_static(id: &'static str) -> Self {
         Self(SharedString::new_static(id))
     }
 
     pub fn new(raw: impl AsRef<str>) -> Self {
-        match raw.as_ref() {
-            "claude" | "claude_code" | "claude-code" => Self::CLAUDE_CODE,
-            "codex" => Self::CODEX,
-            "opencode" | "open_code" | "open-code" => Self::OPENCODE,
-            "antigravity" => Self::ANTIGRAVITY,
-            other => Self(SharedString::from(Arc::<str>::from(other))),
+        let raw = raw.as_ref();
+        match inventory::iter::<AgentProfileSpellings>().find(|spellings| {
+            spellings.id == raw || spellings.stored_as == raw || spellings.aliases.contains(&raw)
+        }) {
+            Some(spellings) => Self::new_static(spellings.id),
+            None => Self(SharedString::from(Arc::<str>::from(raw))),
         }
     }
 
@@ -52,14 +89,12 @@ impl AgentProfileId {
         self.0.as_str()
     }
 
-    /// Returns the legacy Wu v1.6 `.meta.json` / `defaults.json` slug so on-disk session files
-    /// remain backward- and `git revert`-compatible.
+    /// Returns the spelling `.meta.json` / `defaults.json` store, so session files stay readable
+    /// by older versions of Wu.
     pub fn legacy_meta_slug(&self) -> &str {
-        if *self == Self::CLAUDE_CODE {
-            "claude"
-        } else {
-            self.as_str()
-        }
+        inventory::iter::<AgentProfileSpellings>()
+            .find(|spellings| spellings.id == self.as_str())
+            .map_or(self.as_str(), |spellings| spellings.stored_as)
     }
 }
 
@@ -166,6 +201,37 @@ pub mod legacy_meta_map_serde {
             .map(|(key, value)| (AgentProfileId::new(key), value))
             .collect())
     }
+}
+
+/// Starts a new chat with the specified agent profile.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, gpui::Action)]
+#[action(namespace = agent_chat)]
+pub struct NewAgentChat {
+    pub profile_id: AgentProfileId,
+}
+
+/// Makes an agent's own new chat action, kept for keybindings that still name it, start a chat
+/// with that agent while it is registered.
+pub fn route_new_chat_action<A: gpui::Action>(profile_id: AgentProfileId, cx: &mut App) {
+    cx.on_action(move |_: &A, cx| {
+        if !agent_registry(cx).contains(&profile_id) {
+            return;
+        }
+        let Some(window) = cx.active_window() else {
+            return;
+        };
+        let action = NewAgentChat {
+            profile_id: profile_id.clone(),
+        };
+        // The window is still dispatching this action, so it can only be updated afterwards.
+        cx.defer(move |cx| {
+            if let Err(error) = window.update(cx, |_, window, cx| {
+                window.dispatch_action(Box::new(action), cx)
+            }) {
+                log::error!("failed to start a new agent chat: {error}");
+            }
+        });
+    });
 }
 
 mod agent_loop;
@@ -546,16 +612,18 @@ mod tests {
         }
     }
 
+    declare_agent_profile_spellings!(AgentProfileSpellings {
+        id: "test.spelled-agent",
+        stored_as: "test.spelled",
+        aliases: &["test_spelled_agent"],
+    });
+
     #[test]
     fn profile_id_aliases_normalize_and_preserve_custom_ids() {
-        for spelling in ["claude", "claude_code", "claude-code"] {
+        for spelling in ["test.spelled", "test_spelled_agent", "test.spelled-agent"] {
             let parsed: AgentProfileId = serde_json::from_value(json!(spelling)).unwrap();
-            assert_eq!(parsed, AgentProfileId::CLAUDE_CODE);
-            assert_eq!(parsed.legacy_meta_slug(), "claude");
-        }
-        for spelling in ["opencode", "open_code", "open-code"] {
-            let parsed: AgentProfileId = serde_json::from_value(json!(spelling)).unwrap();
-            assert_eq!(parsed, AgentProfileId::OPENCODE);
+            assert_eq!(parsed.as_str(), "test.spelled-agent");
+            assert_eq!(parsed.legacy_meta_slug(), "test.spelled");
         }
         let custom: AgentProfileId = serde_json::from_value(json!("test.custom-acp")).unwrap();
         assert_eq!(custom.as_str(), "test.custom-acp");
@@ -761,7 +829,7 @@ mod tests {
             attachments: Vec::new(),
             skills: Vec::new(),
             auto_compact_tokens: None,
-            chrome: false,
+            agent_options: Default::default(),
             drop_prompt: None,
             ephemeral: false,
         };

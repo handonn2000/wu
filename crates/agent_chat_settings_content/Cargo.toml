@@ -15,7 +15,9 @@ path = "src/agent_chat_settings_content.rs"
 default = []
 
 [dependencies]
+inventory.workspace = true
 schemars.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 settings.workspace = true
 strum.workspace = true

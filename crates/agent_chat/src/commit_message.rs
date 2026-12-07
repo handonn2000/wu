@@ -29,6 +29,11 @@ pub fn generate_commit_message(
         Some(kind) => vec![kind.clone()],
         None => settings.visible_agents(cx),
     };
+    let agent_names = kinds
+        .iter()
+        .map(|kind| registry.display_name(kind).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
     let candidates: Vec<Candidate> = kinds
         .into_iter()
         .map(|kind| {
@@ -59,7 +64,8 @@ pub fn generate_commit_message(
             .find(|candidate| !checks_install || candidate.harness.installed());
         let Some(candidate) = candidate else {
             return Err(anyhow!(t!(
-                "Install Claude Code, Codex, OpenCode or Antigravity to write commit messages."
+                "Install one of these agents to write commit messages: {agents}",
+                agents = agent_names
             )));
         };
         let model = match chosen_model {
@@ -118,7 +124,7 @@ async fn run_once(
         attachments: Vec::new(),
         skills: Vec::new(),
         auto_compact_tokens: None,
-        chrome: false,
+        agent_options: Default::default(),
         drop_prompt: None,
         ephemeral: true,
     };

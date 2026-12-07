@@ -112,19 +112,28 @@ impl NativeAgentConfig {
         })
     }
 
-    fn current(cx: &App) -> Option<Self> {
+    fn current(cx: &App, environment: &Environment) -> Option<Self> {
         let content = cx.try_global::<SettingsStore>().and_then(|store| {
             store
                 .merged_settings()
                 .namespace::<NativeAgentSettingsContent>()
         });
-        Self::resolve(content, |name| std::env::var(name).ok())
+        Self::resolve(content, |name| environment(name))
     }
+}
+
+/// Looks up the environment variables that complete the native agent's settings.
+pub(crate) type Environment = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+pub(crate) fn process_environment() -> Environment {
+    Arc::new(|name| std::env::var(name).ok())
 }
 
 /// The native agent, built from the configuration current when it activates, so that
 /// reactivating it applies changed settings.
-pub(crate) struct ConfiguredNativeAgentPlugin;
+pub(crate) struct ConfiguredNativeAgentPlugin {
+    pub(crate) environment: Environment,
+}
 
 impl ConfiguredNativeAgentPlugin {
     fn build(config: &NativeAgentConfig, cx: &App) -> Result<NativeAgentPlugin> {
@@ -158,15 +167,17 @@ impl Plugin for ConfiguredNativeAgentPlugin {
     }
 
     fn activate(&self, context: &mut PluginContext<'_>, cx: &mut App) -> Result<()> {
-        let config =
-            NativeAgentConfig::current(cx).context("the native agent's provider has no API key")?;
+        let config = NativeAgentConfig::current(cx, &self.environment)
+            .context("the native agent's provider has no API key")?;
         Self::build(&config, cx)?.activate(context, cx)
     }
 }
 
 /// Keeps the native agent in step with its settings: it starts the agent when the provider has
 /// an API key, and restarts it whenever the configuration it was built from changes.
-pub(crate) struct NativeAgentSettingsPlugin;
+pub(crate) struct NativeAgentSettingsPlugin {
+    pub(crate) environment: Environment,
+}
 
 impl Plugin for NativeAgentSettingsPlugin {
     fn manifest(&self) -> PluginManifest {
@@ -179,10 +190,11 @@ impl Plugin for NativeAgentSettingsPlugin {
     fn activate(&self, context: &mut PluginContext<'_>, cx: &mut App) -> Result<()> {
         let kernel = PluginRegistry::global(cx);
         let applied = Rc::new(RefCell::new(None::<NativeAgentConfig>));
-        sync_native_agent(&kernel, &applied, cx);
+        sync_native_agent(&kernel, &applied, &self.environment, cx);
         let subscription = cx.observe_global::<SettingsStore>({
             let applied = applied.clone();
-            move |cx| sync_native_agent(&kernel, &applied, cx)
+            let environment = self.environment.clone();
+            move |cx| sync_native_agent(&kernel, &applied, &environment, cx)
         });
         context.effects().retain_subscription(subscription);
         context.effects().effect(move |cx| {
@@ -200,9 +212,10 @@ impl Plugin for NativeAgentSettingsPlugin {
 fn sync_native_agent(
     kernel: &PluginRegistry,
     applied: &Rc<RefCell<Option<NativeAgentConfig>>>,
+    environment: &Environment,
     cx: &mut App,
 ) {
-    let config = NativeAgentConfig::current(cx);
+    let config = NativeAgentConfig::current(cx, environment);
     if *applied.borrow() == config {
         return;
     }
@@ -225,6 +238,7 @@ fn sync_native_agent(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::BorrowAppContext as _;
 
     fn environment(variables: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let variables = variables
@@ -271,6 +285,124 @@ mod tests {
         assert_eq!(from_settings.model, "deepseek-from-settings");
         assert_eq!(from_settings.tool_loop, NativeAgentToolLoop::React);
         assert!(from_settings != from_environment);
+    }
+
+    fn set_native_agent_settings(content: NativeAgentSettingsContent, cx: &mut App) {
+        cx.update_global(|store: &mut SettingsStore, cx| {
+            store.update_user_settings(cx, |settings| {
+                *settings.namespace_mut::<NativeAgentSettingsContent>() = content;
+            });
+        });
+    }
+
+    fn native_harness(cx: &App) -> Option<Arc<dyn agent_spi::Harness>> {
+        agent_spi::agent_registry(cx)
+            .get(&AgentProfileId::new_static("dsh-native"))
+            .map(|descriptor| (descriptor.harness_factory)())
+    }
+
+    fn native_loop_id(cx: &App) -> Option<String> {
+        let descriptor =
+            agent_spi::agent_registry(cx).get(&AgentProfileId::new_static("dsh-native"))?;
+        let harness = (descriptor.harness_factory)();
+        let loop_factory = descriptor.loop_factory?;
+        Some(loop_factory(harness).loop_id().to_string())
+    }
+
+    #[gpui::test]
+    fn test_native_agent_restarts_when_its_settings_change(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let store = SettingsStore::test(cx);
+            cx.set_global(store);
+            agent_spi::ensure_agent_registry(cx);
+            let environment: Environment =
+                Arc::new(|name| (name == DEEPSEEK_API_KEY_VAR).then(|| "test-key".to_string()));
+            let kernel = wu_kernel::init(cx);
+            kernel
+                .register(ConfiguredNativeAgentPlugin {
+                    environment: environment.clone(),
+                })
+                .unwrap();
+            kernel
+                .register(NativeAgentSettingsPlugin { environment })
+                .unwrap();
+            kernel
+                .activate_plugin(&NATIVE_AGENT_SETTINGS_PLUGIN_ID, cx)
+                .unwrap();
+        });
+
+        let first_harness = cx.update(|cx| {
+            assert_eq!(
+                native_loop_id(cx).as_deref(),
+                Some(crate::NATIVE_REACT_LOOP_ID)
+            );
+            native_harness(cx).expect("the native agent starts with an API key")
+        });
+
+        cx.update(|cx| {
+            set_native_agent_settings(
+                NativeAgentSettingsContent {
+                    tool_loop: Some(NativeAgentToolLoop::Programmatic),
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let second_harness = cx.update(|cx| {
+            assert_eq!(
+                native_loop_id(cx).as_deref(),
+                Some(PROGRAMMATIC_TOOL_LOOP_ID),
+                "changing the tool loop restarts the agent with the new loop"
+            );
+            native_harness(cx).expect("the native agent is running")
+        });
+        assert!(!Arc::ptr_eq(&first_harness, &second_harness));
+
+        cx.update(|cx| {
+            set_native_agent_settings(
+                NativeAgentSettingsContent {
+                    tool_loop: Some(NativeAgentToolLoop::Programmatic),
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let unchanged_harness =
+            cx.update(|cx| native_harness(cx).expect("the native agent is running"));
+        assert!(
+            Arc::ptr_eq(&second_harness, &unchanged_harness),
+            "an unrelated settings change keeps the running agent"
+        );
+
+        cx.update(|cx| {
+            set_native_agent_settings(
+                NativeAgentSettingsContent {
+                    model: Some("deepseek-other".to_string()),
+                    tool_loop: Some(NativeAgentToolLoop::Programmatic),
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let third_harness =
+            cx.update(|cx| native_harness(cx).expect("the native agent is running"));
+        assert!(
+            !Arc::ptr_eq(&second_harness, &third_harness),
+            "changing the model restarts the agent"
+        );
+
+        cx.update(|cx| {
+            PluginRegistry::global(cx)
+                .deactivate_plugin(&NATIVE_AGENT_SETTINGS_PLUGIN_ID, cx)
+                .unwrap();
+            assert!(
+                native_harness(cx).is_none(),
+                "stopping the settings plugin stops the agent"
+            );
+        });
     }
 
     #[test]

@@ -790,7 +790,7 @@ mod tests {
     fn new_session(setup: &Setup, cx: &mut VisualTestContext) -> Entity<AgentSession> {
         setup.store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 setup.directory.path().to_path_buf(),
                 cx,
             )

@@ -178,8 +178,14 @@ impl PickerDelegate for SavedChatDelegate {
         "saved agent chat picker"
     }
 
-    fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
-        t!("Continue a chat from Claude Code, Codex, OpenCode or Antigravity…")
+    fn placeholder_text(&self, _window: &mut Window, cx: &mut App) -> Arc<str> {
+        let agents = agent_spi::agent_registry(cx)
+            .descriptors()
+            .into_iter()
+            .map(|descriptor| descriptor.display_name.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        t!("Continue a chat from {agents}…", agents = agents)
             .as_str()
             .into()
     }

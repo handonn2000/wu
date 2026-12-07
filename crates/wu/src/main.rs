@@ -1919,6 +1919,10 @@ fn register_bootstrap_plugins(
             project_symbols::init(cx);
             project_panel::init(cx);
             outline_panel::init(cx);
+            plugin_agent_claude::init(cx).log_err();
+            plugin_agent_codex::init(cx).log_err();
+            plugin_agent_opencode::init(cx).log_err();
+            plugin_agent_antigravity::init(cx).log_err();
             agent_chat::init(Some(agent_shell_env_rx), cx);
             plugin_ide_agent_tools::init(cx).log_err();
             plugin_agent_native_dsh::init(cx).log_err();

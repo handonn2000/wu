@@ -96,7 +96,7 @@ fn request(permission: PermissionMode) -> RunRequest {
         attachments: Vec::new(),
         skills: Vec::new(),
         auto_compact_tokens: None,
-        chrome: false,
+        agent_options: Default::default(),
         drop_prompt: None,
         ephemeral: true,
     }

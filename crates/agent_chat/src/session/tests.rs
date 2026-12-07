@@ -10,11 +10,12 @@ use std::{
 };
 
 use agent_harness::{
-    AgentEvent, AgentProfileId, CancellationToken, ClaudeHarness, DoneStatus, Model,
-    PermissionMode, ReasoningLevel, ToolCall, UserInputAnswer, UserInputQuestion,
+    AgentEvent, AgentProfileId, CancellationToken, DoneStatus, Model, PermissionMode,
+    ReasoningLevel, ToolCall, UserInputAnswer, UserInputQuestion,
 };
 use gpui::{App, AppContext as _, Entity, Task, TestAppContext};
 use language::LanguageRegistry;
+use plugin_agent_claude::ClaudeHarness;
 
 use super::{
     AGENT_UPDATE_INTERVAL, ActiveRun, AgentSession, AgentStore, ChatListPrefs, ChatOutcome, Entry,
@@ -27,7 +28,8 @@ use super::{
 };
 
 pub(super) fn fake_claude() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../agent_harness/tests/fixtures/fake-claude.sh")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../plugin_agent_claude/tests/fixtures/fake-claude.sh")
 }
 
 pub(crate) fn new_store(directory: &Path, cx: &mut TestAppContext) -> Entity<AgentStore> {
@@ -42,7 +44,7 @@ pub(crate) fn new_store(directory: &Path, cx: &mut TestAppContext) -> Entity<Age
     }
     cx.update(|cx| {
         gpui_tokio::init(cx);
-        agent_harness::profiles::init(cx).expect("initialize agent profiles");
+        crate::init_test_agents(cx);
         if !cx.has_global::<settings::SettingsStore>() {
             let settings = settings::SettingsStore::test(cx);
             cx.set_global(settings);
@@ -70,7 +72,7 @@ pub(crate) fn new_store_with_storage(
     }
     cx.update(|cx| {
         gpui_tokio::init(cx);
-        agent_harness::profiles::init(cx).expect("initialize agent profiles");
+        crate::init_test_agents(cx);
         if !cx.has_global::<settings::SettingsStore>() {
             let settings = settings::SettingsStore::test(cx);
             cx.set_global(settings);
@@ -108,7 +110,7 @@ pub(super) fn last_reply(session: &Entity<AgentSession>, cx: &mut TestAppContext
 pub(super) fn use_quick_stopping_claude(store: &Entity<AgentStore>, cx: &mut TestAppContext) {
     store.update(cx, |store, _| {
         store.harnesses.insert(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             Arc::new(
                 ClaudeHarness::new()
                     .with_executable(fake_claude())
@@ -274,7 +276,7 @@ pub(super) async fn forked_from_finished_parent(
     let store = new_store(directory.path(), cx);
     let parent = store.update(cx, |store, cx| {
         store.create_session(
-            AgentProfileId::CLAUDE_CODE,
+            plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
             directory.path().to_path_buf(),
             cx,
         )

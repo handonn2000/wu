@@ -1679,7 +1679,7 @@ mod tests {
         let store = crate::session::tests::new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                agent_harness::AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -1725,7 +1725,7 @@ mod tests {
         let store = crate::session::tests::new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                agent_harness::AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -1756,7 +1756,7 @@ mod tests {
         let store = crate::session::tests::new_store(directory.path(), cx);
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                agent_harness::AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )

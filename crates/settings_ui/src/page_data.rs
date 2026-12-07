@@ -8172,8 +8172,8 @@ fn agent_chat_page() -> SettingsPage {
         ]
     }
 
-    fn new_chats_section() -> [SettingsPageItem; 6] {
-        [
+    fn new_chats_section() -> Vec<SettingsPageItem> {
+        let mut items = vec![
             SettingsPageItem::SectionHeader(n!("New Chats")),
             SettingsPageItem::SettingItem(SettingItem {
                 title: n!("Default Effort"),
@@ -8200,259 +8200,16 @@ fn agent_chat_page() -> SettingsPage {
                 })),
                 files: USER,
             }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: n!("Claude Code Permission"),
-                description: n!(
-                    "The permission mode new Claude Code chats start with. You can still change it in each chat."
-                ),
-                field: Box::new(SettingField {
-                    json_path: Some("agent_chat.default_permission.claude_code"),
-                    pick: |settings_content| {
-                        settings_content
-                            .namespace::<AgentChatSettingsContent>()?
-                            .default_permission
-                            .as_ref()?
-                            .claude_code
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .namespace_mut::<AgentChatSettingsContent>()
-                            .default_permission
-                            .get_or_insert_default()
-                            .claude_code = value;
-                    },
-                }),
-                metadata: Some(Box::new(SettingsFieldMetadata {
-                    should_do_titlecase: Some(false),
-                    ..Default::default()
-                })),
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: n!("Codex Permission"),
-                description: n!(
-                    "The permission mode new Codex chats start with. You can still change it in each chat."
-                ),
-                field: Box::new(SettingField {
-                    json_path: Some("agent_chat.default_permission.codex"),
-                    pick: |settings_content| {
-                        settings_content
-                            .namespace::<AgentChatSettingsContent>()?
-                            .default_permission
-                            .as_ref()?
-                            .codex
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .namespace_mut::<AgentChatSettingsContent>()
-                            .default_permission
-                            .get_or_insert_default()
-                            .codex = value;
-                    },
-                }),
-                metadata: Some(Box::new(SettingsFieldMetadata {
-                    should_do_titlecase: Some(false),
-                    ..Default::default()
-                })),
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: n!("OpenCode Permission"),
-                description: n!(
-                    "The permission mode new OpenCode chats start with. You can still change it in each chat."
-                ),
-                field: Box::new(SettingField {
-                    json_path: Some("agent_chat.default_permission.opencode"),
-                    pick: |settings_content| {
-                        settings_content
-                            .namespace::<AgentChatSettingsContent>()?
-                            .default_permission
-                            .as_ref()?
-                            .opencode
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .namespace_mut::<AgentChatSettingsContent>()
-                            .default_permission
-                            .get_or_insert_default()
-                            .opencode = value;
-                    },
-                }),
-                metadata: Some(Box::new(SettingsFieldMetadata {
-                    should_do_titlecase: Some(false),
-                    ..Default::default()
-                })),
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: n!("Antigravity Permission"),
-                description: n!(
-                    "The permission mode new Antigravity chats start with. You can still change it in each chat."
-                ),
-                field: Box::new(SettingField {
-                    json_path: Some("agent_chat.default_permission.antigravity"),
-                    pick: |settings_content| {
-                        settings_content
-                            .namespace::<AgentChatSettingsContent>()?
-                            .default_permission
-                            .as_ref()?
-                            .antigravity
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .namespace_mut::<AgentChatSettingsContent>()
-                            .default_permission
-                            .get_or_insert_default()
-                            .antigravity = value;
-                    },
-                }),
-                metadata: Some(Box::new(SettingsFieldMetadata {
-                    should_do_titlecase: Some(false),
-                    ..Default::default()
-                })),
-                files: USER,
-            }),
-        ]
+        ];
+        items.extend(crate::agent_settings::permission_items());
+        items
     }
 
-    fn agents_section() -> [SettingsPageItem; 6] {
-        [
-            SettingsPageItem::SectionHeader(n!("Agents")),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: n!("Claude in Chrome"),
-                description: n!(
-                    "Let Claude Code chats use your Chrome browser through the Claude in Chrome extension. Applies from the next message."
-                ),
-                field: Box::new(SettingField {
-                    json_path: Some("agent_chat.claude_in_chrome"),
-                    pick: |settings_content| {
-                        settings_content
-                            .namespace::<AgentChatSettingsContent>()?
-                            .claude_in_chrome
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        settings_content
-                            .namespace_mut::<AgentChatSettingsContent>()
-                            .claude_in_chrome = value;
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: n!("Claude Code"),
-                description: n!(
-                    "Show Claude Code in the new chat menu and in Continue Saved Chat. At least one agent stays shown."
-                ),
-                field: Box::new(SettingField {
-                    json_path: Some("agent_chat.agents.claude_code"),
-                    pick: |settings_content| {
-                        settings_content
-                            .namespace::<AgentChatSettingsContent>()?
-                            .agents
-                            .as_ref()?
-                            .claude_code
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        let agents = settings_content
-                            .namespace_mut::<AgentChatSettingsContent>()
-                            .agents
-                            .get_or_insert_default();
-                        agents.claude_code = value;
-                        keep_one_agent_shown(agents, |agents| &mut agents.claude_code);
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: n!("Codex"),
-                description: n!(
-                    "Show Codex in the new chat menu and in Continue Saved Chat. At least one agent stays shown."
-                ),
-                field: Box::new(SettingField {
-                    json_path: Some("agent_chat.agents.codex"),
-                    pick: |settings_content| {
-                        settings_content
-                            .namespace::<AgentChatSettingsContent>()?
-                            .agents
-                            .as_ref()?
-                            .codex
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        let agents = settings_content
-                            .namespace_mut::<AgentChatSettingsContent>()
-                            .agents
-                            .get_or_insert_default();
-                        agents.codex = value;
-                        keep_one_agent_shown(agents, |agents| &mut agents.codex);
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: n!("OpenCode"),
-                description: n!(
-                    "Show OpenCode in the new chat menu and in Continue Saved Chat. At least one agent stays shown."
-                ),
-                field: Box::new(SettingField {
-                    json_path: Some("agent_chat.agents.opencode"),
-                    pick: |settings_content| {
-                        settings_content
-                            .namespace::<AgentChatSettingsContent>()?
-                            .agents
-                            .as_ref()?
-                            .opencode
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        let agents = settings_content
-                            .namespace_mut::<AgentChatSettingsContent>()
-                            .agents
-                            .get_or_insert_default();
-                        agents.opencode = value;
-                        keep_one_agent_shown(agents, |agents| &mut agents.opencode);
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-            SettingsPageItem::SettingItem(SettingItem {
-                title: n!("Antigravity"),
-                description: n!(
-                    "Show Antigravity in the new chat menu and in Continue Saved Chat. At least one agent stays shown."
-                ),
-                field: Box::new(SettingField {
-                    json_path: Some("agent_chat.agents.antigravity"),
-                    pick: |settings_content| {
-                        settings_content
-                            .namespace::<AgentChatSettingsContent>()?
-                            .agents
-                            .as_ref()?
-                            .antigravity
-                            .as_ref()
-                    },
-                    write: |settings_content, value, _| {
-                        let agents = settings_content
-                            .namespace_mut::<AgentChatSettingsContent>()
-                            .agents
-                            .get_or_insert_default();
-                        agents.antigravity = value;
-                        keep_one_agent_shown(agents, |agents| &mut agents.antigravity);
-                    },
-                }),
-                metadata: None,
-                files: USER,
-            }),
-        ]
+    fn agents_section() -> Vec<SettingsPageItem> {
+        let mut items = vec![SettingsPageItem::SectionHeader(n!("Agents"))];
+        items.extend(crate::agent_settings::option_items());
+        items.extend(crate::agent_settings::shown_items());
+        items
     }
 
     fn context_section() -> [SettingsPageItem; 3] {
@@ -8461,7 +8218,7 @@ fn agent_chat_page() -> SettingsPage {
             SettingsPageItem::SettingItem(SettingItem {
                 title: n!("Auto-Compact"),
                 description: n!(
-                    "Compact the conversation once its context reaches the limit below. Works with Claude Code and Codex."
+                    "Compact the conversation once its context reaches the limit below, for agents that can compact on request."
                 ),
                 field: Box::new(SettingField {
                     json_path: Some("agent_chat.auto_compact"),
@@ -8637,23 +8394,6 @@ fn ask_to_allow_notifications(cx: &App) {
         }
     })
     .detach();
-}
-
-fn keep_one_agent_shown(
-    agents: &mut agent_chat_settings_content::AgentChatAgentsContent,
-    changed: fn(&mut agent_chat_settings_content::AgentChatAgentsContent) -> &mut Option<bool>,
-) {
-    let all_hidden = [
-        agents.claude_code,
-        agents.codex,
-        agents.opencode,
-        agents.antigravity,
-    ]
-    .iter()
-    .all(|shown| *shown == Some(false));
-    if all_hidden {
-        *changed(agents) = None;
-    }
 }
 
 fn network_page() -> SettingsPage {
@@ -10572,29 +10312,4 @@ where
     T::Discriminant: strum::VariantArray,
 {
     <<T as strum::IntoDiscriminant>::Discriminant as strum::VariantArray>::VARIANTS
-}
-
-#[cfg(test)]
-mod tests {
-    use super::keep_one_agent_shown;
-    use agent_chat_settings_content::AgentChatAgentsContent;
-
-    #[test]
-    fn hiding_the_last_shown_agent_keeps_it_shown() {
-        let mut agents = AgentChatAgentsContent {
-            claude_code: Some(false),
-            codex: Some(false),
-            opencode: None,
-            antigravity: Some(false),
-        };
-        keep_one_agent_shown(&mut agents, |agents| &mut agents.opencode);
-        assert_eq!(agents.opencode, None);
-        agents.opencode = Some(false);
-        keep_one_agent_shown(&mut agents, |agents| &mut agents.opencode);
-        assert_eq!(agents.opencode, None);
-        agents.codex = Some(true);
-        agents.opencode = Some(false);
-        keep_one_agent_shown(&mut agents, |agents| &mut agents.opencode);
-        assert_eq!(agents.opencode, Some(false));
-    }
 }

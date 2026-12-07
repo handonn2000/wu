@@ -1066,7 +1066,7 @@ async fn prompt_blocks(text: &str, attachments: &[String]) -> (Value, Vec<String
                 continue;
             }
         };
-        let Some(mime_type) = crate::claude::image_media_type(Path::new(path), &bytes) else {
+        let Some(mime_type) = crate::image_media_type(Path::new(path), &bytes) else {
             problems.push(
                 t!(
                     "{name} wasn't sent: only PNG, JPEG, GIF and WebP images are supported.",
@@ -1591,11 +1591,11 @@ fn permission_question(agent: &AcpAgentConfig, params: &Value) -> UserInputQuest
     };
     UserInputQuestion {
         id: uuid::Uuid::new_v4().to_string(),
-        header: crate::claude::PERMISSION_HEADER.to_owned(),
+        header: crate::PERMISSION_HEADER.to_owned(),
         question: question.to_string(),
         options: vec![
-            crate::claude::PERMISSION_ALLOW.to_owned(),
-            crate::claude::PERMISSION_DENY.to_owned(),
+            crate::PERMISSION_ALLOW.to_owned(),
+            crate::PERMISSION_DENY.to_owned(),
         ],
         prefill: None,
         multiline: false,
@@ -1645,7 +1645,7 @@ fn answer_permission(
             .iter()
             .filter(|answer| answer.question_id == question.id)
             .flat_map(|answer| &answer.labels)
-            .any(|label| label.eq_ignore_ascii_case(crate::claude::PERMISSION_ALLOW));
+            .any(|label| label.eq_ignore_ascii_case(crate::PERMISSION_ALLOW));
         client.respond(&id, if allowed { selected(&allow) } else { refusal });
     });
 }
@@ -1654,8 +1654,40 @@ fn answer_permission(
 mod tests {
     use super::*;
 
+    fn no_config_files(_home: &Path) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    static TEST_AGENT: AcpAgent = AcpAgent {
+        id: AgentProfileId::new_static("test.acp"),
+        name: "Antigravity",
+        program: "fake-acp-agent.sh",
+        args: &["acp"],
+        executable_env: "WU_TEST_ACP_AGENT",
+        install_paths: Vec::new,
+        searched: "nowhere",
+        update_args: &[],
+        modes: &[
+            (PermissionMode::Ask, "default"),
+            (PermissionMode::AcceptEdits, "accept-edits"),
+            (PermissionMode::Auto, "auto"),
+            (PermissionMode::FullAccess, "auto"),
+        ],
+        steers_mid_turn: true,
+        sign_in_hint: "Run `test-agent login` to sign in.",
+        missing_message: "The test agent isn't installed.",
+        command_output: |text| text,
+        reasoning_levels: &[
+            ReasoningLevel::Low,
+            ReasoningLevel::Medium,
+            ReasoningLevel::High,
+        ],
+        config_files: no_config_files,
+        env_prefixes: &[],
+    };
+
     fn test_agent() -> AcpAgentConfig {
-        AcpAgentConfig::from_static(&crate::antigravity::ANTIGRAVITY)
+        AcpAgentConfig::from_static(&TEST_AGENT)
     }
 
     #[test]
@@ -1674,7 +1706,7 @@ mod tests {
         });
         let question = permission_question(&agent, &params);
         assert_eq!(question.options, ["Allow", "Deny"]);
-        assert_eq!(question.header, crate::claude::PERMISSION_HEADER);
+        assert_eq!(question.header, crate::PERMISSION_HEADER);
         assert!(question.question.starts_with("Antigravity "));
         assert!(question.question.contains("`ls -1`"));
         let choices = permission_choices(&params);
@@ -1793,7 +1825,7 @@ mod tests {
             &agent,
             HarnessError::Protocol("session/new: Authentication required (code -32000)".into()),
         );
-        assert!(error.to_string().contains("agy"));
+        assert!(error.to_string().contains("test-agent login"));
         let other = signed_out(&agent, HarnessError::Protocol("session/new: busy".into()));
         assert_eq!(
             other.to_string(),

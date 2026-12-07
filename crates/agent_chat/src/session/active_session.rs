@@ -901,9 +901,9 @@ impl AgentSession {
             return;
         };
         let label = if allow {
-            agent_harness::claude::PERMISSION_ALLOW
+            agent_harness::PERMISSION_ALLOW
         } else {
-            agent_harness::claude::PERMISSION_DENY
+            agent_harness::PERMISSION_DENY
         };
         let answers = pending
             .questions
@@ -1002,7 +1002,7 @@ impl AgentSession {
             resume: self.metadata.native_session_id.clone(),
             fork,
             auto_compact_tokens: self.auto_compact_tokens(cx),
-            chrome: AgentChatSettings::get_global(cx).claude_in_chrome,
+            agent_options: AgentChatSettings::get_global(cx).agent_options(&self.metadata.kind),
             drop_prompt,
             ephemeral: false,
         };

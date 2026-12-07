@@ -1,5 +1,8 @@
 use i18n::{SharedString, t};
 
+/// The label of a tool that controls another agent, filled with the tool's name.
+pub const AGENT_CONTROL_TOOL: &str = i18n::n!("Agent control: {tool}");
+
 pub fn single_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -65,7 +68,7 @@ fn tool_name_label(name: &str) -> String {
         "Close agent" => t!("Close agent"),
         "Resume agent" => t!("Resume agent"),
         _ => {
-            return i18n::translate_filled(name, &[crate::codex::AGENT_CONTROL_TOOL])
+            return i18n::translate_filled(name, &[AGENT_CONTROL_TOOL])
                 .map_or_else(|| name.to_owned(), |label| label.to_string());
         }
     }
@@ -236,7 +239,7 @@ pub fn selected_catalog_model<'a>(
 ) -> Option<&'a crate::Model> {
     match selected {
         Some(id) => models.iter().find(|model| model.id == id).or_else(|| {
-            let (base, size) = crate::claude::catalog::split_context_size(id);
+            let (base, size) = crate::catalog::split_context_size(id);
             size.and_then(|_| models.iter().find(|model| model.id == base))
         }),
         None => default_model(models),

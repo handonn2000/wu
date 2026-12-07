@@ -57,7 +57,7 @@ fn test_run_request(prompt: &str) -> RunRequest {
         attachments: Vec::new(),
         skills: Vec::new(),
         auto_compact_tokens: None,
-        chrome: false,
+        agent_options: Default::default(),
         drop_prompt: None,
         ephemeral: false,
     }
@@ -136,7 +136,7 @@ pub async fn assert_session_storage_contract(backend: &dyn SessionStorageBackend
     let root_beta = PathBuf::from("/workspace/beta");
 
     let mut first = SessionMetadata::new(
-        AgentProfileId::CLAUDE_CODE,
+        AgentProfileId::new_static("test.agent-alpha"),
         root_alpha.clone(),
         RunSettings {
             model: Some("sonnet".into()),
@@ -188,7 +188,7 @@ pub async fn assert_session_storage_contract(backend: &dyn SessionStorageBackend
         .await?;
 
     let mut second = SessionMetadata::new(
-        AgentProfileId::CODEX,
+        AgentProfileId::new_static("test.agent-beta"),
         root_beta.clone(),
         RunSettings {
             model: Some("gpt-5".into()),
@@ -242,7 +242,7 @@ pub async fn assert_session_storage_contract(backend: &dyn SessionStorageBackend
     let codex_only = backend
         .list_sessions(SessionFilter {
             project_roots: None,
-            profile_id: Some(AgentProfileId::CODEX),
+            profile_id: Some(AgentProfileId::new_static("test.agent-beta")),
         })
         .await?;
     ensure!(
@@ -280,7 +280,7 @@ pub async fn assert_session_storage_contract(backend: &dyn SessionStorageBackend
 
     let mut defaults = HashMap::default();
     defaults.insert(
-        AgentProfileId::CLAUDE_CODE,
+        AgentProfileId::new_static("test.agent-alpha"),
         RunSettings {
             model: Some("opus".into()),
             reasoning: Some(ReasoningLevel::High),

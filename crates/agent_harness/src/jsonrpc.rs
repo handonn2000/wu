@@ -10,7 +10,7 @@ use crate::HarnessError;
 use crate::process::{ChildStdin, ChildStdout};
 
 #[derive(Debug)]
-pub(crate) enum Incoming {
+pub enum Incoming {
     Notification {
         method: String,
         params: Value,
@@ -29,7 +29,7 @@ type StdoutObserver = Box<dyn Fn(&str) + Send>;
 type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>>;
 
 #[derive(Clone)]
-pub(crate) struct RpcClient {
+pub struct RpcClient {
     next_id: Arc<AtomicI64>,
     pending: Pending,
     writer: mpsc::UnboundedSender<String>,
@@ -41,7 +41,7 @@ impl RpcClient {
         Self::with_stdout_observer(stdin, stdout, None)
     }
 
-    pub(crate) fn with_stdout_observer(
+    pub fn with_stdout_observer(
         stdin: ChildStdin,
         stdout: ChildStdout,
         observer: Option<StdoutObserver>,

@@ -335,10 +335,7 @@ fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        AgentProfileId,
-        session::tests::{feed_events, feed_user, new_store},
-    };
+    use crate::session::tests::{feed_events, feed_user, new_store};
     use agent_harness::AgentEvent;
     use gpui::{TestAppContext, VisualTestContext, WeakEntity};
     use project::FakeFs;
@@ -356,7 +353,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )
@@ -514,7 +511,7 @@ mod tests {
         let project = project::Project::test(FakeFs::new(cx.executor()), [], cx).await;
         let session = store.update(cx, |store, cx| {
             store.create_session(
-                AgentProfileId::CLAUDE_CODE,
+                plugin_agent_claude::CLAUDE_CODE_PROFILE_ID,
                 directory.path().to_path_buf(),
                 cx,
             )

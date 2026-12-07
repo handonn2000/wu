@@ -89,8 +89,10 @@ pub(crate) fn init_runtime_services(cx: &mut App) {
 pub(crate) fn display_title(title: &str) -> SharedString {
     if title.is_empty() {
         i18n::translate(NEW_CHAT_TITLE)
-    } else if title == agent_harness::opencode::UNTITLED_CHAT {
-        i18n::translate(agent_harness::opencode::UNTITLED_CHAT)
+    } else if let Some(placeholder) =
+        agent_harness::agent_placeholder_titles().find(|placeholder| *placeholder == title)
+    {
+        i18n::translate(placeholder)
     } else {
         SharedString::from(title.to_owned())
     }
@@ -101,7 +103,9 @@ pub(crate) fn translated_notice(text: &SharedString) -> SharedString {
         return translation;
     }
     for template in [FORKED_NOTICE, SIDE_CHAT_NOTICE] {
-        for default_title in [NEW_CHAT_TITLE, agent_harness::opencode::UNTITLED_CHAT] {
+        for default_title in
+            std::iter::once(NEW_CHAT_TITLE).chain(agent_harness::agent_placeholder_titles())
+        {
             let filled = i18n::format(
                 SharedString::new_static(template),
                 &[("title", &default_title)],
