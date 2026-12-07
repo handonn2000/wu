@@ -16,6 +16,7 @@ doctest = false
 agent_harness.workspace = true
 agent_spi.workspace = true
 anyhow.workspace = true
+async-trait.workspace = true
 chrono.workspace = true
 collections.workspace = true
 command_palette_hooks.workspace = true
@@ -37,6 +38,7 @@ log.workspace = true
 markdown.workspace = true
 menu.workspace = true
 mermaid_render.workspace = true
+parking_lot.workspace = true
 paths.workspace = true
 picker.workspace = true
 project.workspace = true
@@ -59,6 +61,7 @@ workspace_spi.workspace = true
 wu_kernel.workspace = true
 
 [dev-dependencies]
+agent_spi = { workspace = true, features = ["test-support"] }
 editor = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 language = { workspace = true, features = ["test-support"] }

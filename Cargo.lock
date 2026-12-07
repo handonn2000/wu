@@ -157,6 +157,7 @@ dependencies = [
  "agent_harness",
  "agent_spi",
  "anyhow",
+ "async-trait",
  "chrono",
  "collections",
  "command_palette_hooks",
@@ -178,6 +179,7 @@ dependencies = [
  "markdown",
  "menu",
  "mermaid_render",
+ "parking_lot",
  "paths",
  "picker",
  "project",
@@ -255,6 +257,7 @@ dependencies = [
  "thiserror 2.0.17",
  "tokio",
  "tokio-util",
+ "uuid",
  "wu_kernel",
 ]
 

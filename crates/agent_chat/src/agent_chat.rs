@@ -19,6 +19,11 @@ pub use chat_view::ChatView;
 pub use commit_message::{
     commit_message_agent_label, commit_message_menu, generate_commit_message,
 };
+pub use session::{
+    JSON_FILE_STORAGE_ID, JSON_STORAGE_PLUGIN_ID, JsonFileSessionStorage,
+    JsonFileSessionStoragePlugin, SQLEZ_STORAGE_ID, SQLEZ_STORAGE_PLUGIN_ID, SqlezSessionStorage,
+    SqlezSessionStoragePlugin,
+};
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -248,6 +253,7 @@ pub fn init(shell_env_loaded: Option<futures::channel::oneshot::Receiver<()>>, c
 }
 
 fn watch_enabled(cx: &mut App) {
+    session::init_runtime_services(cx);
     let registry = wu_kernel::init(cx);
     match registry.register(AgentChatPlugin) {
         Ok(()) | Err(KernelError::DuplicatePlugin { .. }) => {}

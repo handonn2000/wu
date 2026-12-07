@@ -14,6 +14,7 @@ doctest = false
 
 [features]
 default = []
+test-support = []
 
 [dependencies]
 anyhow.workspace = true
@@ -33,6 +34,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tokio-util.workspace = true
+uuid.workspace = true
 wu_kernel.workspace = true
 
 [dev-dependencies]
