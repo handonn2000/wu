@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/activity_indicator",
     "crates/agent_chat",
+    "crates/agent_chat_settings_content",
     "crates/agent_harness",
     "crates/agent_spi",
     "crates/askpass",
@@ -209,6 +210,7 @@ edition = "2024"
 
 activity_indicator = { path = "crates/activity_indicator" }
 agent_chat = { path = "crates/agent_chat" }
+agent_chat_settings_content = { path = "crates/agent_chat_settings_content" }
 agent_harness = { path = "crates/agent_harness" }
 agent_spi = { path = "crates/agent_spi" }
 askpass = { path = "crates/askpass" }

@@ -16,7 +16,7 @@ default = []
 test-support = []
 
 [dependencies]
-agent_chat.workspace = true
+agent_chat_settings_content.workspace = true
 anyhow.workspace = true
 component.workspace = true
 dap.workspace = true
@@ -24,7 +24,7 @@ editor.workspace = true
 fs.workspace = true
 futures.workspace = true
 fuzzy.workspace = true
-git_ui.workspace = true
+git_ui_core.workspace = true
 gpui.workspace = true
 heck.workspace = true
 i18n.workspace = true

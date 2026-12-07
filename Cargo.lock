@@ -154,6 +154,7 @@ dependencies = [
 name = "agent_chat"
 version = "0.1.0"
 dependencies = [
+ "agent_chat_settings_content",
  "agent_harness",
  "agent_spi",
  "anyhow",
@@ -188,7 +189,6 @@ dependencies = [
  "serde",
  "serde_json",
  "settings",
- "strum",
  "tempfile",
  "theme",
  "theme_settings",
@@ -201,6 +201,16 @@ dependencies = [
  "workspace",
  "workspace_spi",
  "wu_kernel",
+]
+
+[[package]]
+name = "agent_chat_settings_content"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "settings",
+ "strum",
 ]
 
 [[package]]
@@ -4476,9 +4486,11 @@ dependencies = [
  "rand 0.9.4",
  "remote",
  "remote_connection",
+ "schemars",
  "serde",
  "serde_json",
  "settings",
+ "strum",
  "task",
  "terminal",
  "theme",
@@ -9115,8 +9127,10 @@ dependencies = [
  "i18n",
  "log",
  "rhai",
+ "schemars",
  "serde",
  "serde_json",
+ "settings",
  "smol",
  "tempfile",
  "tokio",
@@ -11246,7 +11260,7 @@ dependencies = [
 name = "settings_ui"
 version = "0.1.0"
 dependencies = [
- "agent_chat",
+ "agent_chat_settings_content",
  "anyhow",
  "component",
  "dap",
@@ -11254,7 +11268,7 @@ dependencies = [
  "fs",
  "futures",
  "fuzzy",
- "git_ui",
+ "git_ui_core",
  "gpui",
  "heck 0.5.0",
  "i18n",

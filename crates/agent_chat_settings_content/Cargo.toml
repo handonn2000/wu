@@ -1,0 +1,21 @@
+[package]
+name = "agent_chat_settings_content"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/agent_chat_settings_content.rs"
+
+[features]
+default = []
+
+[dependencies]
+schemars.workspace = true
+serde.workspace = true
+settings.workspace = true
+strum.workspace = true

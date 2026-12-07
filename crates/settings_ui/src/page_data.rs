@@ -1,6 +1,6 @@
-use agent_chat::agent_chat_settings::AgentChatSettingsContent;
+use agent_chat_settings_content::AgentChatSettingsContent;
 use dap::debugger_settings::DebuggerSettingsContent;
-use git_ui::git_panel_settings::GitPanelSettingsContent;
+use git_ui_core::git_panel_settings_content::GitPanelSettingsContent;
 use gpui::{Action as _, App};
 use i18n::n;
 use open_path_prompt::file_finder_settings::FileFinderSettingsContent;
@@ -8640,8 +8640,8 @@ fn ask_to_allow_notifications(cx: &App) {
 }
 
 fn keep_one_agent_shown(
-    agents: &mut agent_chat::agent_chat_settings::AgentChatAgentsContent,
-    changed: fn(&mut agent_chat::agent_chat_settings::AgentChatAgentsContent) -> &mut Option<bool>,
+    agents: &mut agent_chat_settings_content::AgentChatAgentsContent,
+    changed: fn(&mut agent_chat_settings_content::AgentChatAgentsContent) -> &mut Option<bool>,
 ) {
     let all_hidden = [
         agents.claude_code,
@@ -10577,7 +10577,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::keep_one_agent_shown;
-    use agent_chat::agent_chat_settings::AgentChatAgentsContent;
+    use agent_chat_settings_content::AgentChatAgentsContent;
 
     #[test]
     fn hiding_the_last_shown_agent_keeps_it_shown() {
