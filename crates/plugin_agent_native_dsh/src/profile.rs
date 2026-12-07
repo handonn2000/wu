@@ -12,24 +12,28 @@ use futures::stream::BoxStream;
 use gpui::{App, SharedString};
 use wu_kernel::{Plugin, PluginContext, PluginId, PluginManifest};
 
-use crate::NativeReactLoop;
+use crate::NativeAgentLoop;
+
+type SessionLoopFactory = Arc<dyn Fn() -> Arc<dyn AgentLoop> + Send + Sync>;
 
 pub struct NativeAgentPlugin {
     descriptor: HarnessDescriptor,
 }
 
 impl NativeAgentPlugin {
-    pub fn new(
+    pub fn new<Loop: NativeAgentLoop>(
         profile_id: AgentProfileId,
         display_name: SharedString,
         provider: Arc<dyn ModelProvider>,
-        agent_loop: Arc<NativeReactLoop>,
+        agent_loop: Arc<Loop>,
     ) -> Self {
+        let new_session: SessionLoopFactory =
+            Arc::new(move || Arc::new(agent_loop.new_session()) as Arc<dyn AgentLoop>);
         let harness = Arc::new(NativeHarness {
             profile_id: profile_id.clone(),
             display_name: display_name.clone(),
             provider,
-            agent_loop: agent_loop.clone(),
+            new_session: new_session.clone(),
         });
         let descriptor = HarnessDescriptor::new(profile_id, display_name, move || harness.clone())
             .with_permission_choices(
@@ -43,7 +47,7 @@ impl NativeAgentPlugin {
                 .map(PermissionChoice::standard)
                 .collect(),
             )
-            .with_loop_factory(move |_| Arc::new(agent_loop.new_session()));
+            .with_loop_factory(move |_| new_session());
         Self { descriptor }
     }
 }
@@ -68,7 +72,7 @@ struct NativeHarness {
     profile_id: AgentProfileId,
     display_name: SharedString,
     provider: Arc<dyn ModelProvider>,
-    agent_loop: Arc<NativeReactLoop>,
+    new_session: SessionLoopFactory,
 }
 
 #[async_trait]
@@ -123,8 +127,7 @@ impl Harness for NativeHarness {
         request: RunRequest,
         controls: RunControls,
     ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
-        self.agent_loop
-            .new_session()
+        (self.new_session)()
             .execute_run(
                 self.profile_id.clone(),
                 request,

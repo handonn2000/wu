@@ -104,13 +104,12 @@ fn init_native_agent(cx: &mut App) -> anyhow::Result<()> {
         api_key,
         model,
     )?);
-    let native_loop = std::sync::Arc::new(plugin_agent_native_dsh::NativeReactLoop::new(
-        provider.clone(),
-        [
-            std::sync::Arc::new(plugin_agent_native_dsh::ReadSandboxFile)
-                as std::sync::Arc<dyn agent_spi::AgentTool>,
-        ],
-    )?);
+    let tools = [
+        std::sync::Arc::new(plugin_agent_native_dsh::ReadSandboxFile)
+            as std::sync::Arc<dyn agent_spi::AgentTool>,
+    ];
+    let programmatic = std::env::var("WU_NATIVE_DEEPSEEK_LOOP")
+        .is_ok_and(|selected| selected == plugin_agent_native_dsh::PROGRAMMATIC_TOOL_LOOP_ID);
     let ide_plugin = &plugin_ide_agent_tools::IDE_AGENT_TOOLS_PLUGIN_ID;
     if !kernel.is_active(ide_plugin) {
         match kernel.register(plugin_ide_agent_tools::IdeAgentToolsPlugin) {
@@ -119,12 +118,27 @@ fn init_native_agent(cx: &mut App) -> anyhow::Result<()> {
         }
         kernel.activate_plugin(ide_plugin, cx)?;
     }
-    kernel.register(plugin_agent_native_dsh::NativeAgentPlugin::new(
-        agent_spi::AgentProfileId::new_static("dsh-native"),
-        SharedString::new_static("DeepSeek"),
-        provider,
-        native_loop,
-    ))?;
+    let profile_id = agent_spi::AgentProfileId::new_static("dsh-native");
+    let display_name = SharedString::new_static("DeepSeek");
+    let plugin = if programmatic {
+        let native_loop =
+            plugin_agent_native_dsh::ProgrammaticToolLoop::new(provider.clone(), tools)?;
+        plugin_agent_native_dsh::NativeAgentPlugin::new(
+            profile_id,
+            display_name,
+            provider,
+            std::sync::Arc::new(native_loop),
+        )
+    } else {
+        let native_loop = plugin_agent_native_dsh::NativeReactLoop::new(provider.clone(), tools)?;
+        plugin_agent_native_dsh::NativeAgentPlugin::new(
+            profile_id,
+            display_name,
+            provider,
+            std::sync::Arc::new(native_loop),
+        )
+    };
+    kernel.register(plugin)?;
     kernel.activate_plugin(&plugin_id, cx)?;
     Ok(())
 }

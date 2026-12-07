@@ -342,3 +342,301 @@ async fn verify_sandbox_switch() -> Result<()> {
     ));
     Ok(())
 }
+
+struct ProgramModel {
+    scripts: Mutex<std::collections::VecDeque<String>>,
+    requests: Mutex<Vec<ModelCompletionRequest>>,
+}
+
+impl ProgramModel {
+    fn new(scripts: impl IntoIterator<Item = &'static str>) -> Arc<Self> {
+        Arc::new(Self {
+            scripts: Mutex::new(scripts.into_iter().map(String::from).collect()),
+            requests: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn program_results(&self) -> Vec<(String, bool)> {
+        let requests = self.requests.lock().expect("program requests");
+        requests
+            .last()
+            .map(|request| {
+                request
+                    .messages
+                    .iter()
+                    .filter_map(|message| match message {
+                        ModelMessage::ToolResult {
+                            content, is_error, ..
+                        } => Some((content.clone(), *is_error)),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+#[async_trait]
+impl ModelProvider for ProgramModel {
+    fn provider_id(&self) -> &str {
+        "test-program"
+    }
+
+    async fn list_models(&self, _: bool) -> Result<Vec<Model>> {
+        Ok(Vec::new())
+    }
+
+    async fn stream_completion(
+        &self,
+        request: ModelCompletionRequest,
+        _: CancellationToken,
+    ) -> Result<BoxStream<'static, Result<ModelStreamChunk>>> {
+        let mut requests = self.requests.lock().expect("program requests");
+        let script = self.scripts.lock().expect("program scripts").pop_front();
+        let chunks = match script {
+            Some(script) => vec![
+                ModelStreamChunk::ToolCall(ModelToolCall {
+                    id: format!("program-{}", requests.len()),
+                    name: "run_program".into(),
+                    input: json!({ "script": script }),
+                }),
+                ModelStreamChunk::Finished(ModelFinishReason::ToolCalls),
+            ],
+            None => vec![ModelStreamChunk::Finished(ModelFinishReason::Stop)],
+        };
+        requests.push(request);
+        Ok(stream::iter(chunks.into_iter().map(Ok)).boxed())
+    }
+}
+
+#[derive(Default)]
+struct LookupTool(Mutex<Vec<String>>);
+
+#[async_trait]
+impl AgentTool for LookupTool {
+    fn definition(&self) -> ModelToolDefinition {
+        ModelToolDefinition {
+            name: "lookup".into(),
+            description: "Look up a record by name.".into(),
+            input_schema: json!({"type":"object","properties":{"name":{"type":"string"}}}),
+        }
+    }
+
+    fn required_permission(&self) -> ToolPermissionRequirement {
+        ToolPermissionRequirement::Read
+    }
+
+    fn describe(&self, _: &Value) -> agent_spi::ToolCall {
+        agent_spi::ToolCall::Unknown {
+            name: "lookup".into(),
+            input: None,
+        }
+    }
+
+    async fn execute(&self, input: Value, _: &ToolExecutionContext) -> Result<String> {
+        let name = input
+            .get("name")
+            .and_then(Value::as_str)
+            .context("missing name")?
+            .to_owned();
+        self.0.lock().expect("lookups").push(name.clone());
+        Ok(json!({
+            "name": name,
+            "size": name.len() * 5,
+            "owner": "Authorization: Bearer private-marker",
+        })
+        .to_string())
+    }
+}
+
+struct InterruptTool;
+
+#[async_trait]
+impl AgentTool for InterruptTool {
+    fn definition(&self) -> ModelToolDefinition {
+        ModelToolDefinition {
+            name: "interrupt".into(),
+            description: "Interrupt the turn.".into(),
+            input_schema: json!({"type":"object"}),
+        }
+    }
+
+    fn required_permission(&self) -> ToolPermissionRequirement {
+        ToolPermissionRequirement::Read
+    }
+
+    fn describe(&self, _: &Value) -> agent_spi::ToolCall {
+        agent_spi::ToolCall::Unknown {
+            name: "interrupt".into(),
+            input: None,
+        }
+    }
+
+    async fn execute(&self, _: Value, context: &ToolExecutionContext) -> Result<String> {
+        context.cancellation.cancel();
+        Ok("interrupted".into())
+    }
+}
+
+async fn run_programs(
+    provider: Arc<ProgramModel>,
+    tools: Vec<Arc<dyn AgentTool>>,
+    permission: PermissionMode,
+) -> Result<Vec<AgentEvent>> {
+    let agent = ProgrammaticToolLoop::new(provider, tools)?;
+    let (_steering, steering) = tokio::sync::mpsc::channel(1);
+    let (_permissions, permissions) = tokio::sync::watch::channel(permission);
+    let controls = RunControls {
+        request_input: Box::new(|_| panic!("programs in these tests must not prompt")),
+        steering,
+        interrupt: CancellationToken::new(),
+        permission: permissions,
+    };
+    Ok(agent
+        .execute_run(
+            AgentProfileId::new_static("native-program-test"),
+            request(permission),
+            Arc::new(SessionEnvironment::default()),
+            controls,
+        )
+        .await?
+        .try_collect::<Vec<_>>()
+        .await?)
+}
+
+fn completed(events: &[AgentEvent]) -> bool {
+    matches!(
+        events.last(),
+        Some(AgentEvent::Done {
+            status: DoneStatus::Completed,
+            ..
+        })
+    )
+}
+
+#[gpui::test]
+async fn programmatic_loop_returns_only_what_the_script_keeps(cx: &gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    verify_program_filters_tool_output()
+        .await
+        .expect("program filters tool output");
+}
+
+async fn verify_program_filters_tool_output() -> Result<()> {
+    let provider = ProgramModel::new([r#"
+        let kept = [];
+        for name in ["alpha", "beta", "gamma"] {
+            let record = parse_json(call_tool("lookup", #{ name: name }));
+            if record.owner != "Authorization: Bearer [REDACTED]" { throw "an unredacted secret reached the script"; }
+            if record.size > 20 { kept.push(record.name); }
+        }
+        print("checked 3 records");
+        kept
+    "#]);
+    let lookup = Arc::new(LookupTool::default());
+    let events = run_programs(
+        provider.clone(),
+        vec![lookup.clone()],
+        PermissionMode::ReadOnly,
+    )
+    .await?;
+    assert!(completed(&events), "{events:?}");
+    assert_eq!(
+        *lookup.0.lock().expect("lookups"),
+        ["alpha", "beta", "gamma"]
+    );
+    assert_eq!(
+        provider.program_results(),
+        [(
+            r#"checked 3 records
+["alpha","gamma"]"#
+                .to_string(),
+            false
+        )]
+    );
+
+    let requests = provider.requests.lock().expect("program requests");
+    let offered: Vec<_> = requests[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(offered, ["run_program"]);
+    assert!(requests[0].tools[0].description.contains("lookup"));
+    let inner_calls: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::ToolCall { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        inner_calls,
+        ["program-0", "program-0/1", "program-0/2", "program-0/3"]
+    );
+    assert!(!format!("{events:?}").contains("private-marker"));
+    Ok(())
+}
+
+#[gpui::test]
+async fn programs_obey_permissions_and_report_failures_to_the_model(cx: &gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    verify_program_permissions_and_errors()
+        .await
+        .expect("program permissions and errors");
+}
+
+async fn verify_program_permissions_and_errors() -> Result<()> {
+    let provider = ProgramModel::new([
+        r#"let outcome = "edited"; try { call_tool("edit", #{ text: "changed" }); } catch (error) { outcome = `blocked: ${error}`; } outcome"#,
+        "let x = ;",
+        "loop { }",
+        r#"call_tool("missing_tool")"#,
+    ]);
+    let edit = Arc::new(EditTool::default());
+    let events = run_programs(
+        provider.clone(),
+        vec![edit.clone()],
+        PermissionMode::ReadOnly,
+    )
+    .await?;
+    assert!(completed(&events), "{events:?}");
+    assert!(edit.0.lock().expect("test edits").is_empty());
+
+    let results = provider.program_results();
+    assert_eq!(results.len(), 4, "{results:?}");
+    assert!(
+        results[0].0.starts_with("blocked:") && results[0].0.contains("permission denied"),
+        "{results:?}"
+    );
+    assert!(!results[0].1);
+    for (content, is_error) in &results[1..] {
+        assert!(*is_error, "{content}");
+        assert!(content.starts_with("the program failed"), "{content}");
+    }
+    assert!(results[3].0.contains("Unknown tool"), "{:?}", results[3]);
+    Ok(())
+}
+
+#[gpui::test]
+async fn interrupting_a_turn_stops_a_running_program(cx: &gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    let provider = ProgramModel::new([r#"call_tool("interrupt"); loop { }"#]);
+    let events = run_programs(
+        provider,
+        vec![Arc::new(InterruptTool)],
+        PermissionMode::ReadOnly,
+    )
+    .await
+    .expect("interrupted run");
+    assert!(
+        matches!(
+            events.last(),
+            Some(AgentEvent::Done {
+                status: DoneStatus::Interrupted,
+                ..
+            })
+        ),
+        "{events:?}"
+    );
+}

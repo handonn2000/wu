@@ -60,7 +60,9 @@ See [docs](https://wu.dstrml.org).
 
 Set `WU_NATIVE_DEEPSEEK_API_KEY` in the environment of the Wu process, then
 choose **DeepSeek** in a new agent chat. Set `WU_NATIVE_DEEPSEEK_MODEL` to
-override the default `deepseek-flash` model.
+override the default `deepseek-flash` model. Set `WU_NATIVE_DEEPSEEK_LOOP` to
+`native-programmatic` to have the model write Rhai scripts that call tools and
+return only the results it needs, instead of calling one tool per step.
 
 The agent can read unsaved editor text and diagnostics. Approved edits stay in
 the buffer until you save, and one Undo reverses each tool edit. Prompts and

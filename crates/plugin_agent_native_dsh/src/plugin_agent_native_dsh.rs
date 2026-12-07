@@ -13,6 +13,7 @@ use util::redact::{redact_command, redact_secrets};
 
 mod deepseek;
 mod profile;
+mod programmatic;
 mod sandbox;
 use async_trait::async_trait;
 pub use deepseek::DeepSeekProvider;
@@ -22,6 +23,7 @@ use futures::{
     stream::{self, BoxStream},
 };
 pub use profile::NativeAgentPlugin;
+pub use programmatic::{PROGRAMMATIC_TOOL_LOOP_ID, ProgrammaticToolLoop};
 pub use sandbox::{
     DevContainerSandbox, LocalHostSandbox, ReadSandboxFile, RemoteSshSandbox, WorktreeJailedSandbox,
 };
@@ -31,7 +33,24 @@ pub const NATIVE_REACT_LOOP_ID: &str = "native-react";
 const MAX_STEPS: usize = 16;
 const MAX_TOOLS_PER_STEP: usize = 32;
 
-pub struct NativeReactLoop {
+pub fn is_native_loop(loop_id: &str) -> bool {
+    loop_id == NATIVE_REACT_LOOP_ID || loop_id == PROGRAMMATIC_TOOL_LOOP_ID
+}
+
+/// A native loop that can start a fresh conversation sharing its model, tools, and sandbox.
+pub trait NativeAgentLoop: AgentLoop + Sized {
+    fn new_session(&self) -> Self;
+}
+
+pub struct NativeReactLoop(NativeLoopCore);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoopMode {
+    React,
+    Programmatic,
+}
+
+struct NativeLoopCore {
     provider: Arc<dyn ModelProvider>,
     tools: Arc<BTreeMap<String, RegisteredTool>>,
     sandbox_selection: Option<Arc<SandboxSelection>>,
@@ -46,6 +65,52 @@ struct RegisteredTool {
 
 impl NativeReactLoop {
     pub fn new(
+        provider: Arc<dyn ModelProvider>,
+        tools: impl IntoIterator<Item = Arc<dyn AgentTool>>,
+    ) -> Result<Self> {
+        NativeLoopCore::new(provider, tools).map(Self)
+    }
+
+    pub fn new_session(&self) -> Self {
+        Self(self.0.new_session())
+    }
+
+    pub fn with_sandbox(self, selection: Arc<SandboxSelection>) -> Self {
+        Self(self.0.with_sandbox(selection))
+    }
+}
+
+impl NativeAgentLoop for NativeReactLoop {
+    fn new_session(&self) -> Self {
+        NativeReactLoop::new_session(self)
+    }
+}
+
+#[async_trait]
+impl AgentLoop for NativeReactLoop {
+    fn loop_id(&self) -> &str {
+        NATIVE_REACT_LOOP_ID
+    }
+
+    fn capabilities(&self) -> LoopCapabilities {
+        NativeLoopCore::capabilities()
+    }
+
+    async fn execute_run(
+        &self,
+        profile_id: AgentProfileId,
+        request: RunRequest,
+        environment: Arc<SessionEnvironment>,
+        controls: RunControls,
+    ) -> Result<BoxStream<'static, Result<AgentEvent, HarnessError>>, HarnessError> {
+        self.0
+            .execute_run(LoopMode::React, profile_id, request, environment, controls)
+            .await
+    }
+}
+
+impl NativeLoopCore {
+    fn new(
         provider: Arc<dyn ModelProvider>,
         tools: impl IntoIterator<Item = Arc<dyn AgentTool>>,
     ) -> Result<Self> {
@@ -73,7 +138,7 @@ impl NativeReactLoop {
         })
     }
 
-    pub fn new_session(&self) -> Self {
+    fn new_session(&self) -> Self {
         Self {
             provider: self.provider.clone(),
             tools: self.tools.clone(),
@@ -82,19 +147,12 @@ impl NativeReactLoop {
         }
     }
 
-    pub fn with_sandbox(mut self, selection: Arc<SandboxSelection>) -> Self {
+    fn with_sandbox(mut self, selection: Arc<SandboxSelection>) -> Self {
         self.sandbox_selection = Some(selection);
         self
     }
-}
 
-#[async_trait]
-impl AgentLoop for NativeReactLoop {
-    fn loop_id(&self) -> &str {
-        NATIVE_REACT_LOOP_ID
-    }
-
-    fn capabilities(&self) -> LoopCapabilities {
+    fn capabilities() -> LoopCapabilities {
         LoopCapabilities {
             supports_steering: false,
             steering_mode: SteeringMode::TurnBoundary,
@@ -104,6 +162,7 @@ impl AgentLoop for NativeReactLoop {
 
     async fn execute_run(
         &self,
+        mode: LoopMode,
         profile_id: AgentProfileId,
         request: RunRequest,
         environment: Arc<SessionEnvironment>,
@@ -128,6 +187,7 @@ impl AgentLoop for NativeReactLoop {
         }
         let (output, events) = mpsc::channel(8);
         let mut runner = TurnRunner {
+            mode,
             profile_id,
             provider: self.provider.clone(),
             tools,
@@ -184,6 +244,7 @@ impl AgentLoop for NativeReactLoop {
 }
 
 struct TurnRunner {
+    mode: LoopMode,
     profile_id: AgentProfileId,
     provider: Arc<dyn ModelProvider>,
     tools: Arc<BTreeMap<String, RegisteredTool>>,
@@ -257,11 +318,16 @@ impl TurnRunner {
                     model_options: request.model_options.clone(),
                 },
                 messages: messages.clone(),
-                tools: self
-                    .tools
-                    .values()
-                    .map(|tool| tool.definition.clone())
-                    .collect(),
+                tools: match self.mode {
+                    LoopMode::React => self
+                        .tools
+                        .values()
+                        .map(|tool| tool.definition.clone())
+                        .collect(),
+                    LoopMode::Programmatic => {
+                        vec![programmatic::program_tool_definition(&self.tools)]
+                    }
+                },
             };
             let mut stream = self
                 .provider
@@ -315,7 +381,10 @@ impl TurnRunner {
                 tool_calls: calls.clone(),
             });
             for call in calls {
-                let (content, is_error) = self.execute_tool(&context, &call).await?;
+                let (content, is_error) = match self.mode {
+                    LoopMode::React => self.execute_tool(&context, &call).await?,
+                    LoopMode::Programmatic => self.execute_program(&context, &call).await?,
+                };
                 messages.push(ModelMessage::ToolResult {
                     call_id: call.id,
                     content,

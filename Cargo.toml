@@ -608,6 +608,7 @@ resvg = { version = "0.46.0", default-features = false, features = [
     "memmap-fonts",
     "raster-images",
 ] }
+rhai = { version = "1.27", default-features = false, features = ["std", "sync", "serde"] }
 rsa = "0.9.6"
 rust-embed = { version = "8.11", features = ["include-exclude"] }
 rustc-hash = "2.1.0"

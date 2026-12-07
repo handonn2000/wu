@@ -917,7 +917,7 @@ impl AgentSession {
     }
 
     pub(crate) fn bind_native_project(&mut self, project: &gpui::Entity<project::Project>) {
-        if self.agent_loop.loop_id() == plugin_agent_native_dsh::NATIVE_REACT_LOOP_ID {
+        if plugin_agent_native_dsh::is_native_loop(self.agent_loop.loop_id()) {
             self.native_project = Some(project.downgrade());
             if self.native_sandbox.is_none() {
                 self.set_native_sandbox(Arc::new(
