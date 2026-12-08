@@ -18191,7 +18191,7 @@ async fn test_project_extensions_are_released_with_the_project(cx: &mut gpui::Te
     let extension_handles = project.update(cx, |project, cx| {
         assert!(project.extensions().get::<ExampleStore>().is_some());
         assert!(project.toolchain_store().is_some());
-        assert!(project.try_dap_store().is_some());
+        assert!(project.dap_store().is_some());
         assert!(
             project
                 .extensions_mut()
@@ -18226,7 +18226,7 @@ async fn local_project_skips_debugger_when_disabled(cx: &mut gpui::TestAppContex
     });
     let project = Project::test(FakeFs::new(cx.executor()), [], cx).await;
     project.read_with(cx, |project, cx| {
-        assert!(project.try_dap_store().is_none());
+        assert!(project.dap_store().is_none());
         assert!(project.active_debug_session(cx).is_none());
         assert!(project.toolchain_store().is_some());
     });

@@ -1658,13 +1658,9 @@ impl Project {
         worktree
     }
 
+    /// The debugger's store, which only projects created while the debugger is enabled carry.
     #[inline]
-    pub fn dap_store(&self) -> Entity<DapStore> {
-        self.extensions.required::<DapStore>()
-    }
-
-    #[inline]
-    pub fn try_dap_store(&self) -> Option<Entity<DapStore>> {
+    pub fn dap_store(&self) -> Option<Entity<DapStore>> {
         self.extensions.get::<DapStore>()
     }
 
@@ -1681,7 +1677,7 @@ impl Project {
     pub fn active_debug_session(&self, cx: &App) -> Option<(Entity<Session>, ActiveStackFrame)> {
         let active_position = self.breakpoint_store().read(cx).active_position()?;
         let session = self
-            .try_dap_store()?
+            .dap_store()?
             .read(cx)
             .session_by_id(active_position.session_id)?;
         Some((session, active_position.clone()))
@@ -3780,7 +3776,7 @@ impl Project {
         range: Range<text::Anchor>,
         cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<Vec<InlayHint>>> {
-        let Some(dap_store) = self.try_dap_store() else {
+        let Some(dap_store) = self.dap_store() else {
             return Task::ready(Ok(Vec::new()));
         };
         let snapshot = buffer_handle.read(cx).snapshot();

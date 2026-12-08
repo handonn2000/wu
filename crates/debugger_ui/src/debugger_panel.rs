@@ -182,7 +182,10 @@ impl DebugPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dap_store = self.project.read(cx).dap_store();
+        let Some(dap_store) = self.project.read(cx).dap_store() else {
+            log::error!("Cannot start a debug session: this project has no debugger");
+            return;
+        };
         let Some(adapter) = DapRegistry::global(cx).adapter(&scenario.adapter) else {
             return;
         };
@@ -380,7 +383,10 @@ impl DebugPanel {
             return;
         };
 
-        let dap_store_handle = self.project.read(cx).dap_store();
+        let Some(dap_store_handle) = self.project.read(cx).dap_store() else {
+            log::error!("Cannot restart a debug session: this project has no debugger");
+            return;
+        };
         let label = curr_session.read(cx).label();
         let quirks = curr_session.read(cx).quirks();
         let adapter = curr_session.read(cx).adapter();
@@ -444,7 +450,10 @@ impl DebugPanel {
             return;
         };
 
-        let dap_store_handle = self.project.read(cx).dap_store();
+        let Some(dap_store_handle) = self.project.read(cx).dap_store() else {
+            log::error!("Cannot start a child debug session: this project has no debugger");
+            return;
+        };
         let label = self.label_for_child_session(&parent_session, request, cx);
         let adapter = parent_session.read(cx).adapter();
         let quirks = parent_session.read(cx).quirks();
@@ -502,7 +511,7 @@ impl DebugPanel {
         let should_prompt = self
             .project
             .update(cx, |this, cx| {
-                let session = this.dap_store().read(cx).session_by_id(session_id);
+                let session = this.dap_store()?.read(cx).session_by_id(session_id);
                 session.map(|session| !session.read(cx).is_terminated())
             })
             .unwrap_or_default();

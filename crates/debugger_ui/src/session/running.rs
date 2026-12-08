@@ -1052,7 +1052,10 @@ impl RunningState {
             return Task::ready(Err(anyhow!("no workspace")));
         };
         let project = workspace.read(cx).project().clone();
-        let dap_store = project.read(cx).dap_store().downgrade();
+        let Some(dap_store) = project.read(cx).dap_store() else {
+            return Task::ready(Err(anyhow!("this project has no debugger")));
+        };
+        let dap_store = dap_store.downgrade();
         let dap_registry = cx.global::<DapRegistry>().clone();
         let task_store = project.read(cx).task_store().downgrade();
         let weak_project = project.downgrade();

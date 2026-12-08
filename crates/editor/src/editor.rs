@@ -2251,7 +2251,7 @@ impl Editor {
 
         let breakpoint_store = match (&mode, project.as_ref()) {
             (EditorMode::Full { .. }, Some(project))
-                if project.read(cx).try_dap_store().is_some() =>
+                if project.read(cx).dap_store().is_some() =>
             {
                 Some(project.read(cx).breakpoint_store())
             }
@@ -2567,7 +2567,7 @@ impl Editor {
         if let Some(dap_store) = editor
             .project
             .as_ref()
-            .and_then(|project| project.read(cx).try_dap_store())
+            .and_then(|project| project.read(cx).dap_store())
         {
             let weak_editor = cx.weak_entity();
 
