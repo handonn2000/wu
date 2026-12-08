@@ -113,8 +113,7 @@ impl HeadlessProject {
         init_worktree_trust: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let debugger_enabled =
-            wu_kernel::runtime_profile(cx).includes(wu_kernel::FeatureGroup::Debugger);
+        let debugger_enabled = wu_kernel::includes_feature(crate::DEBUGGER_FEATURE, cx);
         if debugger_enabled {
             debug_adapter_extension::init(proxy.clone(), cx);
         }

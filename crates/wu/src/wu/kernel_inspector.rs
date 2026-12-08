@@ -1,7 +1,7 @@
 use editor::Editor;
 use gpui::{App, AppContext as _, actions};
 use workspace::Workspace;
-use wu_kernel::{PluginRegistry, PluginSummary, RuntimeProfile};
+use wu_kernel::{PluginRegistry, PluginSummary};
 
 actions!(
     kernel_inspector,
@@ -15,10 +15,8 @@ actions!(
 pub fn init(cx: &mut App) {
     cx.observe_new(|workspace: &mut Workspace, _, _| {
         workspace.register_action(|workspace, _: &ShowPlugins, window, cx| {
-            let report = plugin_report(
-                wu_kernel::runtime_profile(cx),
-                &PluginRegistry::global(cx).plugin_summaries(),
-            );
+            let profile_id = wu_kernel::runtime_profile(cx).map_or("none", |profile| profile.id);
+            let report = plugin_report(profile_id, &PluginRegistry::global(cx).plugin_summaries());
             let project = workspace.project().clone();
             let buffer = project.update(cx, |project, cx| {
                 project.create_local_buffer(&report, None, true, cx)
@@ -30,10 +28,10 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-pub(crate) fn plugin_report(profile: RuntimeProfile, plugins: &[PluginSummary]) -> String {
+pub(crate) fn plugin_report(profile_id: &str, plugins: &[PluginSummary]) -> String {
     let active = plugins.iter().filter(|plugin| plugin.active).count();
     let mut report = format!(
-        "# Plugin kernel\n\nProfile: {profile}\nPlugins: {active} active of {}\n\n| Plugin | Active | Cleanup steps | Requires | Provides |\n| --- | --- | --- | --- | --- |\n",
+        "# Plugin kernel\n\nProfile: {profile_id}\nPlugins: {active} active of {}\n\n| Plugin | Active | Cleanup steps | Requires | Provides |\n| --- | --- | --- | --- | --- |\n",
         plugins.len()
     );
     for plugin in plugins {
@@ -75,7 +73,7 @@ mod tests {
                 provides: vec!["Terminal"],
             },
         ];
-        let report = plugin_report(RuntimeProfile::Creator, &plugins);
+        let report = plugin_report("creator", &plugins);
         assert!(report.contains("Profile: creator\nPlugins: 1 active of 2"));
         assert!(report.contains("| Codex (`wu.agent.codex`) | yes | 2 | AgentRegistry |  |"));
         assert!(

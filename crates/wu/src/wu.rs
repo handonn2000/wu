@@ -8,6 +8,7 @@ mod open_listener;
 mod open_url_modal;
 mod quick_action_bar;
 pub mod remote_debug;
+pub mod runtime_profiles;
 #[cfg(test)]
 mod settings_snapshot_tests;
 #[cfg(all(target_os = "macos", feature = "visual-tests"))]
@@ -5728,7 +5729,8 @@ mod tests {
             "workspace::Restart",
         ];
         // The test platform can't reveal files, and the test themes lack the onboarding page's.
-        const UNSUPPORTED_IN_TESTS: &[&str] = &["editor::RevealInFileManager", "wu::OpenOnboarding"];
+        const UNSUPPORTED_IN_TESTS: &[&str] =
+            &["editor::RevealInFileManager", "wu::OpenOnboarding"];
         // New chats start the CLI agents installed on the machine, which run outside the test
         // scheduler.
         const STARTS_EXTERNAL_AGENTS: &str = "agent_chat::New";
@@ -5782,7 +5784,10 @@ mod tests {
             cx.run_until_parked();
             dispatched += 1;
         }
-        assert!(dispatched > 100, "only {dispatched} actions were dispatched");
+        assert!(
+            dispatched > 100,
+            "only {dispatched} actions were dispatched"
+        );
     }
 
     pub(crate) fn init_test(cx: &mut TestAppContext) -> Arc<AppState> {

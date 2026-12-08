@@ -37,3 +37,6 @@ security-framework = "3.5"
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
+
+[package.metadata.wu]
+ring = "plugin"

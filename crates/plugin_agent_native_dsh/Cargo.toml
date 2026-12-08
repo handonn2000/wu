@@ -39,3 +39,6 @@ settings.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 settings = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+
+[package.metadata.wu]
+ring = "plugin"

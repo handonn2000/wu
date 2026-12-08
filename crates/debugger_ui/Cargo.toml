@@ -88,3 +88,6 @@ unindent.workspace = true
 util = { workspace = true, features = ["test-support"] }
 workspace = { workspace = true, features = ["test-support"] }
 zlog.workspace = true
+
+[package.metadata.wu]
+ring = "plugin"

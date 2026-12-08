@@ -56,7 +56,7 @@ use std::{
 };
 use thiserror::Error;
 use util::{ResultExt, command::new_command};
-use wu_kernel::{LegacyInitPlugin, PluginId, PluginManifest, RuntimeProfile, SharedServiceKey};
+use wu_kernel::{LegacyInitPlugin, PluginId, PluginManifest, SharedServiceKey};
 
 #[derive(Subcommand)]
 pub enum Commands {
@@ -585,11 +585,22 @@ pub fn execute_run(
     }
 }
 
-fn remote_runtime_profile(setting: Option<&str>) -> Result<RuntimeProfile> {
+/// The feature tag for debug adapter sessions on the remote server.
+pub(crate) const DEBUGGER_FEATURE: &str = "debugger";
+
+const HEADLESS_SERVER_PROFILE: wu_kernel::RuntimeProfile =
+    wu_kernel::RuntimeProfile::new("headless-server", &["git", DEBUGGER_FEATURE, "extensions"]);
+
+/// The remote server without debug adapter sessions.
+const HEADLESS_MINIMAL_PROFILE: wu_kernel::RuntimeProfile =
+    wu_kernel::RuntimeProfile::new("headless-minimal", &["git", "extensions"]);
+
+fn remote_runtime_profile(setting: Option<&str>) -> Result<wu_kernel::RuntimeProfile> {
     match setting.map(str::trim).filter(|setting| !setting.is_empty()) {
-        None => Ok(RuntimeProfile::HeadlessServer),
-        Some(setting) => RuntimeProfile::from_id(setting)
-            .filter(|profile| profile.is_headless())
+        None => Ok(HEADLESS_SERVER_PROFILE),
+        Some(setting) => [HEADLESS_SERVER_PROFILE, HEADLESS_MINIMAL_PROFILE]
+            .into_iter()
+            .find(|profile| profile.id.eq_ignore_ascii_case(setting))
             .with_context(|| {
                 format!("unknown WU_REMOTE_PROFILE {setting:?}; choose headless-server or headless-minimal")
             }),
@@ -652,7 +663,7 @@ fn start_headless_project(
 
     GitHostingProviderRegistry::set_global(git_hosting_provider_registry, cx);
     git_hosting_providers::init(cx);
-    if wu_kernel::runtime_profile(cx).includes(wu_kernel::FeatureGroup::Debugger) {
+    if wu_kernel::includes_feature(DEBUGGER_FEATURE, cx) {
         dap_adapters::init(cx);
     }
 
@@ -1513,11 +1524,11 @@ mod tests {
     fn remote_runtime_profiles_are_opt_in() {
         assert_eq!(
             remote_runtime_profile(None).unwrap(),
-            RuntimeProfile::HeadlessServer
+            HEADLESS_SERVER_PROFILE
         );
         assert_eq!(
             remote_runtime_profile(Some("headless-minimal")).unwrap(),
-            RuntimeProfile::HeadlessMinimal
+            HEADLESS_MINIMAL_PROFILE
         );
         assert!(remote_runtime_profile(Some("minimal")).is_err());
     }
@@ -1548,11 +1559,11 @@ mod tests {
                 .unwrap();
         }
         cx.update(|cx| {
-            wu_kernel::set_runtime_profile(RuntimeProfile::HeadlessServer, cx);
+            wu_kernel::set_runtime_profile(HEADLESS_SERVER_PROFILE, cx);
             registry.activate_all(cx).unwrap();
             assert_eq!(
                 wu_kernel::runtime_profile(cx),
-                RuntimeProfile::HeadlessServer
+                Some(HEADLESS_SERVER_PROFILE)
             );
         });
         assert_eq!(

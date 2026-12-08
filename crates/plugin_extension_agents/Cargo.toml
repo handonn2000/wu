@@ -32,3 +32,6 @@ wu_kernel.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+
+[package.metadata.wu]
+ring = "plugin"
