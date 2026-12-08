@@ -46,17 +46,6 @@ impl ProjectExtensions {
             .ok()
     }
 
-    /// Returns a store that every project of this kind is created with.
-    pub(crate) fn required<T: 'static>(&self) -> Entity<T> {
-        match self.get::<T>() {
-            Some(entity) => entity,
-            None => panic!(
-                "{} is attached when the project is created and never detached",
-                type_name::<T>()
-            ),
-        }
-    }
-
     pub fn entities(&self) -> impl Iterator<Item = &AnyEntity> {
         self.entities.values()
     }

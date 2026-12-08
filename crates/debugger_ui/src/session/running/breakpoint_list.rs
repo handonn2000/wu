@@ -45,7 +45,7 @@ pub(crate) enum SelectedBreakpointKind {
 pub(crate) struct BreakpointList {
     workspace: WeakEntity<Workspace>,
     breakpoint_store: Entity<BreakpointStore>,
-    dap_store: Entity<DapStore>,
+    dap_store: Option<Entity<DapStore>>,
     worktree_store: Entity<WorktreeStore>,
     breakpoints: Vec<BreakpointEntry>,
     session: Option<Entity<Session>>,
@@ -511,7 +511,10 @@ impl BreakpointList {
                 let name = session.adapter().0;
                 Self::kvp_key(&name)
             };
-            let settings = self.dap_store.update(cx, |this, cx| {
+            let Some(dap_store) = self.dap_store.as_ref() else {
+                return Task::ready(Ok(()));
+            };
+            let settings = dap_store.update(cx, |this, cx| {
                 this.sync_adapter_options(session, cx);
             });
             let value = serde_json::to_string(&settings);
@@ -533,8 +536,9 @@ impl BreakpointList {
             return Ok(());
         };
         let value: PersistedAdapterOptions = serde_json::from_str(&val)?;
-        self.dap_store
-            .update(cx, |this, _| this.set_adapter_options(adapter_name, value));
+        if let Some(dap_store) = self.dap_store.as_ref() {
+            dap_store.update(cx, |this, _| this.set_adapter_options(adapter_name, value));
+        }
 
         Ok(())
     }

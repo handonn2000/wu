@@ -74,7 +74,7 @@ async fn remote_editing_without_debugger(cx: &mut TestAppContext, server_cx: &mu
     fs.insert_tree(path!("/code"), json!({"notes.txt": "remote notes"}))
         .await;
     let (project, headless) = init_test(&fs, cx, server_cx).await;
-    assert!(project.read_with(cx, |project, _| project.try_dap_store().is_none()));
+    assert!(project.read_with(cx, |project, _| project.dap_store().is_none()));
     assert!(headless.read_with(server_cx, |project, _| {
         project
             .project_extensions

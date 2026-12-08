@@ -5715,6 +5715,76 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Projects opened while the debugger is off carry no debugger store, so every action, the
+    /// debugger's own included, has to cope with its absence instead of panicking.
+    #[gpui::test]
+    async fn test_every_action_runs_without_the_debugger(cx: &mut TestAppContext) {
+        // These close the window or the app, which would leave no window for the actions after
+        // them; none of them reach the debugger store.
+        const CLOSING_ACTIONS: &[&str] = &[
+            "wu::Quit",
+            "workspace::CloseWindow",
+            "workspace::CloseProject",
+            "workspace::Restart",
+        ];
+        // The test platform can't reveal files, and the test themes lack the onboarding page's.
+        const UNSUPPORTED_IN_TESTS: &[&str] = &["editor::RevealInFileManager", "wu::OpenOnboarding"];
+        // New chats start the CLI agents installed on the machine, which run outside the test
+        // scheduler.
+        const STARTS_EXTERNAL_AGENTS: &str = "agent_chat::New";
+
+        let app_state = init_test(cx);
+        cx.update(|cx| Project::set_debugger_enabled(false, cx));
+        app_state
+            .fs
+            .as_fake()
+            .insert_tree(path!("/root"), json!({ "main.rs": "fn main() {}\n" }))
+            .await;
+        cx.update(|cx| {
+            open_paths(
+                &[PathBuf::from(path!("/root/main.rs"))],
+                app_state,
+                workspace::OpenOptions::default(),
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+        cx.run_until_parked();
+
+        let window = cx.update(|cx| cx.windows()[0].downcast::<MultiWorkspace>().unwrap());
+        let project = window
+            .read_with(cx, |multi_workspace, cx| {
+                multi_workspace.workspace().read(cx).project().clone()
+            })
+            .unwrap();
+        assert!(project.read_with(cx, |project, _| project.dap_store().is_none()));
+
+        let action_names = cx.update(|cx| cx.all_action_names().to_vec());
+        let mut dispatched = 0;
+        for action_name in action_names {
+            if CLOSING_ACTIONS.contains(&action_name)
+                || UNSUPPORTED_IN_TESTS.contains(&action_name)
+                || action_name.starts_with(STARTS_EXTERNAL_AGENTS)
+            {
+                continue;
+            }
+            // Actions that need arguments can't be built without them.
+            let Ok(action) = cx.update(|cx| cx.build_action(action_name, None)) else {
+                continue;
+            };
+            eprintln!("dispatching {action_name}");
+            window
+                .update(cx, |_, window, cx| window.dispatch_action(action, cx))
+                .unwrap_or_else(|error| {
+                    panic!("the window closed before dispatching {action_name}: {error}")
+                });
+            cx.run_until_parked();
+            dispatched += 1;
+        }
+        assert!(dispatched > 100, "only {dispatched} actions were dispatched");
+    }
+
     pub(crate) fn init_test(cx: &mut TestAppContext) -> Arc<AppState> {
         init_test_with_state(cx, cx.update(AppState::test))
     }

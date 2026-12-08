@@ -445,7 +445,7 @@ impl ActivityIndicator {
             }
         }
 
-        if let Some(dap_store) = self.project.read(cx).try_dap_store()
+        if let Some(dap_store) = self.project.read(cx).dap_store()
             && let Some(session) = dap_store
                 .read(cx)
                 .sessions()

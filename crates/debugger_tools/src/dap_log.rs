@@ -188,6 +188,9 @@ impl LogStore {
     }
 
     pub fn add_project(&mut self, project: &Entity<Project>, cx: &mut Context<Self>) {
+        let Some(dap_store) = project.read(cx).dap_store() else {
+            return;
+        };
         self.projects.insert(
             project.downgrade(),
             ProjectState {
@@ -198,7 +201,7 @@ impl LogStore {
                             this.projects.remove(&weak_project);
                         }
                     }),
-                    cx.subscribe(&project.read(cx).dap_store(), {
+                    cx.subscribe(&dap_store, {
                         let weak_project = project.downgrade();
                         move |this, dap_store, event, cx| match event {
                             dap_store::DapStoreEvent::DebugClientStarted(session_id) => {
