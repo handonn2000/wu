@@ -28,12 +28,14 @@ mod blocking_io_on_foreground;
 mod entity_update_in_render;
 mod notify_in_render;
 mod owned_string_into_shared;
+mod plugin_lints;
 mod render_helpers;
 
 use blocking_io_on_foreground::BLOCKING_IO_ON_FOREGROUND;
 use entity_update_in_render::ENTITY_UPDATE_IN_RENDER;
 use notify_in_render::NOTIFY_IN_RENDER;
 use owned_string_into_shared::OWNED_STRING_INTO_SHARED;
+use plugin_lints::{PLUGIN_DETACHED_EFFECT, PLUGIN_UNSCOPED_GLOBAL};
 
 struct LintDiagnostic<F> {
     span: Span,
@@ -91,6 +93,8 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut rustc_lint
         ENTITY_UPDATE_IN_RENDER,
         NOTIFY_IN_RENDER,
         OWNED_STRING_INTO_SHARED,
+        PLUGIN_DETACHED_EFFECT,
+        PLUGIN_UNSCOPED_GLOBAL,
     ]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(SharedStringFromStrLiteral)));
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(AsyncBlockWithoutAwait)));
@@ -103,6 +107,12 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut rustc_lint
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(notify_in_render::NotifyInRender)));
     lint_store.register_late_lint_pass(Box::new(|_| {
         Box::new(owned_string_into_shared::OwnedStringIntoShared)
+    }));
+    lint_store.register_late_lint_pass(Box::new(|_| {
+        Box::new(plugin_lints::PluginDetachedEffect)
+    }));
+    lint_store.register_late_lint_pass(Box::new(|_| {
+        Box::new(plugin_lints::PluginUnscopedGlobal)
     }));
 }
 

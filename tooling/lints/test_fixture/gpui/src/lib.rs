@@ -98,3 +98,41 @@ pub trait RenderOnce: 'static {
 
 impl IntoElement for () {}
 impl IntoElement for &str {}
+
+// --- Effects and globals, for the plugin lints ---
+
+pub struct Task<T> {
+    _marker: PhantomData<T>,
+}
+
+impl<T> Task<T> {
+    pub fn ready(_value: T) -> Self {
+        Task {
+            _marker: PhantomData,
+        }
+    }
+
+    pub fn detach(self) {}
+}
+
+impl<T, E> Task<Result<T, E>> {
+    pub fn detach_and_log_err(self, _cx: &App) {}
+}
+
+pub struct Subscription;
+
+impl Subscription {
+    pub fn detach(self) {}
+}
+
+impl App {
+    pub fn set_global<G: 'static>(&mut self, _global: G) {}
+
+    pub fn default_global<G: Default + 'static>(&mut self) -> &mut G {
+        unimplemented!()
+    }
+
+    pub fn observe_global<G: 'static>(&mut self, _callback: impl FnMut(&mut App)) -> Subscription {
+        Subscription
+    }
+}

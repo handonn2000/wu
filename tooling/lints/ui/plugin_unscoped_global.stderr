@@ -1,0 +1,17 @@
+error: a GPUI global set by a plugin outlives it; provide a service through `PluginContext` instead
+  --> $DIR/plugin_unscoped_global.rs:18:5
+   |
+LL |     cx.set_global(Settings);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `-D plugin-unscoped-global` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(plugin_unscoped_global)]`
+
+error: a GPUI global set by a plugin outlives it; provide a service through `PluginContext` instead
+  --> $DIR/plugin_unscoped_global.rs:19:5
+   |
+LL |     cx.default_global::<Settings>();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors
+

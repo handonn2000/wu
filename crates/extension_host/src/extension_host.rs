@@ -67,6 +67,7 @@ use wasm_host::{
     WasmExtension, WasmHost,
     wit::{is_supported_wasm_api_version, wasm_api_version_range},
 };
+use wu_kernel::EffectScope;
 
 pub use extension::{
     ExtensionLibraryKind, GrammarManifestEntry, OldExtensionManifest, SchemaVersion,
@@ -172,6 +173,8 @@ pub struct ExtensionStore {
     pub tasks: Vec<Task<()>>,
     pub(crate) remote_clients: HashMap<EntityId, RemoteClientState>,
     pub(crate) initial_index_load: Shared<Task<()>>,
+    /// What each loaded extension contributed, undone when the extension unloads.
+    extension_scopes: HashMap<Arc<str>, EffectScope>,
 }
 
 pub(crate) struct RemoteClientState {
@@ -398,6 +401,7 @@ impl ExtensionStore {
 
             remote_clients: HashMap::default(),
             initial_index_load: Task::ready(()).shared(),
+            extension_scopes: HashMap::default(),
         };
 
         // The extensions store maintains an index file, which contains a complete
@@ -521,6 +525,11 @@ impl ExtensionStore {
         }));
 
         this
+    }
+
+    #[cfg(test)]
+    pub(crate) fn extension_scope_count(&self) -> usize {
+        self.extension_scopes.len()
     }
 
     pub fn reload(
@@ -1312,28 +1321,6 @@ impl ExtensionStore {
                 .iter()
                 .any(|id| new_remote_sync_extensions.contains(id.as_ref()));
 
-        let themes_to_remove = old_index
-            .themes
-            .iter()
-            .filter_map(|(name, entry)| {
-                if extensions_to_unload.contains(&entry.extension) {
-                    Some(name.clone().into())
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        let icon_themes_to_remove = old_index
-            .icon_themes
-            .iter()
-            .filter_map(|(name, entry)| {
-                if extensions_to_unload.contains(&entry.extension) {
-                    Some(name.clone().into())
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
         let mut languages_to_remove = Vec::new();
         let mut languages_to_readd = Vec::new();
         for (name, entry) in &old_index.languages {
@@ -1363,19 +1350,15 @@ impl ExtensionStore {
                     ));
                 }
             }
-
-            for adapter in extension.manifest.debug_adapters.keys() {
-                self.proxy.unregister_debug_adapter(adapter.clone());
-            }
-            for locator in extension.manifest.debug_locators.keys() {
-                self.proxy.unregister_debug_locator(locator.clone());
+        }
+        for extension_id in &extensions_to_unload {
+            if let Some(mut scope) = self.extension_scopes.remove(extension_id) {
+                scope.dispose(cx);
             }
         }
 
         self.wasm_extensions
             .retain(|(extension, _)| !extensions_to_unload.contains(&extension.id));
-        self.proxy.remove_user_themes(themes_to_remove);
-        self.proxy.remove_icon_themes(icon_themes_to_remove);
         self.proxy
             .remove_languages(&languages_to_remove, &grammars_to_remove);
 
@@ -1401,6 +1384,30 @@ impl ExtensionStore {
             let Some(extension) = new_index.extensions.get(extension_id) else {
                 continue;
             };
+            let themes = new_index
+                .themes
+                .iter()
+                .filter(|(_, entry)| entry.extension == *extension_id)
+                .map(|(name, _)| gpui::SharedString::from(name.clone()))
+                .collect::<Vec<_>>();
+            let icon_themes = new_index
+                .icon_themes
+                .iter()
+                .filter(|(_, entry)| entry.extension == *extension_id)
+                .map(|(name, _)| gpui::SharedString::from(name.clone()))
+                .collect::<Vec<_>>();
+            let scope = self
+                .extension_scopes
+                .entry(extension_id.clone())
+                .or_default();
+            if !themes.is_empty() {
+                let proxy = self.proxy.clone();
+                scope.effect(move |_| proxy.remove_user_themes(themes));
+            }
+            if !icon_themes.is_empty() {
+                let proxy = self.proxy.clone();
+                scope.effect(move |_| proxy.remove_icon_themes(icon_themes));
+            }
 
             grammars_to_add.extend(extension.manifest.grammars.keys().map(|grammar_name| {
                 let mut grammar_path = self.installed_dir.clone();
@@ -1627,6 +1634,10 @@ impl ExtensionStore {
 
                 for (manifest, wasm_extension) in &wasm_extensions {
                     let extension = Arc::new(wasm_extension.clone());
+                    let scope = this
+                        .extension_scopes
+                        .entry(manifest.id.clone())
+                        .or_default();
 
                     for (language_server_id, language_server_config) in &manifest.language_servers {
                         for language in language_server_config.languages() {
@@ -1653,11 +1664,17 @@ impl ExtensionStore {
                             debug_adapter.clone(),
                             &path,
                         );
+                        let proxy = this.proxy.clone();
+                        let debug_adapter = debug_adapter.clone();
+                        scope.effect(move |_| proxy.unregister_debug_adapter(debug_adapter));
                     }
 
-                    for debug_adapter in manifest.debug_locators.keys() {
+                    for debug_locator in manifest.debug_locators.keys() {
                         this.proxy
-                            .register_debug_locator(extension.clone(), debug_adapter.clone());
+                            .register_debug_locator(extension.clone(), debug_locator.clone());
+                        let proxy = this.proxy.clone();
+                        let debug_locator = debug_locator.clone();
+                        scope.effect(move |_| proxy.unregister_debug_locator(debug_locator));
                     }
                 }
 

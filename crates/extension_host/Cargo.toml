@@ -54,6 +54,7 @@ wasmparser.workspace = true
 wasmtime-wasi.workspace = true
 wasmtime.workspace = true
 ztracing.workspace = true
+wu_kernel.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

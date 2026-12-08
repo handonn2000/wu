@@ -3677,6 +3677,7 @@ dependencies = [
  "wasmparser 0.252.0",
  "wasmtime",
  "wasmtime-wasi",
+ "wu_kernel",
  "zlog",
  "ztracing",
 ]

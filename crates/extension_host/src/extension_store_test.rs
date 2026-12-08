@@ -841,6 +841,153 @@ async fn test_uninstalling_an_extension_restores_the_bundled_theme_it_replaced(
     );
 }
 
+#[derive(Default)]
+struct RecordingThemeProxy {
+    removed_themes: Mutex<Vec<String>>,
+}
+
+impl extension::ExtensionThemeProxy for RecordingThemeProxy {
+    fn set_extensions_loaded(&self) {}
+
+    fn list_theme_names(
+        &self,
+        _theme_path: PathBuf,
+        _fs: Arc<dyn Fs>,
+    ) -> gpui::Task<anyhow::Result<Vec<String>>> {
+        gpui::Task::ready(Ok(Vec::new()))
+    }
+
+    fn remove_user_themes(&self, themes: Vec<gpui::SharedString>) {
+        self.removed_themes
+            .lock()
+            .extend(themes.into_iter().map(|theme| theme.to_string()));
+    }
+
+    fn load_user_theme(
+        &self,
+        _theme_path: PathBuf,
+        _fs: Arc<dyn Fs>,
+    ) -> gpui::Task<anyhow::Result<()>> {
+        gpui::Task::ready(Ok(()))
+    }
+
+    fn reload_current_theme(&self, _cx: &mut gpui::App) {}
+
+    fn list_icon_theme_names(
+        &self,
+        _icon_theme_path: PathBuf,
+        _fs: Arc<dyn Fs>,
+    ) -> gpui::Task<anyhow::Result<Vec<String>>> {
+        gpui::Task::ready(Ok(Vec::new()))
+    }
+
+    fn remove_icon_themes(&self, _icon_themes: Vec<gpui::SharedString>) {}
+
+    fn load_icon_theme(
+        &self,
+        _icon_theme_path: PathBuf,
+        _icons_root_dir: PathBuf,
+        _fs: Arc<dyn Fs>,
+    ) -> gpui::Task<anyhow::Result<()>> {
+        gpui::Task::ready(Ok(()))
+    }
+
+    fn reload_current_icon_theme(&self, _cx: &mut gpui::App) {}
+}
+
+#[gpui::test]
+async fn test_uninstalling_an_extension_undoes_everything_it_contributed(cx: &mut TestAppContext) {
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    let http_client = FakeHttpClient::with_200_response();
+    let extension_tree = json!({
+        "extension.json": r#"{
+            "id": "nord",
+            "name": "Nord",
+            "version": "1.0.0",
+            "themes": {
+                "Nord Dark": "themes/nord.json"
+            }
+        }"#,
+        "themes": {
+            "nord.json": r#"{
+                "name": "Nord",
+                "author": "Someone",
+                "themes": [
+                    {
+                        "name": "Nord Dark",
+                        "appearance": "dark",
+                        "style": {}
+                    }
+                ]
+            }"#,
+        }
+    });
+    fs.insert_tree("/the-extension-dir", json!({ "installed": {} }))
+        .await;
+
+    let proxy = Arc::new(ExtensionHostProxy::new());
+    let theme_registry = cx.update(|cx| ThemeRegistry::global(cx));
+    theme_extension::init(proxy.clone(), theme_registry.clone(), cx.executor());
+    let recording = Arc::new(RecordingThemeProxy::default());
+    let _registration = proxy.register::<dyn extension::ExtensionThemeProxy>(recording.clone());
+    let store = cx.new(|cx| {
+        ExtensionStore::new(
+            PathBuf::from("/the-extension-dir"),
+            None,
+            proxy.clone(),
+            fs.clone(),
+            http_client.clone(),
+            http_client.clone(),
+            NodeRuntime::unavailable(),
+            cx,
+        )
+    });
+    cx.executor().advance_clock(RELOAD_DEBOUNCE_DURATION);
+    cx.run_until_parked();
+
+    for cycle in 1..=3 {
+        fs.insert_tree("/the-extension-dir/installed/nord", extension_tree.clone())
+            .await;
+        let reloaded = store.update(cx, |store, cx| store.reload(None, cx));
+        cx.executor().advance_clock(RELOAD_DEBOUNCE_DURATION);
+        cx.run_until_parked();
+        reloaded.await;
+        store.read_with(cx, |store, _| {
+            assert!(store.extension_index.themes.contains_key("Nord Dark"));
+            assert!(theme_registry.get("Nord Dark").is_ok());
+            assert_eq!(
+                store.extension_scope_count(),
+                1,
+                "cycle {cycle}: the installed extension has a scope"
+            );
+        });
+
+        store.update(cx, |store, cx| {
+            store
+                .uninstall_extension("nord".into(), cx)
+                .detach_and_log_err(cx);
+        });
+        cx.executor().advance_clock(RELOAD_DEBOUNCE_DURATION);
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| {
+            assert!(store.extension_index.themes.is_empty());
+            assert!(theme_registry.get("Nord Dark").is_err());
+            assert_eq!(
+                store.extension_scope_count(),
+                0,
+                "cycle {cycle}: nothing of the extension is left"
+            );
+        });
+        assert_eq!(
+            recording.removed_themes.lock().len(),
+            cycle,
+            "cycle {cycle}: every receiver was told to remove the theme"
+        );
+    }
+}
+
 #[gpui::test]
 async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
     init_test(cx);

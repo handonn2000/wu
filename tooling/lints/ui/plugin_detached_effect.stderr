@@ -1,0 +1,23 @@
+error: detached inside `Plugin::activate`, so it outlives the plugin; retain it in the plugin's `EffectScope`
+  --> $DIR/plugin_detached_effect.rs:27:9
+   |
+LL |         cx.observe_global::<u8>(|_| {}).detach();
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `-D plugin-detached-effect` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(plugin_detached_effect)]`
+
+error: detached inside `Plugin::activate`, so it outlives the plugin; retain it in the plugin's `EffectScope`
+  --> $DIR/plugin_detached_effect.rs:28:9
+   |
+LL |         Task::ready(()).detach();
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: detached inside `Plugin::activate`, so it outlives the plugin; retain it in the plugin's `EffectScope`
+  --> $DIR/plugin_detached_effect.rs:29:9
+   |
+LL |         Task::<Result<(), ()>>::ready(Ok(())).detach_and_log_err(cx);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 3 previous errors
+

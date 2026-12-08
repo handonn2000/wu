@@ -28,6 +28,8 @@ picks them up automatically when run from that directory.
 - `notify_in_render` — `Context::notify()` called inside `Render::render`.
 - `owned_string_into_shared` — `String::from(<lit>).into()` / `<lit>.to_string().into()` / `<lit>.to_owned().into()` whose target is `SharedString`, `Arc<str>`, `Rc<str>`, or `Cow<'_, str>`.
 - `blocking_io_on_foreground` - Catch blocking IO calls that are called on the main thread (but not on closures or background threads)
+- `plugin_detached_effect` — `.detach()` of a GPUI `Task` or `Subscription` directly inside `Plugin::activate`, where it would outlive the plugin.
+- `plugin_unscoped_global` — `set_global` or `default_global` in a `plugin_*` crate, whose global would outlive the plugin.
 
 ## How to run
 
