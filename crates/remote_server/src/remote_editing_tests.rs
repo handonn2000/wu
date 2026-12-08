@@ -65,6 +65,43 @@ use util::{
 };
 
 #[gpui::test]
+async fn remote_editing_without_debugger(cx: &mut TestAppContext, server_cx: &mut TestAppContext) {
+    cx.update(|cx| Project::set_debugger_enabled(false, cx));
+    server_cx.update(|cx| {
+        wu_kernel::set_runtime_profile(wu_kernel::RuntimeProfile::HeadlessMinimal, cx);
+    });
+    let fs = FakeFs::new(server_cx.executor());
+    fs.insert_tree(path!("/code"), json!({"notes.txt": "remote notes"}))
+        .await;
+    let (project, headless) = init_test(&fs, cx, server_cx).await;
+    assert!(project.read_with(cx, |project, _| project.try_dap_store().is_none()));
+    assert!(headless.read_with(server_cx, |project, _| {
+        project
+            .project_extensions
+            .get::<project::debugger::dap_store::DapStore>()
+            .is_none()
+    }));
+
+    let (worktree, _) = project
+        .update(cx, |project, cx| {
+            project.find_or_create_worktree(path!("/code"), true, cx)
+        })
+        .await
+        .expect("open remote worktree");
+    let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
+    let buffer = project
+        .update(cx, |project, cx| {
+            project.open_buffer((worktree_id, rel_path("notes.txt")), cx)
+        })
+        .await
+        .expect("open remote file");
+    assert_eq!(
+        buffer.read_with(cx, |buffer, _| buffer.text()),
+        "remote notes"
+    );
+}
+
+#[gpui::test]
 async fn test_basic_remote_editing(cx: &mut TestAppContext, server_cx: &mut TestAppContext) {
     let fs = FakeFs::new(server_cx.executor());
     fs.insert_tree(

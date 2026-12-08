@@ -68,6 +68,7 @@ pub trait AgentMiddleware: Send + Sync + 'static {
         Ok(MiddlewareDecision::Continue)
     }
 
+    /// Runs before a tool dispatched by the host. External tool events go to `on_post_event`.
     async fn on_pre_tool_call(
         &self,
         _call: &mut PendingToolCall,
@@ -188,10 +189,17 @@ pub fn register_agent_middleware_in(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolDispatch {
+    Host,
+    ExternalAgent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoopCapabilities {
     pub supports_steering: bool,
     pub steering_mode: SteeringMode,
     pub stops_turn_in_place: bool,
+    pub tool_dispatch: ToolDispatch,
 }
 
 #[derive(Clone, Default)]
@@ -249,8 +257,7 @@ pub trait AgentLoop: Send + Sync + 'static {
 
 pub type AgentLoopFactory = Arc<dyn Fn(Arc<dyn Harness>) -> Arc<dyn AgentLoop> + Send + Sync>;
 
-/// Execution loop adapter wrapping external CLI/ACP [`Harness`] implementations verbatim while
-/// running registered [`AgentMiddleware`] hooks on turn start, tool calls, and emitted events.
+/// Runs turn middleware before starting an external harness and observes its emitted events.
 pub struct ExternalCliAgentLoop {
     harness: Arc<dyn Harness>,
 }
@@ -276,6 +283,7 @@ impl AgentLoop for ExternalCliAgentLoop {
             supports_steering: self.harness.supports_steering(),
             steering_mode: self.harness.steering_mode(),
             stops_turn_in_place: self.harness.stops_turn_in_place(),
+            tool_dispatch: ToolDispatch::ExternalAgent,
         }
     }
 
@@ -300,70 +308,30 @@ impl AgentLoop for ExternalCliAgentLoop {
                 return Err(HarnessError::Protocol(reason));
             }
         }
-        let permission_rx = controls.permission.clone();
         let stream = self.harness.run(envelope.request, controls).await?;
         if environment.middlewares.is_empty() {
             return Ok(stream);
         }
 
         let intercepted = futures::stream::unfold(
-            (stream, environment, profile_id, permission_rx, false),
-            |(mut stream, environment, profile_id, permission_rx, terminated)| async move {
+            (stream, environment, profile_id, false),
+            |(mut stream, environment, profile_id, terminated)| async move {
                 if terminated {
                     return None;
                 }
                 let item = stream.next().await?;
                 match item {
                     Ok(mut event) => {
-                        if let AgentEvent::ToolCall {
-                            ref id,
-                            ref mut call,
-                        } = event
-                        {
-                            let mut pending = PendingToolCall {
-                                profile_id: profile_id.clone(),
-                                tool_id: id.clone(),
-                                call: call.clone(),
-                                permission: *permission_rx.borrow(),
-                            };
-                            for middleware in &environment.middlewares {
-                                match middleware.on_pre_tool_call(&mut pending).await {
-                                    Ok(MiddlewareDecision::Continue) => {}
-                                    Ok(MiddlewareDecision::Abort { reason }) => {
-                                        return Some((
-                                            Err(HarnessError::Protocol(reason)),
-                                            (stream, environment, profile_id, permission_rx, true),
-                                        ));
-                                    }
-                                    Err(error) => {
-                                        return Some((
-                                            Err(error),
-                                            (stream, environment, profile_id, permission_rx, true),
-                                        ));
-                                    }
-                                }
-                            }
-                            *call = pending.call;
-                        }
                         for middleware in &environment.middlewares {
                             if let Err(error) =
                                 middleware.on_post_event(&profile_id, &mut event).await
                             {
-                                return Some((
-                                    Err(error),
-                                    (stream, environment, profile_id, permission_rx, true),
-                                ));
+                                return Some((Err(error), (stream, environment, profile_id, true)));
                             }
                         }
-                        Some((
-                            Ok(event),
-                            (stream, environment, profile_id, permission_rx, false),
-                        ))
+                        Some((Ok(event), (stream, environment, profile_id, false)))
                     }
-                    Err(error) => Some((
-                        Err(error),
-                        (stream, environment, profile_id, permission_rx, false),
-                    )),
+                    Err(error) => Some((Err(error), (stream, environment, profile_id, false))),
                 }
             },
         );

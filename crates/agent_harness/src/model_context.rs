@@ -17,10 +17,27 @@ pub struct ModelContextSpec<'a> {
 }
 
 pub fn compute(binary: &Path, spec: ModelContextSpec<'_>) -> Result<ModelContext, HarnessError> {
+    compute_with_version(binary, spec, |binary| {
+        crate::executable::binary_version(binary).map(|version| version.to_string())
+    })
+}
+
+pub(crate) fn compute_without_version_probe(
+    binary: &Path,
+    spec: ModelContextSpec<'_>,
+) -> Result<ModelContext, HarnessError> {
+    compute_with_version(binary, spec, |_| None)
+}
+
+fn compute_with_version(
+    binary: &Path,
+    spec: ModelContextSpec<'_>,
+    version: impl FnOnce(&Path) -> Option<String>,
+) -> Result<ModelContext, HarnessError> {
     let binary = binary
         .canonicalize()
         .unwrap_or_else(|_| binary.to_path_buf());
-    let version = crate::executable::binary_version(&binary).map(|version| version.to_string());
+    let version = version(&binary);
     let mut hash = Sha256::new();
     field(&mut hash, binary.as_os_str().as_encoded_bytes());
     field(

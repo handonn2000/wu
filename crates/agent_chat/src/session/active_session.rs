@@ -138,8 +138,7 @@ pub struct AgentSession {
     pub(super) pending_questions: Vec<PendingQuestion>,
     pub(super) noticed_auto_unavailable: bool,
     pub(super) languages: Arc<LanguageRegistry>,
-    pub(super) save_metadata_task: Task<()>,
-    pub(super) save_entries_task: Task<()>,
+    pub(super) save_task: Task<()>,
     pub(super) pending_entries_save: Option<PendingSave>,
     pub(super) unfinished_writes: Arc<()>,
     pub(super) active_at: Instant,
@@ -237,8 +236,7 @@ impl AgentSession {
             pending_questions: Vec::new(),
             noticed_auto_unavailable: false,
             languages,
-            save_metadata_task: Task::ready(()),
-            save_entries_task: Task::ready(()),
+            save_task: Task::ready(()),
             pending_entries_save: None,
             unfinished_writes: Arc::new(()),
             active_at: Instant::now(),
@@ -960,13 +958,18 @@ impl AgentSession {
             environment.tools.extend_from_slice(tools.tools());
         }
         // A tool an extension adds never replaces one Wu provides under the same name.
-        for (name, tool) in agent_spi::agent_tool_registry(cx).all() {
+        for (id, tool) in agent_spi::agent_tool_registry(cx).all() {
+            let name = tool.definition().name;
             let taken = environment
                 .tools
                 .iter()
                 .any(|existing| existing.definition().name == name);
             if taken {
-                log::warn!("skipping the extension tool {name}, whose name a built-in tool uses");
+                log::warn!(
+                    "skipping tool {} from {}, because the model name {name} is already in use",
+                    id.name,
+                    id.owner
+                );
             } else {
                 environment.tools.push(tool);
             }
@@ -1200,9 +1203,6 @@ impl AgentSession {
         self.pending_questions.clear();
         self.working = false;
         cx.notify();
-        vec![
-            std::mem::replace(&mut self.save_metadata_task, Task::ready(())),
-            std::mem::replace(&mut self.save_entries_task, Task::ready(())),
-        ]
+        vec![std::mem::replace(&mut self.save_task, Task::ready(()))]
     }
 }

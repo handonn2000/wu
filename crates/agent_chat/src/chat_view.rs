@@ -870,10 +870,10 @@ impl ChatView {
         }
         if self.attachments.is_empty()
             && self.editing_queued.is_none()
-            && let Some((registry_name, arguments)) =
+            && let Some((contribution_id, arguments)) =
                 contributed_command_for_text(&text, &self.command_items(cx))
         {
-            self.run_contributed_command(registry_name, arguments, cx);
+            self.run_contributed_command(contribution_id, arguments, cx);
             return;
         }
         let skills = std::mem::take(&mut self.composer_skills)
@@ -900,11 +900,11 @@ impl ChatView {
     /// Sends what a plugin's or extension's slash command expands to, or shows why it failed.
     fn run_contributed_command(
         &mut self,
-        registry_name: String,
+        contribution_id: agent_spi::ContributionId,
         arguments: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(provider) = agent_spi::slash_command_registry(cx).get(&registry_name) else {
+        let Some(provider) = agent_spi::slash_command_registry(cx).get(&contribution_id) else {
             return;
         };
         let working_directory = Some(self.session.read(cx).metadata().cwd.clone());
@@ -928,7 +928,7 @@ impl ChatView {
                 Err(error) => {
                     let message = t!(
                         "/{name} failed: {error}",
-                        name = registry_name,
+                        name = contribution_id.name,
                         error = format!("{error:#}")
                     )
                     .to_string();

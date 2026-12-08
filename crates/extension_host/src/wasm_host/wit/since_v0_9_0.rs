@@ -856,6 +856,7 @@ impl process::Host for WasmState {
             let output = util::command::new_command(command.command.as_str())
                 .args(&command.args)
                 .envs(command.env)
+                .kill_on_drop(true)
                 .output()
                 .await?;
 

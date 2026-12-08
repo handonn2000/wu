@@ -11,9 +11,10 @@ use crate::{
 use agent_harness::SkillRef;
 use editor::{FoldPlaceholder, MultiBufferOffset, SelectionEffects, display_map::Crease};
 use file_icons::FileIcons;
+use futures::{FutureExt as _, StreamExt as _, future, stream};
 use gpui::{
     AnimationExt as _, AnyElement, App, Context, Corners, Focusable as _, FontWeight, Hsla,
-    IntoElement, ParentElement, SharedString, Styled, Window, canvas, deferred, div,
+    IntoElement, ParentElement, SharedString, Styled, Task, Window, canvas, deferred, div,
     pulsating_between, px, relative,
 };
 use i18n::t;
@@ -29,6 +30,8 @@ use util::{ResultExt as _, paths::compare_rel_paths, rel_path::RelPath};
 use workspace::{Toast, notifications::NotificationId};
 
 const MAX_MENTION_RESULTS: usize = 50;
+const MAX_CONTEXT_PROVIDER_CONCURRENCY: usize = 4;
+const CONTEXT_PROVIDER_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct CompletionMenu {
     pub kind: TokenKind,
@@ -47,9 +50,44 @@ pub(super) struct MentionItem {
 /// An item a plugin's or extension's context provider offers in the `@` menu.
 #[derive(Clone)]
 pub(super) struct ContextRow {
-    pub provider: String,
-    pub provider_description: String,
-    pub item: agent_spi::ContextItem,
+    provider: Arc<dyn agent_spi::ContextProvider>,
+    provider_description: String,
+    item: agent_spi::ContextItem,
+}
+
+async fn context_provider_items(
+    id: agent_spi::ContributionId,
+    provider: Arc<dyn agent_spi::ContextProvider>,
+    query: String,
+    cwd: PathBuf,
+    executor: gpui::BackgroundExecutor,
+) -> Vec<ContextRow> {
+    let timeout = executor.timer(CONTEXT_PROVIDER_TIMEOUT);
+    let items = match future::select(provider.items(query, cwd), timeout).await {
+        future::Either::Left((Ok(items), _)) => items,
+        future::Either::Left((Err(error), _)) => {
+            log::warn!(
+                "context provider {}:{} failed: {error:#}",
+                id.owner,
+                id.name
+            );
+            return Vec::new();
+        }
+        future::Either::Right(_) => {
+            log::warn!("context provider {}:{} timed out", id.owner, id.name);
+            return Vec::new();
+        }
+    };
+    let description = provider.description();
+    items
+        .into_iter()
+        .take(MAX_MENTION_RESULTS)
+        .map(|item| ContextRow {
+            provider: provider.clone(),
+            provider_description: description.clone(),
+            item,
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -192,11 +230,10 @@ impl ChatView {
         let (kind, cwd) = self.session_kind_and_cwd(cx);
         let catalog = self.store.read(cx).commands(&kind, &cwd);
         let contributed = agent_spi::slash_command_registry(cx)
-            .all_with_owners()
+            .all()
             .into_iter()
-            .map(|(registry_name, owner, provider)| ContributedCommand {
-                registry_name,
-                owner,
+            .map(|(id, provider)| ContributedCommand {
+                id,
                 command: provider.command(),
             })
             .collect::<Vec<_>>();
@@ -412,14 +449,9 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(provider) = agent_spi::context_provider_registry(cx).get(&context.provider) else {
-            return;
-        };
-        let text =
-            cx.background_spawn(
-                async move { provider.item_text(context.item.id.clone(), cwd).await },
-            );
-        let label = context.item.label;
+        let ContextRow { provider, item, .. } = context;
+        let text = cx.background_spawn(async move { provider.item_text(item.id, cwd).await });
+        let label = item.label;
         self._context_fetch = cx.spawn_in(window, async move |this, cx| {
             let text = text.await;
             this.update_in(cx, |this, window, cx| match text {
@@ -437,23 +469,27 @@ impl ChatView {
     fn search_context_providers(&mut self, query: String, cx: &mut Context<Self>) {
         let cwd = self.session.read(cx).metadata().cwd.clone();
         let providers = agent_spi::context_provider_registry(cx).all();
+        self.context_results.clear();
+        self._context_search = Task::ready(());
         if providers.is_empty() {
-            self.context_results.clear();
             return;
         }
+        let executor = cx.background_executor().clone();
+        let queries = providers
+            .into_iter()
+            .map(|(id, provider)| {
+                context_provider_items(id, provider, query.clone(), cwd.clone(), executor.clone())
+                    .boxed()
+            })
+            .collect::<Vec<_>>();
         let results = cx.background_spawn(async move {
-            let mut rows = Vec::new();
-            for (name, provider) in providers {
-                match provider.items(query.clone(), cwd.clone()).await {
-                    Ok(items) => rows.extend(items.into_iter().map(|item| ContextRow {
-                        provider: name.clone(),
-                        provider_description: provider.description(),
-                        item,
-                    })),
-                    Err(error) => log::warn!("context provider {name} failed: {error:#}"),
-                }
-            }
-            rows
+            executor.timer(Duration::from_millis(150)).await;
+            stream::iter(queries)
+                .buffered(MAX_CONTEXT_PROVIDER_CONCURRENCY)
+                .flat_map(stream::iter)
+                .take(MAX_MENTION_RESULTS)
+                .collect::<Vec<_>>()
+                .await
         });
         self._context_search = cx.spawn(async move |this, cx| {
             let rows = results.await;

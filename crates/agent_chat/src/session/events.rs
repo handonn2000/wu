@@ -492,9 +492,9 @@ impl AgentSession {
         cx.emit(SessionEvent::MetadataChanged);
         let metadata = self.metadata.clone();
         let storage = self.storage.clone();
-        let previous_save = std::mem::replace(&mut self.save_metadata_task, Task::ready(()));
+        let previous_save = std::mem::replace(&mut self.save_task, Task::ready(()));
         let unfinished_write = self.unfinished_writes.clone();
-        self.save_metadata_task = cx.background_spawn(async move {
+        self.save_task = cx.background_spawn(async move {
             let _unfinished_write = unfinished_write;
             previous_save.await;
             storage
@@ -555,18 +555,23 @@ impl AgentSession {
         );
         let metadata = self.metadata.clone();
         let storage = self.storage.clone();
-        let previous_write = std::mem::replace(&mut self.save_entries_task, Task::ready(()));
+        let previous_write = std::mem::replace(&mut self.save_task, Task::ready(()));
         let unfinished_write = self.unfinished_writes.clone();
-        self.save_entries_task = cx.background_spawn(async move {
+        self.save_task = cx.background_spawn(async move {
             let _unfinished_write = unfinished_write;
             previous_write.await;
             if let Some(json) = serde_json::to_vec(&transcript)
                 .map_err(anyhow::Error::from)
                 .log_err()
             {
-                let payload = TranscriptPayload::EncodedJson(json.into());
                 storage
-                    .append_or_save(&metadata, SessionDelta::transcript_only(payload))
+                    .append_or_save(
+                        &metadata,
+                        SessionDelta {
+                            save_metadata: true,
+                            transcript: Some(TranscriptPayload::EncodedJson(json.into())),
+                        },
+                    )
                     .await
                     .log_err();
             }
@@ -575,9 +580,6 @@ impl AgentSession {
 
     pub(super) fn finish_saving(&mut self, cx: &mut Context<Self>) -> Vec<Task<()>> {
         self.write_entries(cx);
-        vec![
-            std::mem::replace(&mut self.save_metadata_task, Task::ready(())),
-            std::mem::replace(&mut self.save_entries_task, Task::ready(())),
-        ]
+        vec![std::mem::replace(&mut self.save_task, Task::ready(()))]
     }
 }

@@ -1,17 +1,20 @@
 //! Turns what extensions declare for agent chats into agent tools, slash commands, context
 //! providers and ACP agents in the agent registries.
 
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use agent_harness::acp::AcpAgentConfig;
 use agent_harness::{AcpHarness, HarnessDescriptor, PermissionMode};
 use agent_spi::{
-    AgentProfileId, AgentTool, ContextItem, ContextProvider, ModelToolDefinition, SlashCommand,
-    SlashCommandProvider, ToolCall, ToolExecutionContext, ToolPermissionRequirement,
+    AgentProfileId, AgentTool, CancellationToken, ContextItem, ContextProvider,
+    ModelToolDefinition, SlashCommand, SlashCommandProvider, ToolCall, ToolExecutionContext,
+    ToolPermissionRequirement,
 };
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use async_trait::async_trait;
+use cap_std::{ambient_authority, fs::Dir};
 use collections::HashMap;
 use extension::{
     AcpAgentManifestEntry, AgentToolPermission, Extension, ExtensionAgentContributionProxy,
@@ -20,6 +23,7 @@ use extension::{
 use gpui::{App, AppContext as _, AsyncApp, SharedString};
 use parking_lot::Mutex;
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 use util::rel_path::RelPath;
 use wu_kernel::{Plugin, PluginContext, PluginId, PluginManifest};
 
@@ -63,32 +67,24 @@ impl Plugin for ExtensionAgentsPlugin {
     }
 }
 
-type Generations = Arc<Mutex<HashMap<Arc<str>, u64>>>;
-type AcpAgents = Arc<Mutex<HashMap<Arc<str>, Vec<AgentProfileId>>>>;
+#[derive(Default)]
+struct ExtensionLoad {
+    lifetime: CancellationToken,
+    acp_profiles: Vec<AgentProfileId>,
+}
 
-/// Unloading an extension bumps its generation, so that agent tools and ACP agents still being
-/// prepared in the background for an earlier load are dropped instead of registered.
 #[derive(Default)]
 struct ExtensionAgentBridge {
-    generations: Generations,
-    acp_agents: AcpAgents,
+    loads: Arc<Mutex<HashMap<Arc<str>, ExtensionLoad>>>,
 }
 
 impl ExtensionAgentBridge {
     fn unregister_all(&self, cx: &mut App) {
-        let extension_ids = self.generations.lock().keys().cloned().collect::<Vec<_>>();
+        let extension_ids = self.loads.lock().keys().cloned().collect::<Vec<_>>();
         for extension_id in extension_ids {
             self.unregister_agent_contributions(extension_id, cx);
         }
     }
-}
-
-fn current_generation(generations: &Generations, extension_id: &Arc<str>) -> u64 {
-    generations
-        .lock()
-        .get(extension_id)
-        .copied()
-        .unwrap_or_default()
 }
 
 impl ExtensionAgentContributionProxy for ExtensionAgentBridge {
@@ -99,49 +95,57 @@ impl ExtensionAgentContributionProxy for ExtensionAgentBridge {
         cx: &mut App,
     ) {
         let manifest = extension.manifest();
-        let owner = manifest.id.to_string();
-        self.generations
-            .lock()
-            .entry(manifest.id.clone())
-            .or_default();
-        let generation = current_generation(&self.generations, &manifest.id);
+        let owner = &manifest.id;
+        self.unregister_agent_contributions(owner.clone(), cx);
+        let load = ExtensionLoad::default();
+        let lifetime = load.lifetime.clone();
+        self.loads.lock().insert(owner.clone(), load);
 
-        let commands = agent_spi::slash_command_registry(cx);
-        for (name, entry) in &manifest.agent.slash_commands {
-            commands.insert(
-                owner.clone(),
-                name.to_string(),
-                Arc::new(ExtensionSlashCommand {
-                    extension: extension.clone(),
-                    command: SlashCommand {
-                        name: name.to_string(),
-                        description: entry.description.clone(),
-                        input_hint: entry.input_hint.clone(),
-                        is_skill: false,
-                    },
-                }) as Arc<dyn SlashCommandProvider>,
-            );
-        }
+        agent_spi::slash_command_registry(cx).replace_owned_by(
+            owner,
+            manifest.agent.slash_commands.iter().map(|(name, entry)| {
+                (
+                    name.to_string(),
+                    Arc::new(ExtensionSlashCommand {
+                        extension: extension.clone(),
+                        lifetime: lifetime.clone(),
+                        command: SlashCommand {
+                            name: name.to_string(),
+                            description: entry.description.clone(),
+                            input_hint: entry.input_hint.clone(),
+                            is_skill: false,
+                        },
+                    }) as Arc<dyn SlashCommandProvider>,
+                )
+            }),
+        );
 
-        let providers = agent_spi::context_provider_registry(cx);
-        for (name, entry) in &manifest.agent.context_providers {
-            providers.insert(
-                owner.clone(),
-                name.to_string(),
-                Arc::new(ExtensionContextProvider {
-                    extension: extension.clone(),
-                    name: name.clone(),
-                    description: entry.description.clone(),
-                }) as Arc<dyn ContextProvider>,
-            );
-        }
+        agent_spi::context_provider_registry(cx).replace_owned_by(
+            owner,
+            manifest
+                .agent
+                .context_providers
+                .iter()
+                .map(|(name, entry)| {
+                    (
+                        name.to_string(),
+                        Arc::new(ExtensionContextProvider {
+                            extension: extension.clone(),
+                            lifetime: lifetime.clone(),
+                            name: name.clone(),
+                            description: entry.description.clone(),
+                        }) as Arc<dyn ContextProvider>,
+                    )
+                }),
+        );
 
         let tools = manifest.agent.agent_tools.clone();
         if !tools.is_empty() {
-            let registry = agent_spi::agent_tool_registry(cx);
+            let owner = owner.clone();
             let extension = extension.clone();
-            let generations = self.generations.clone();
-            cx.background_spawn(async move {
+            let lifetime = lifetime.clone();
+            let load_tools = cx.background_spawn(async move {
+                let mut loaded = Vec::with_capacity(tools.len());
                 for (name, entry) in tools {
                     let schema_path = extension_dir.join(entry.input_schema.as_std_path());
                     let input_schema = match smol::fs::read_to_string(&schema_path)
@@ -157,58 +161,85 @@ impl ExtensionAgentContributionProxy for ExtensionAgentBridge {
                             continue;
                         }
                     };
-                    if current_generation(&generations, &extension.manifest().id) != generation {
+                    loaded.push((name, entry, input_schema));
+                }
+                loaded
+            });
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let Some(loaded) = lifetime.run_until_cancelled(load_tools).await else {
+                    return;
+                };
+                cx.update(|cx| {
+                    // Unload and publication run on the same App thread, so the generation
+                    // cannot change between the check and the registry write.
+                    if lifetime.is_cancelled() {
                         return;
                     }
-                    registry.insert(
-                        extension.manifest().id.to_string(),
-                        name.to_string(),
-                        Arc::new(ExtensionAgentTool {
-                            extension: extension.clone(),
-                            name: name.clone(),
-                            description: entry.description.clone(),
-                            input_schema,
-                            permission: entry.permission,
-                        }) as Arc<dyn AgentTool>,
+                    agent_spi::agent_tool_registry(cx).replace_owned_by(
+                        &owner,
+                        loaded.into_iter().map(|(name, entry, input_schema)| {
+                            (
+                                name.to_string(),
+                                Arc::new(ExtensionAgentTool {
+                                    extension: extension.clone(),
+                                    lifetime: lifetime.clone(),
+                                    model_name: model_tool_name(&owner, &name),
+                                    name,
+                                    description: entry.description,
+                                    input_schema,
+                                    permission: entry.permission,
+                                }) as Arc<dyn AgentTool>,
+                            )
+                        }),
                     );
-                }
+                });
             })
             .detach();
         }
 
         for (agent_id, entry) in manifest.agent.acp_agents.clone() {
             let extension = extension.clone();
-            let generations = self.generations.clone();
-            let acp_agents = self.acp_agents.clone();
+            let lifetime = lifetime.clone();
+            let loads = self.loads.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
-                let worktree: Arc<dyn WorktreeDelegate> = Arc::new(DirectoryWorktree::home());
-                let command = extension
-                    .acp_agent_command(agent_id.clone(), worktree)
-                    .await;
+                let worktree: Arc<dyn WorktreeDelegate> = Arc::new(DirectoryWorktree::discovery());
+                let Some(command) = lifetime
+                    .run_until_cancelled(extension.acp_agent_command(agent_id.clone(), worktree))
+                    .await
+                else {
+                    return;
+                };
                 let command = match command {
                     Ok(command) => command,
                     Err(error) => {
                         log::error!(
-                            "ACP agent {agent_id} of {} failed to start: {error:#}",
+                            "ACP agent {agent_id} of {} is unavailable: {error:#}",
                             extension.manifest().id
                         );
                         return;
                     }
                 };
                 cx.update(|cx| {
-                    let extension_id = extension.manifest().id.clone();
-                    if current_generation(&generations, &extension_id) != generation {
+                    if lifetime.is_cancelled() {
                         return;
                     }
-                    let descriptor =
-                        acp_agent_descriptor(&extension_id, &agent_id, &entry, command);
+                    let extension_id = extension.manifest().id.clone();
+                    let descriptor = acp_agent_descriptor(
+                        &extension_id,
+                        &agent_id,
+                        &entry,
+                        command,
+                        lifetime.clone(),
+                    );
                     let profile_id = descriptor.id.clone();
-                    agent_spi::agent_registry(cx).insert(descriptor);
-                    acp_agents
-                        .lock()
-                        .entry(extension_id)
-                        .or_default()
-                        .push(profile_id);
+                    let mut loads = loads.lock();
+                    if let Some(load) = loads.get_mut(&extension_id) {
+                        agent_spi::agent_registry(cx).insert(descriptor);
+                        load.acp_profiles.push(profile_id);
+                    } else {
+                        return;
+                    }
+                    drop(loads);
                     agent_spi::notify_agent_registry_changed(cx);
                 });
             })
@@ -217,23 +248,89 @@ impl ExtensionAgentContributionProxy for ExtensionAgentBridge {
     }
 
     fn unregister_agent_contributions(&self, extension_id: Arc<str>, cx: &mut App) {
-        *self
-            .generations
-            .lock()
-            .entry(extension_id.clone())
-            .or_default() += 1;
-        let owner = extension_id.to_string();
-        agent_spi::agent_tool_registry(cx).remove_owned_by(&owner);
-        agent_spi::slash_command_registry(cx).remove_owned_by(&owner);
-        agent_spi::context_provider_registry(cx).remove_owned_by(&owner);
-        let removed_agents = self.acp_agents.lock().remove(&extension_id);
-        if let Some(profile_ids) = removed_agents {
+        let Some(load) = self.loads.lock().remove(&extension_id) else {
+            return;
+        };
+        load.lifetime.cancel();
+        agent_spi::agent_tool_registry(cx).remove_owned_by(&extension_id);
+        agent_spi::slash_command_registry(cx).remove_owned_by(&extension_id);
+        agent_spi::context_provider_registry(cx).remove_owned_by(&extension_id);
+        if !load.acp_profiles.is_empty() {
             let registry = agent_spi::agent_registry(cx);
-            for profile_id in profile_ids {
+            for profile_id in load.acp_profiles {
                 registry.remove(&profile_id);
             }
             agent_spi::notify_agent_registry_changed(cx);
         }
+    }
+}
+
+fn model_tool_name(owner: &str, name: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update((owner.len() as u64).to_be_bytes());
+    hash.update(owner.as_bytes());
+    hash.update(name.as_bytes());
+    let digest = format!("{:x}", hash.finalize());
+    let label = name
+        .chars()
+        .take(32)
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    format!("ext_{label}_{digest:.24}")
+}
+
+async fn run_while_loaded<T>(
+    lifetime: &CancellationToken,
+    operation: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    match lifetime.run_until_cancelled(operation).await {
+        Some(result) if !lifetime.is_cancelled() => result,
+        _ => anyhow::bail!("the extension was unloaded"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        future,
+        pin::pin,
+        task::{Context, Waker},
+    };
+
+    #[test]
+    fn model_names_are_bounded_and_use_owner_and_original_spelling() {
+        let name = "name.with spaces/or unicode 🚀".repeat(10);
+        let model_name = model_tool_name("first", &name);
+        assert!(model_name.len() <= 64);
+        assert!(
+            model_name
+                .bytes()
+                .all(|byte| { byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') })
+        );
+        assert_eq!(model_name, model_tool_name("first", &name));
+        assert_ne!(model_name, model_tool_name("second", &name));
+        assert_ne!(
+            model_name,
+            model_tool_name("first", &format!("{name}.alternative"))
+        );
+    }
+
+    #[test]
+    fn unload_cancels_an_in_flight_contribution() {
+        let lifetime = CancellationToken::new();
+        let mut call = pin!(run_while_loaded(&lifetime, future::pending::<Result<()>>()));
+        let context = &mut Context::from_waker(Waker::noop());
+        assert!(call.as_mut().poll(context).is_pending());
+        lifetime.cancel();
+        let failure = smol::block_on(call).unwrap_err();
+        assert_eq!(failure.to_string(), "the extension was unloaded");
     }
 }
 
@@ -247,6 +344,8 @@ fn tool_permission(permission: AgentToolPermission) -> ToolPermissionRequirement
 
 struct ExtensionAgentTool {
     extension: Arc<dyn Extension>,
+    lifetime: CancellationToken,
+    model_name: String,
     name: Arc<str>,
     description: String,
     input_schema: Value,
@@ -257,7 +356,7 @@ struct ExtensionAgentTool {
 impl AgentTool for ExtensionAgentTool {
     fn definition(&self) -> ModelToolDefinition {
         ModelToolDefinition {
-            name: self.name.to_string(),
+            name: self.model_name.clone(),
             description: self.description.clone(),
             input_schema: self.input_schema.clone(),
         }
@@ -276,18 +375,24 @@ impl AgentTool for ExtensionAgentTool {
     }
 
     async fn execute(&self, input: Value, context: &ToolExecutionContext) -> Result<String> {
-        self.extension
-            .run_agent_tool(
-                self.name.clone(),
-                input.to_string(),
-                context.working_directory.to_string_lossy().into_owned(),
-            )
+        context
+            .cancellation
+            .run_until_cancelled(run_while_loaded(
+                &self.lifetime,
+                self.extension.run_agent_tool(
+                    self.name.clone(),
+                    input.to_string(),
+                    context.working_directory.to_string_lossy().into_owned(),
+                ),
+            ))
             .await
+            .context("the tool call was cancelled")?
     }
 }
 
 struct ExtensionSlashCommand {
     extension: Arc<dyn Extension>,
+    lifetime: CancellationToken,
     command: SlashCommand,
 }
 
@@ -298,16 +403,24 @@ impl SlashCommandProvider for ExtensionSlashCommand {
     }
 
     async fn run(&self, arguments: String, working_directory: Option<PathBuf>) -> Result<String> {
-        let worktree = working_directory
-            .map(|root| Arc::new(DirectoryWorktree { root }) as Arc<dyn WorktreeDelegate>);
-        self.extension
-            .run_slash_command(Arc::from(self.command.name.as_str()), arguments, worktree)
-            .await
+        let worktree = working_directory.map(|root| {
+            Arc::new(DirectoryWorktree { root: Some(root) }) as Arc<dyn WorktreeDelegate>
+        });
+        run_while_loaded(
+            &self.lifetime,
+            self.extension.run_slash_command(
+                Arc::from(self.command.name.as_str()),
+                arguments,
+                worktree,
+            ),
+        )
+        .await
     }
 }
 
 struct ExtensionContextProvider {
     extension: Arc<dyn Extension>,
+    lifetime: CancellationToken,
     name: Arc<str>,
     description: String,
 }
@@ -319,16 +432,17 @@ impl ContextProvider for ExtensionContextProvider {
     }
 
     async fn items(&self, query: String, working_directory: PathBuf) -> Result<Vec<ContextItem>> {
-        let items = self
-            .extension
-            .context_items(
+        let items = run_while_loaded(
+            &self.lifetime,
+            self.extension.context_items(
                 self.name.clone(),
                 query,
                 Arc::new(DirectoryWorktree {
-                    root: working_directory,
+                    root: Some(working_directory),
                 }),
-            )
-            .await?;
+            ),
+        )
+        .await?;
         Ok(items
             .into_iter()
             .map(|item| ContextItem {
@@ -339,28 +453,28 @@ impl ContextProvider for ExtensionContextProvider {
     }
 
     async fn item_text(&self, item_id: String, working_directory: PathBuf) -> Result<String> {
-        self.extension
-            .context_item_text(
+        run_while_loaded(
+            &self.lifetime,
+            self.extension.context_item_text(
                 self.name.clone(),
                 item_id,
                 Arc::new(DirectoryWorktree {
-                    root: working_directory,
+                    root: Some(working_directory),
                 }),
-            )
-            .await
+            ),
+        )
+        .await
     }
 }
 
 /// A chat's working directory, offered to an extension where it expects a worktree.
 struct DirectoryWorktree {
-    root: PathBuf,
+    root: Option<PathBuf>,
 }
 
 impl DirectoryWorktree {
-    fn home() -> Self {
-        Self {
-            root: util::paths::home_dir().clone(),
-        }
+    fn discovery() -> Self {
+        Self { root: None }
     }
 }
 
@@ -371,26 +485,60 @@ impl WorktreeDelegate for DirectoryWorktree {
     }
 
     fn root_path(&self) -> String {
-        self.root.to_string_lossy().into_owned()
+        self.root
+            .as_deref()
+            .map_or_else(String::new, |root| root.display().to_string())
     }
 
     async fn read_text_file(&self, path: &RelPath) -> Result<String> {
-        let path = self.root.join(path.as_std_path());
-        smol::fs::read_to_string(&path)
-            .await
-            .with_context(|| format!("reading {}", path.display()))
+        const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
+        let root = self
+            .root
+            .clone()
+            .context("no worktree is available during ACP discovery")?;
+        let path = path.as_std_path().to_path_buf();
+        ensure!(
+            root.is_absolute(),
+            "extension worktree root must be absolute"
+        );
+        smol::unblock(move || {
+            let directory = Dir::open_ambient_dir(root, ambient_authority())?;
+            ensure!(
+                directory.metadata(&path)?.is_file(),
+                "extension worktree reads require regular files"
+            );
+            let mut text = String::new();
+            directory
+                .open(&path)?
+                .take(MAX_TEXT_BYTES + 1)
+                .read_to_string(&mut text)?;
+            ensure!(
+                text.len() as u64 <= MAX_TEXT_BYTES,
+                "extension worktree file exceeds the read limit"
+            );
+            Ok(text)
+        })
+        .await
     }
 
     async fn which(&self, binary_name: String) -> Option<String> {
+        let mut components = Path::new(&binary_name).components();
+        if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
+            return None;
+        }
         let path = std::env::var_os("PATH")?;
-        std::env::split_paths(&path)
-            .map(|directory| directory.join(&binary_name))
-            .find(|candidate| candidate.is_file())
-            .map(|candidate| candidate.to_string_lossy().into_owned())
+        smol::unblock(move || {
+            std::env::split_paths(&path)
+                .filter(|directory| directory.is_absolute())
+                .map(|directory| directory.join(&binary_name))
+                .find(|candidate| agent_harness::executable::runnable(candidate))
+                .and_then(|candidate| candidate.into_os_string().into_string().ok())
+        })
+        .await
     }
 
     async fn shell_env(&self) -> Vec<(String, String)> {
-        std::env::vars().collect()
+        Vec::new()
     }
 }
 
@@ -412,6 +560,7 @@ fn acp_agent_descriptor(
     agent_id: &Arc<str>,
     entry: &AcpAgentManifestEntry,
     command: extension::Command,
+    lifetime: agent_spi::CancellationToken,
 ) -> HarnessDescriptor {
     let profile_id = AgentProfileId::new(format!("extension.{extension_id}.{agent_id}"));
     let mut config = AcpAgentConfig::new(
@@ -419,8 +568,8 @@ fn acp_agent_descriptor(
         entry.name.clone(),
         command.command.to_string_lossy().into_owned(),
     )
-    .with_args(command.args)
-    .with_env(command.env);
+    .with_args(command.args);
+    let executable = command.command;
     let modes = entry
         .permission_modes
         .iter()
@@ -441,7 +590,13 @@ fn acp_agent_descriptor(
     HarnessDescriptor::new(
         profile_id,
         SharedString::from(entry.name.clone()),
-        move || Arc::new(AcpHarness::from_config(config.clone())),
+        move || {
+            Arc::new(
+                AcpHarness::from_config(config.clone())
+                    .with_executable(executable.clone())
+                    .with_extension_lifetime(lifetime.clone()),
+            )
+        },
     )
     .with_priority(100)
     .with_permission_choices(permission_choices)

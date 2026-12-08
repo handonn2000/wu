@@ -9,7 +9,7 @@ use agent_spi::{
     ChatListPrefs, ChatOutcome, ChatSort, RunSettings, SavedMessage, SavedTranscript,
     SerializedEntry, SessionDelta, SessionFilter, SessionMetadata, SessionStorageBackend,
 };
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use collections::{HashMap, HashSet};
 use futures::{FutureExt as _, future::Shared};
 use gpui::{
@@ -900,30 +900,29 @@ impl AgentStore {
         if let Some(session) = self.loaded_session(id) {
             return Task::ready(Ok(session));
         }
-        let Some(metadata) = self
-            .sessions
-            .iter()
-            .find(|metadata| metadata.id == id)
-            .cloned()
-        else {
+        if !self.sessions.iter().any(|metadata| metadata.id == id) {
             return Task::ready(Err(anyhow::anyhow!("chat {id} not found")));
-        };
+        }
+        let session_id = id.to_owned();
         let storage = self.storage.clone();
         cx.spawn(async move |this, cx| {
-            let session_id = metadata.id.clone();
             let entries = cx
                 .background_spawn({
+                    let session_id = session_id.clone();
                     let storage = storage.clone();
                     async move { storage.load_transcript(&session_id).await }
                 })
                 .await?;
             this.update(cx, |this, cx| {
-                if let Some(session) = this.loaded_session(&metadata.id) {
+                if let Some(session) = this.loaded_session(&session_id) {
                     return Ok(session);
                 }
-                if !this.sessions.iter().any(|known| known.id == metadata.id) {
-                    anyhow::bail!("chat {} was deleted", metadata.id);
-                }
+                let metadata = this
+                    .sessions
+                    .iter()
+                    .find(|known| known.id == session_id)
+                    .cloned()
+                    .with_context(|| format!("chat {session_id} was deleted"))?;
                 let languages = this.languages.clone();
                 let (harness, agent_loop) = this.harness_and_loop(&metadata.kind);
                 let pending_write = this.metadata_writes.remove(&metadata.id);
@@ -932,7 +931,7 @@ impl AgentStore {
                         storage, harness, agent_loop, metadata, entries, languages, cx,
                     );
                     if let Some(pending_write) = pending_write {
-                        session.save_metadata_task = pending_write;
+                        session.save_task = pending_write;
                     }
                     session
                 });

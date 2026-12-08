@@ -72,8 +72,8 @@ use image_store::{ImageItemEvent, ImageStoreEvent};
 
 use ::git::{blame::Blame, status::FileStatus};
 use gpui::{
-    App, AppContext, AsyncApp, BorrowAppContext, Context, Entity, EventEmitter, Hsla, SharedString,
-    Task, TaskExt, WeakEntity, Window,
+    App, AppContext, AsyncApp, BorrowAppContext, Context, Entity, EventEmitter, Global, Hsla,
+    SharedString, Task, TaskExt, WeakEntity, Window,
 };
 use i18n::{n, t};
 use language::{
@@ -225,6 +225,9 @@ pub struct Project {
     search_excluded_history: SearchHistory,
     environment: Entity<ProjectEnvironment>,
     settings_observer: Entity<SettingsObserver>,
+    snippets: Entity<SnippetProvider>,
+    toolchain_store: Entity<ToolchainStore>,
+    breakpoint_store: Entity<BreakpointStore>,
     extensions: ProjectExtensions,
     downloading_files: Arc<Mutex<HashMap<(WorktreeId, String), DownloadingFile>>>,
     last_worktree_paths: WorktreePaths,
@@ -1046,8 +1049,21 @@ pub enum PulledDiagnostics {
     },
 }
 
+struct ProjectDebuggerEnabled(bool);
+
+impl Global for ProjectDebuggerEnabled {}
+
 impl Project {
     pub fn init(_client: &Arc<Client>, _cx: &mut App) {}
+
+    pub fn set_debugger_enabled(enabled: bool, cx: &mut App) {
+        cx.set_global(ProjectDebuggerEnabled(enabled));
+    }
+
+    fn debugger_enabled(cx: &App) -> bool {
+        cx.try_global::<ProjectDebuggerEnabled>()
+            .is_none_or(|enabled| enabled.0)
+    }
 
     pub fn local(
         client: Arc<Client>,
@@ -1099,20 +1115,21 @@ impl Project {
             let breakpoint_store =
                 cx.new(|_| BreakpointStore::local(worktree_store.clone(), buffer_store.clone()));
 
-            let dap_store = cx.new(|cx| {
-                DapStore::new_local(
-                    client.http_client(),
-                    node.clone(),
-                    fs.clone(),
-                    environment.clone(),
-                    toolchain_store.read(cx).as_language_toolchain_store(),
-                    worktree_store.clone(),
-                    breakpoint_store.clone(),
-                    false,
-                    cx,
-                )
+            let dap_store = Self::debugger_enabled(cx).then(|| {
+                cx.new(|cx| {
+                    DapStore::new_local(
+                        client.http_client(),
+                        node.clone(),
+                        fs.clone(),
+                        environment.clone(),
+                        toolchain_store.read(cx).as_language_toolchain_store(),
+                        worktree_store.clone(),
+                        breakpoint_store.clone(),
+                        false,
+                        cx,
+                    )
+                })
             });
-            cx.subscribe(&dap_store, Self::on_dap_store_event).detach();
 
             let image_store = cx.new(|cx| ImageStore::local(worktree_store.clone(), cx));
             cx.subscribe(&image_store, Self::on_image_store_event)
@@ -1183,6 +1200,10 @@ impl Project {
             });
 
             cx.subscribe(&lsp_store, Self::on_lsp_store_event).detach();
+            let mut subscriptions = vec![cx.on_release(Self::release)];
+            if let Some(dap_store) = &dap_store {
+                subscriptions.push(cx.subscribe(dap_store, Self::on_dap_store_event));
+            }
 
             Self {
                 worktree_store,
@@ -1190,7 +1211,7 @@ impl Project {
                 image_store,
                 lsp_store,
                 git_store,
-                _subscriptions: vec![cx.on_release(Self::release)],
+                _subscriptions: subscriptions,
                 active_entry: None,
                 languages,
                 client,
@@ -1214,11 +1235,10 @@ impl Project {
                 search_included_history: Self::new_search_history(),
                 search_excluded_history: Self::new_search_history(),
 
-                extensions: ProjectExtensions::default()
-                    .with(snippets)
-                    .with(toolchain_store)
-                    .with(breakpoint_store)
-                    .with(dap_store),
+                snippets,
+                toolchain_store,
+                breakpoint_store,
+                extensions: ProjectExtensions::default().with_optional(dap_store),
 
                 downloading_files: Default::default(),
                 last_worktree_paths: WorktreePaths::default(),
@@ -1330,17 +1350,19 @@ impl Project {
                 )
             });
 
-            let dap_store = cx.new(|cx| {
-                DapStore::new_remote(
-                    REMOTE_SERVER_PROJECT_ID,
-                    remote.clone(),
-                    breakpoint_store.clone(),
-                    worktree_store.clone(),
-                    node.clone(),
-                    client.http_client(),
-                    fs.clone(),
-                    cx,
-                )
+            let dap_store = Self::debugger_enabled(cx).then(|| {
+                cx.new(|cx| {
+                    DapStore::new_remote(
+                        REMOTE_SERVER_PROJECT_ID,
+                        remote.clone(),
+                        breakpoint_store.clone(),
+                        worktree_store.clone(),
+                        node.clone(),
+                        client.http_client(),
+                        fs.clone(),
+                        cx,
+                    )
+                })
             });
 
             let git_store = cx.new(|cx| {
@@ -1428,11 +1450,10 @@ impl Project {
                 search_included_history: Self::new_search_history(),
                 search_excluded_history: Self::new_search_history(),
 
-                extensions: ProjectExtensions::default()
-                    .with(snippets)
-                    .with(toolchain_store)
-                    .with(breakpoint_store.clone())
-                    .with(dap_store.clone()),
+                snippets,
+                toolchain_store,
+                breakpoint_store,
+                extensions: ProjectExtensions::default().with_optional(dap_store.clone()),
                 downloading_files: Default::default(),
                 last_worktree_paths: WorktreePaths::default(),
             };
@@ -1442,8 +1463,10 @@ impl Project {
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.buffer_store);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.worktree_store);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.lsp_store);
-            remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &dap_store);
-            remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &breakpoint_store);
+            if let Some(dap_store) = &dap_store {
+                remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, dap_store);
+            }
+            remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.breakpoint_store);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.settings_observer);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.git_store);
 
@@ -1469,7 +1492,9 @@ impl Project {
             SettingsObserver::init(&remote_proto);
             TaskStore::init(Some(&remote_proto));
             ToolchainStore::init(&remote_proto);
-            DapStore::init(&remote_proto, cx);
+            if dap_store.is_some() {
+                DapStore::init(&remote_proto, cx);
+            }
             BreakpointStore::init(&remote_proto);
             GitStore::init(&remote_proto);
 
@@ -1639,19 +1664,24 @@ impl Project {
     }
 
     #[inline]
+    pub fn try_dap_store(&self) -> Option<Entity<DapStore>> {
+        self.extensions.get::<DapStore>()
+    }
+
+    #[inline]
     pub fn bookmark_store(&self) -> Entity<BookmarkStore> {
         self.bookmark_store.clone()
     }
 
     #[inline]
     pub fn breakpoint_store(&self) -> Entity<BreakpointStore> {
-        self.extensions.required::<BreakpointStore>()
+        self.breakpoint_store.clone()
     }
 
     pub fn active_debug_session(&self, cx: &App) -> Option<(Entity<Session>, ActiveStackFrame)> {
         let active_position = self.breakpoint_store().read(cx).active_position()?;
         let session = self
-            .dap_store()
+            .try_dap_store()?
             .read(cx)
             .session_by_id(active_position.session_id)?;
         Some((session, active_position.clone()))
@@ -1805,7 +1835,7 @@ impl Project {
 
     #[inline]
     pub fn snippets(&self) -> Entity<SnippetProvider> {
-        self.extensions.required::<SnippetProvider>()
+        self.snippets.clone()
     }
 
     /// The domain stores this project carries besides its core ones.
@@ -3301,7 +3331,7 @@ impl Project {
     }
 
     pub fn toolchain_store(&self) -> Option<Entity<ToolchainStore>> {
-        self.extensions.get::<ToolchainStore>()
+        Some(self.toolchain_store.clone())
     }
     pub fn activate_toolchain(
         &self,
@@ -3750,6 +3780,9 @@ impl Project {
         range: Range<text::Anchor>,
         cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<Vec<InlayHint>>> {
+        let Some(dap_store) = self.try_dap_store() else {
+            return Task::ready(Ok(Vec::new()));
+        };
         let snapshot = buffer_handle.read(cx).snapshot();
 
         let captures =
@@ -3762,9 +3795,9 @@ impl Project {
         let inline_value_locations = provide_inline_values(captures, &snapshot, row);
 
         let stack_frame_id = active_stack_frame.stack_frame_id;
-        cx.spawn(async move |this, cx| {
-            this.update(cx, |project, cx| {
-                project.dap_store().update(cx, |dap_store, cx| {
+        cx.spawn(async move |_, cx| {
+            dap_store
+                .update(cx, |dap_store, cx| {
                     dap_store.resolve_inline_value_locations(
                         session,
                         stack_frame_id,
@@ -3773,8 +3806,7 @@ impl Project {
                         cx,
                     )
                 })
-            })?
-            .await
+                .await
         })
     }
 

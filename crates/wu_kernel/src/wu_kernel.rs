@@ -164,6 +164,12 @@ pub enum KernelError {
     NotReloadable { plugin_id: PluginId },
     #[error("deactivation of plugin `{plugin_id}` was vetoed by a guard")]
     DeactivationVetoed { plugin_id: PluginId },
+    #[error("a deactivation guard for plugin `{plugin_id}` failed: {reason}")]
+    DeactivationGuardFailed { plugin_id: PluginId, reason: String },
+    #[error("deactivation of plugin `{plugin_id}` was superseded by a lifecycle change")]
+    DeactivationSuperseded { plugin_id: PluginId },
+    #[error("plugin `{plugin_id}` is already being activated")]
+    ActivationInProgress { plugin_id: PluginId },
     #[error("plugin `{plugin_id}` failed to activate: {reason}")]
     ActivationFailed { plugin_id: PluginId, reason: String },
 }
@@ -246,6 +252,12 @@ impl PluginManifest {
 
 type BeforeDeactivateGuard = Rc<dyn Fn(&mut App) -> Task<Result<bool>>>;
 
+struct DeactivationSnapshot {
+    plugin_id: PluginId,
+    transition_revision: u64,
+    guards: Vec<BeforeDeactivateGuard>,
+}
+
 /// Reversible side-effect scope bound to a plugin's active lifetime.
 ///
 /// Effects, retained GPUI [`Subscription`]s, and retained [`Task`]s are disposed in strict
@@ -304,7 +316,9 @@ struct RegisteredPlugin {
     plugin: Arc<dyn Plugin>,
     manifest: PluginManifest,
     active: bool,
-    ever_activated: bool,
+    activation_attempted: bool,
+    activating: bool,
+    transition_revision: u64,
     scope: EffectScope,
 }
 
@@ -381,7 +395,9 @@ impl PluginRegistry {
                 plugin,
                 manifest,
                 active: false,
-                ever_activated: false,
+                activation_attempted: false,
+                activating: false,
+                transition_revision: 0,
                 scope: EffectScope::default(),
             },
         );
@@ -499,15 +515,25 @@ impl PluginRegistry {
         plugin_id: &PluginId,
         cx: &mut App,
     ) -> std::result::Result<Vec<PluginId>, KernelError> {
-        let target_ids = self.collect_required_inactive_closure(plugin_id)?;
-        if target_ids.is_empty() {
+        if let Some(registered) = self
+            .foreground_state
+            .borrow_mut()
+            .plugins
+            .get_mut(plugin_id)
+            && registered.active
+        {
+            // An explicit enable supersedes any pending disable, even if no work is needed yet.
+            registered.transition_revision = registered.transition_revision.wrapping_add(1);
             return Ok(Vec::new());
         }
+        let target_ids = self.collect_required_inactive_closure(plugin_id)?;
         let ordered = self.resolve_activation_order(&target_ids)?;
         self.activate_ordered(&ordered, cx)
     }
 
     /// Activates all currently inactive registered plugins in deterministic topological order.
+    /// A completed one-shot initializer commits preceding activation because it may leave
+    /// effects outside its scope. Failed activation rolls back subsequent reloadable plugins.
     pub fn activate_all(&self, cx: &mut App) -> std::result::Result<Vec<PluginId>, KernelError> {
         let target_ids: BTreeSet<PluginId> = {
             let state = self.foreground_state.borrow();
@@ -533,16 +559,22 @@ impl PluginRegistry {
         cx: &mut App,
     ) -> std::result::Result<Vec<PluginId>, KernelError> {
         let deactivation_order = self.collect_active_deactivation_order(plugin_id)?;
-        if deactivation_order.is_empty() {
-            return Ok(Vec::new());
-        }
-        for current_id in &deactivation_order {
+        self.deactivate_ordered(deactivation_order.iter(), cx);
+        Ok(deactivation_order)
+    }
+
+    fn deactivate_ordered<'a>(&self, order: impl IntoIterator<Item = &'a PluginId>, cx: &mut App) {
+        for current_id in order {
             let mut scope_to_dispose = {
                 let mut state = self.foreground_state.borrow_mut();
                 let Some(registered) = state.plugins.get_mut(current_id) else {
                     continue;
                 };
+                if !registered.active {
+                    continue;
+                }
                 registered.active = false;
+                registered.transition_revision = registered.transition_revision.wrapping_add(1);
                 let scope = std::mem::take(&mut registered.scope);
                 state
                     .activation_sequence
@@ -551,7 +583,6 @@ impl PluginRegistry {
             };
             scope_to_dispose.dispose(cx);
         }
-        Ok(deactivation_order)
     }
 
     /// Runs async `on_before_deactivate` guards for `plugin_id` and its active dependents before
@@ -569,36 +600,92 @@ impl PluginRegistry {
             return Task::ready(Ok(Vec::new()));
         }
 
-        let guards: Vec<(PluginId, Vec<BeforeDeactivateGuard>)> = {
-            let state = self.foreground_state.borrow();
+        let guarded_plugins = {
+            let mut state = self.foreground_state.borrow_mut();
+            if let Some(registered) = state.plugins.get_mut(plugin_id) {
+                registered.transition_revision = registered.transition_revision.wrapping_add(1);
+            }
             deactivation_order
                 .iter()
                 .filter_map(|current_id| {
-                    state.plugins.get(current_id).map(|registered| {
-                        (
-                            current_id.clone(),
-                            registered.scope.before_deactivate.clone(),
-                        )
-                    })
+                    state
+                        .plugins
+                        .get(current_id)
+                        .map(|registered| DeactivationSnapshot {
+                            plugin_id: current_id.clone(),
+                            transition_revision: registered.transition_revision,
+                            guards: registered.scope.before_deactivate.clone(),
+                        })
                 })
-                .collect()
+                .collect::<Vec<_>>()
         };
 
         let registry = self.clone();
         let target_id = plugin_id.clone();
         cx.spawn(async move |cx| {
-            for (guard_owner, owner_guards) in guards {
-                for guard in owner_guards {
-                    let allowed = cx.update(|cx| guard(cx)).await.unwrap_or(false);
-                    if !allowed {
-                        return Err(KernelError::DeactivationVetoed {
-                            plugin_id: guard_owner,
-                        });
+            for snapshot in &guarded_plugins {
+                for guard in &snapshot.guards {
+                    registry.validate_deactivation(
+                        &target_id,
+                        &deactivation_order,
+                        &guarded_plugins,
+                    )?;
+                    let decision = cx.update(|cx| guard(cx)).await;
+                    registry.validate_deactivation(
+                        &target_id,
+                        &deactivation_order,
+                        &guarded_plugins,
+                    )?;
+                    match decision {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            return Err(KernelError::DeactivationVetoed {
+                                plugin_id: snapshot.plugin_id.clone(),
+                            });
+                        }
+                        Err(error) => {
+                            return Err(KernelError::DeactivationGuardFailed {
+                                plugin_id: snapshot.plugin_id.clone(),
+                                reason: format!("{error:#}"),
+                            });
+                        }
                     }
                 }
             }
-            cx.update(|cx| registry.deactivate_plugin(&target_id, cx))
+            cx.update(|cx| {
+                registry.validate_deactivation(
+                    &target_id,
+                    &deactivation_order,
+                    &guarded_plugins,
+                )?;
+                registry.deactivate_ordered(deactivation_order.iter(), cx);
+                Ok(deactivation_order)
+            })
         })
+    }
+
+    fn validate_deactivation(
+        &self,
+        plugin_id: &PluginId,
+        expected_order: &[PluginId],
+        guarded_plugins: &[DeactivationSnapshot],
+    ) -> std::result::Result<(), KernelError> {
+        let current_order = self.collect_active_deactivation_order(plugin_id)?;
+        let state = self.foreground_state.borrow();
+        if current_order != expected_order
+            || guarded_plugins.iter().any(|snapshot| {
+                state
+                    .plugins
+                    .get(&snapshot.plugin_id)
+                    .map(|plugin| plugin.transition_revision)
+                    != Some(snapshot.transition_revision)
+            })
+        {
+            return Err(KernelError::DeactivationSuperseded {
+                plugin_id: plugin_id.clone(),
+            });
+        }
+        Ok(())
     }
 
     fn collect_required_inactive_closure(
@@ -674,7 +761,12 @@ impl PluginRegistry {
                     plugin_id: target_id.clone(),
                 });
             };
-            if !registered.manifest.reloadable && registered.ever_activated {
+            if registered.activating {
+                return Err(KernelError::ActivationInProgress {
+                    plugin_id: target_id.clone(),
+                });
+            }
+            if !registered.manifest.reloadable && registered.activation_attempted {
                 return Err(KernelError::NotReloadable {
                     plugin_id: target_id.clone(),
                 });
@@ -787,54 +879,105 @@ impl PluginRegistry {
         ordered: &[PluginId],
         cx: &mut App,
     ) -> std::result::Result<Vec<PluginId>, KernelError> {
+        let previously_active: HashSet<_> = self.active_plugins().into_iter().collect();
         let mut activated = Vec::with_capacity(ordered.len());
         for plugin_id in ordered {
-            let (plugin, manifest) = {
-                let state = self.foreground_state.borrow();
-                let Some(registered) = state.plugins.get(plugin_id) else {
-                    return Err(KernelError::UnknownPlugin {
-                        plugin_id: plugin_id.clone(),
-                    });
-                };
-                if !registered.manifest.reloadable && registered.ever_activated {
-                    return Err(KernelError::NotReloadable {
-                        plugin_id: plugin_id.clone(),
-                    });
-                }
-                (registered.plugin.clone(), registered.manifest.clone())
-            };
-
-            let mut effect_scope = EffectScope::default();
-            let activation_result = {
-                let mut plugin_context = PluginContext {
-                    manifest: &manifest,
-                    scope: &mut effect_scope,
-                    registry: self,
-                };
-                plugin.activate(&mut plugin_context, cx)
-            };
-
-            if let Err(error) = activation_result {
-                // Roll back any services or effects registered before the failure.
-                effect_scope.dispose(cx);
-                return Err(KernelError::ActivationFailed {
-                    plugin_id: plugin_id.clone(),
-                    reason: format!("{error:#}"),
-                });
-            }
-
-            {
-                let mut state = self.foreground_state.borrow_mut();
-                if let Some(registered) = state.plugins.get_mut(plugin_id) {
-                    registered.active = true;
-                    registered.ever_activated = true;
-                    registered.scope = effect_scope;
-                    state.activation_sequence.push(plugin_id.clone());
+            match self.activate_one(plugin_id, cx) {
+                Ok(true) => activated.push(plugin_id.clone()),
+                Ok(false) => {}
+                Err(error) => {
+                    let rollback = {
+                        let state = self.foreground_state.borrow();
+                        // A one-shot initializer may leave effects the kernel cannot undo. Keep
+                        // it and the services it could have obtained up to that point.
+                        state
+                            .activation_sequence
+                            .iter()
+                            .rev()
+                            .filter(|id| !previously_active.contains(*id))
+                            .take_while(|id| {
+                                state
+                                    .plugins
+                                    .get(*id)
+                                    .is_some_and(|plugin| plugin.manifest.reloadable)
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    };
+                    self.deactivate_ordered(rollback.iter(), cx);
+                    return Err(error);
                 }
             }
-            activated.push(plugin_id.clone());
         }
         Ok(activated)
+    }
+
+    fn activate_one(
+        &self,
+        plugin_id: &PluginId,
+        cx: &mut App,
+    ) -> std::result::Result<bool, KernelError> {
+        let (plugin, manifest) = {
+            let mut state = self.foreground_state.borrow_mut();
+            let registered =
+                state
+                    .plugins
+                    .get_mut(plugin_id)
+                    .ok_or_else(|| KernelError::UnknownPlugin {
+                        plugin_id: plugin_id.clone(),
+                    })?;
+            if registered.active {
+                return Ok(false);
+            }
+            if registered.activating {
+                return Err(KernelError::ActivationInProgress {
+                    plugin_id: plugin_id.clone(),
+                });
+            }
+            if !registered.manifest.reloadable && registered.activation_attempted {
+                return Err(KernelError::NotReloadable {
+                    plugin_id: plugin_id.clone(),
+                });
+            }
+            registered.activation_attempted = true;
+            registered.activating = true;
+            (registered.plugin.clone(), registered.manifest.clone())
+        };
+
+        let mut scope = EffectScope::default();
+        let result = plugin.activate(
+            &mut PluginContext {
+                manifest: &manifest,
+                scope: &mut scope,
+                registry: self,
+            },
+            cx,
+        );
+
+        if let Err(error) = result {
+            scope.dispose(cx);
+            if let Some(registered) = self
+                .foreground_state
+                .borrow_mut()
+                .plugins
+                .get_mut(plugin_id)
+            {
+                registered.activating = false;
+            }
+            return Err(KernelError::ActivationFailed {
+                plugin_id: plugin_id.clone(),
+                reason: format!("{error:#}"),
+            });
+        }
+        let mut state = self.foreground_state.borrow_mut();
+        if let Some(registered) = state.plugins.get_mut(plugin_id) {
+            registered.activating = false;
+            registered.active = true;
+            registered.transition_revision = registered.transition_revision.wrapping_add(1);
+            registered.scope = scope;
+            state.activation_sequence.push(plugin_id.clone());
+        }
+        Ok(true)
     }
 
     fn collect_active_deactivation_order(
@@ -943,15 +1086,6 @@ impl PluginRegistry {
         Ok(())
     }
 
-    fn remove_shared(&self, descriptor: ServiceDescriptor, owner: &PluginId) {
-        let mut shared = self.shared_services.write();
-        if let Some(existing) = shared.get(&descriptor.type_id)
-            && &existing.owner == owner
-        {
-            shared.remove(&descriptor.type_id);
-        }
-    }
-
     fn insert_foreground<T: 'static>(
         &self,
         plugin_id: &PluginId,
@@ -976,15 +1110,6 @@ impl PluginRegistry {
             },
         );
         Ok(())
-    }
-
-    fn remove_foreground(&self, descriptor: ServiceDescriptor, owner: &PluginId) {
-        let mut state = self.foreground_state.borrow_mut();
-        if let Some(existing) = state.foreground_services.get(&descriptor.type_id)
-            && &existing.owner == owner
-        {
-            state.foreground_services.remove(&descriptor.type_id);
-        }
     }
 }
 
@@ -1110,10 +1235,23 @@ impl<'a> PluginContext<'a> {
             });
         }
         let owner = self.manifest.id.clone();
-        let registry = self.registry.clone();
+        let shared_services = Arc::downgrade(&self.registry.shared_services);
         self.registry.insert_shared(&owner, key, service)?;
         self.scope.effect(move |_cx| {
-            registry.remove_shared(descriptor, &owner);
+            if let Some(shared_services) = shared_services.upgrade() {
+                let removed = {
+                    let mut entries = shared_services.write();
+                    if entries
+                        .get(&descriptor.type_id)
+                        .is_some_and(|entry| entry.owner == owner)
+                    {
+                        entries.remove(&descriptor.type_id)
+                    } else {
+                        None
+                    }
+                };
+                drop(removed);
+            }
         });
         Ok(())
     }
@@ -1131,10 +1269,24 @@ impl<'a> PluginContext<'a> {
             });
         }
         let owner = self.manifest.id.clone();
-        let registry = self.registry.clone();
+        let foreground_state = Rc::downgrade(&self.registry.foreground_state);
         self.registry.insert_foreground(&owner, key, entity)?;
         self.scope.effect(move |_cx| {
-            registry.remove_foreground(descriptor, &owner);
+            if let Some(foreground_state) = foreground_state.upgrade() {
+                let removed = {
+                    let mut state = foreground_state.borrow_mut();
+                    let entries = &mut state.foreground_services;
+                    if entries
+                        .get(&descriptor.type_id)
+                        .is_some_and(|entry| entry.owner == owner)
+                    {
+                        entries.remove(&descriptor.type_id)
+                    } else {
+                        None
+                    }
+                };
+                drop(removed);
+            }
         });
         Ok(())
     }
@@ -1598,6 +1750,116 @@ mod tests {
     }
 
     #[gpui::test]
+    fn failed_batch_undoes_new_dependencies_in_reverse_order(cx: &mut TestAppContext) {
+        let registry = PluginRegistry::new();
+        let cleanup_order = Arc::new(Mutex::new(Vec::new()));
+        let existing = PluginId::from("plugin.existing");
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new(existing.clone(), "Existing".into()).provides_shared(&KEY_A),
+                |context, _| Ok(context.provide_shared(&KEY_A, Arc::new(ServiceA))?),
+            ))
+            .unwrap();
+        cx.update(|cx| registry.activate_plugin(&existing, cx))
+            .unwrap();
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new("plugin.dependency".into(), "Dependency".into())
+                    .requires_shared(&KEY_A)
+                    .provides_shared(&KEY_B),
+                {
+                    let cleanup_order = cleanup_order.clone();
+                    move |context, _| {
+                        context.provide_shared(&KEY_B, Arc::new(ServiceB))?;
+                        let cleanup_order = cleanup_order.clone();
+                        context
+                            .effects()
+                            .effect(move |_| cleanup_order.lock().push("dependency"));
+                        Ok(())
+                    }
+                },
+            ))
+            .unwrap();
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new("plugin.middle".into(), "Middle".into())
+                    .requires_shared(&KEY_B)
+                    .provides_shared(&KEY_C),
+                {
+                    let cleanup_order = cleanup_order.clone();
+                    move |context, _| {
+                        context.provide_shared(&KEY_C, Arc::new(ServiceC))?;
+                        let cleanup_order = cleanup_order.clone();
+                        context
+                            .effects()
+                            .effect(move |_| cleanup_order.lock().push("middle"));
+                        Ok(())
+                    }
+                },
+            ))
+            .unwrap();
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new("plugin.failing".into(), "Failing".into())
+                    .requires_shared(&KEY_C),
+                |_, _| anyhow::bail!("activation failure"),
+            ))
+            .unwrap();
+
+        let result = cx.update(|cx| registry.activate_plugin(&"plugin.failing".into(), cx));
+        assert!(matches!(result, Err(KernelError::ActivationFailed { .. })));
+        assert_eq!(*cleanup_order.lock(), ["middle", "dependency"]);
+        assert_eq!(registry.active_plugins(), [existing]);
+        assert!(registry.try_shared(&KEY_A).is_some());
+        assert!(registry.try_shared(&KEY_B).is_none());
+        assert!(registry.try_shared(&KEY_C).is_none());
+    }
+
+    #[gpui::test]
+    fn failed_batch_keeps_a_completed_one_shot_and_its_services(cx: &mut TestAppContext) {
+        let registry = PluginRegistry::new();
+        let dependency = PluginId::from("plugin.dependency");
+        let legacy = PluginId::from("plugin.legacy");
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new(dependency.clone(), "Dependency".into())
+                    .provides_shared(&KEY_A),
+                |context, _| Ok(context.provide_shared(&KEY_A, Arc::new(ServiceA))?),
+            ))
+            .unwrap();
+        registry
+            .register(LegacyInitPlugin::new(
+                PluginManifest::new(legacy.clone(), "Legacy".into())
+                    .requires_shared(&KEY_A)
+                    .provides_shared(&KEY_B),
+                |context, _| Ok(context.provide_shared(&KEY_B, Arc::new(ServiceB))?),
+            ))
+            .unwrap();
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new("plugin.scoped".into(), "Scoped".into())
+                    .requires_shared(&KEY_B)
+                    .provides_shared(&KEY_C),
+                |context, _| Ok(context.provide_shared(&KEY_C, Arc::new(ServiceC))?),
+            ))
+            .unwrap();
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new("plugin.failing".into(), "Failing".into())
+                    .requires_shared(&KEY_C),
+                |_, _| anyhow::bail!("activation failure"),
+            ))
+            .unwrap();
+
+        let result = cx.update(|cx| registry.activate_all(cx));
+        assert!(matches!(result, Err(KernelError::ActivationFailed { .. })));
+        assert_eq!(registry.active_plugins(), [dependency, legacy]);
+        assert!(registry.try_shared(&KEY_A).is_some());
+        assert!(registry.try_shared(&KEY_B).is_some());
+        assert!(registry.try_shared(&KEY_C).is_none());
+    }
+
+    #[gpui::test]
     fn test_cascading_reverse_topological_deactivation(cx: &mut TestAppContext) {
         let registry = PluginRegistry::new();
         let teardown_order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
@@ -1712,6 +1974,107 @@ mod tests {
             vec![PluginId::from("plugin.guarded")]
         );
         assert!(!registry.is_active(&"plugin.guarded".into()));
+    }
+
+    #[gpui::test]
+    async fn a_pending_disable_cannot_override_a_new_enable(cx: &mut TestAppContext) {
+        let registry = PluginRegistry::new();
+        let plugin_id = PluginId::from("plugin.guarded");
+        let guard_started = Arc::new(AtomicBool::new(false));
+        let guard_delay = Duration::from_millis(50);
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new(plugin_id.clone(), "Guarded".into()),
+                {
+                    let guard_started = guard_started.clone();
+                    move |context, _| {
+                        let guard_started = guard_started.clone();
+                        context.effects().on_before_deactivate(move |cx| {
+                            guard_started.store(true, Ordering::SeqCst);
+                            cx.spawn(async move |cx| {
+                                cx.background_executor().timer(guard_delay).await;
+                                Ok(true)
+                            })
+                        });
+                        Ok(())
+                    }
+                },
+            ))
+            .unwrap();
+        cx.update(|cx| registry.activate_plugin(&plugin_id, cx))
+            .unwrap();
+
+        let disable = cx.update(|cx| registry.request_deactivate_plugin(&plugin_id, cx));
+        cx.run_until_parked();
+        assert!(guard_started.load(Ordering::SeqCst));
+        assert!(
+            cx.update(|cx| registry.activate_plugin(&plugin_id, cx))
+                .unwrap()
+                .is_empty()
+        );
+        cx.executor().advance_clock(guard_delay);
+        cx.run_until_parked();
+
+        assert_eq!(
+            disable.await.unwrap_err(),
+            KernelError::DeactivationSuperseded {
+                plugin_id: plugin_id.clone(),
+            }
+        );
+        assert!(registry.is_active(&plugin_id));
+    }
+
+    #[gpui::test]
+    async fn a_changed_cascade_does_not_use_an_old_approval(cx: &mut TestAppContext) {
+        let registry = PluginRegistry::new();
+        let plugin_id = PluginId::from("plugin.guarded");
+        let dependent_id = PluginId::from("plugin.dependent");
+        let guard_delay = Duration::from_millis(50);
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new(plugin_id.clone(), "Guarded".into()).provides_shared(&KEY_A),
+                move |context, _| {
+                    context.provide_shared(&KEY_A, Arc::new(ServiceA))?;
+                    context.effects().on_before_deactivate(move |cx| {
+                        cx.spawn(async move |cx| {
+                            cx.background_executor().timer(guard_delay).await;
+                            Ok(true)
+                        })
+                    });
+                    Ok(())
+                },
+            ))
+            .unwrap();
+        registry
+            .register(ClosurePlugin::new(
+                PluginManifest::new(dependent_id.clone(), "Dependent".into())
+                    .requires_shared(&KEY_A),
+                |context, _| {
+                    context
+                        .effects()
+                        .on_before_deactivate(|_| Task::ready(Ok(false)));
+                    Ok(())
+                },
+            ))
+            .unwrap();
+        cx.update(|cx| registry.activate_plugin(&plugin_id, cx))
+            .unwrap();
+
+        let disable = cx.update(|cx| registry.request_deactivate_plugin(&plugin_id, cx));
+        cx.run_until_parked();
+        cx.update(|cx| registry.activate_plugin(&dependent_id, cx))
+            .unwrap();
+        cx.executor().advance_clock(guard_delay);
+        cx.run_until_parked();
+
+        assert_eq!(
+            disable.await.unwrap_err(),
+            KernelError::DeactivationSuperseded {
+                plugin_id: plugin_id.clone(),
+            }
+        );
+        assert!(registry.is_active(&plugin_id));
+        assert!(registry.is_active(&dependent_id));
     }
 
     #[gpui::test]

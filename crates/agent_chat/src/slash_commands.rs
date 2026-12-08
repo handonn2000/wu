@@ -1,4 +1,5 @@
 use agent_harness::SlashCommand;
+use agent_spi::ContributionId;
 use i18n::{SharedString, t};
 use std::ops::Range;
 
@@ -144,14 +145,12 @@ impl AppCommand {
 pub(crate) enum CommandTarget {
     Agent,
     App(AppCommand),
-    /// A command a plugin or extension adds, by its name in the slash command registry.
-    Contributed(String),
+    Contributed(ContributionId),
 }
 
 /// A command from the slash command registry, with the extension or plugin that added it.
 pub(crate) struct ContributedCommand {
-    pub registry_name: String,
-    pub owner: String,
+    pub id: ContributionId,
     pub command: SlashCommand,
 }
 
@@ -171,8 +170,6 @@ fn command_detail(command: &SlashCommand) -> String {
     }
 }
 
-/// The agent's own commands win a name clash; a contributed command then goes by
-/// `owner:name`, and Wu's own commands by `wu:name`.
 pub(crate) fn command_items(
     agent_commands: &[SlashCommand],
     contributed: &[ContributedCommand],
@@ -187,14 +184,25 @@ pub(crate) fn command_items(
         })
         .collect();
     for contribution in contributed {
-        let mut name = contribution.command.name.clone();
-        if items.iter().any(|item| item.name == name) {
-            name = format!("{}:{name}", contribution.owner);
+        let plain_name = &contribution.command.name;
+        let ambiguous = agent_commands
+            .iter()
+            .any(|command| command.name == *plain_name)
+            || contributed
+                .iter()
+                .any(|other| other.id != contribution.id && other.command.name == *plain_name);
+        let mut name = if ambiguous {
+            format!("{}:{plain_name}", contribution.id.owner)
+        } else {
+            plain_name.clone()
+        };
+        while items.iter().any(|item| item.name == name) {
+            name = format!("{}:{name}", contribution.id.owner);
         }
         items.push(CommandItem {
             name,
             detail: command_detail(&contribution.command),
-            target: CommandTarget::Contributed(contribution.registry_name.clone()),
+            target: CommandTarget::Contributed(contribution.id.clone()),
             is_skill: false,
         });
     }
@@ -238,15 +246,22 @@ pub(crate) fn filter_commands(query: &str, items: Vec<CommandItem>) -> Vec<Comma
 pub(crate) fn contributed_command_for_text(
     text: &str,
     items: &[CommandItem],
-) -> Option<(String, String)> {
+) -> Option<(ContributionId, String)> {
     let rest = text.trim().strip_prefix('/')?;
     let (name, arguments) = match rest.split_once(char::is_whitespace) {
         Some((name, arguments)) => (name, arguments.trim()),
         None => (rest, ""),
     };
+    if let Some(item) = items.iter().find(|item| item.name == name) {
+        return match &item.target {
+            CommandTarget::Contributed(id) => Some((id.clone(), arguments.to_string())),
+            _ => None,
+        };
+    }
+    let (owner, name) = name.split_once(':')?;
     items.iter().find_map(|item| match &item.target {
-        CommandTarget::Contributed(registry_name) if item.name == name => {
-            Some((registry_name.clone(), arguments.to_string()))
+        CommandTarget::Contributed(id) if id.owner == owner && id.name == name => {
+            Some((id.clone(), arguments.to_string()))
         }
         _ => None,
     })
@@ -365,8 +380,7 @@ mod tests {
     #[test]
     fn contributed_commands_yield_to_the_agents_and_keep_their_arguments() {
         let contributed = |name: &str, owner: &str| ContributedCommand {
-            registry_name: name.to_string(),
-            owner: owner.to_string(),
+            id: ContributionId::new(owner, name),
             command: SlashCommand {
                 name: name.to_string(),
                 description: "From an extension".into(),
@@ -382,22 +396,58 @@ mod tests {
             ],
         );
         assert!(items.iter().any(|item| item.name == "standup"
-            && item.target == CommandTarget::Contributed("standup".into())
+            && item.target
+                == CommandTarget::Contributed(ContributionId::new("git-tools", "standup"))
             && item.detail == "From an extension · <since>"));
         assert!(items.iter().any(|item| item.name == "lint-tools:review"
-            && item.target == CommandTarget::Contributed("review".into())));
+            && item.target
+                == CommandTarget::Contributed(ContributionId::new("lint-tools", "review"))));
         assert_eq!(
             contributed_command_for_text(" /standup  yesterday ", &items),
-            Some(("standup".into(), "yesterday".into()))
+            Some((
+                ContributionId::new("git-tools", "standup"),
+                "yesterday".into()
+            ))
         );
         assert_eq!(
             contributed_command_for_text("/lint-tools:review", &items),
-            Some(("review".into(), String::new()))
+            Some((ContributionId::new("lint-tools", "review"), String::new()))
         );
         assert_eq!(contributed_command_for_text("/review", &items), None);
         assert_eq!(
             contributed_command_for_text("please /standup", &items),
             None
+        );
+    }
+
+    #[test]
+    fn same_command_name_from_two_owners_requires_qualification() {
+        let first = ContributionId::new("first", "review");
+        let second = ContributionId::new("second", "review");
+        let commands = [
+            ContributedCommand {
+                id: first.clone(),
+                command: agent("review"),
+            },
+            ContributedCommand {
+                id: second.clone(),
+                command: agent("review"),
+            },
+        ];
+        let items = command_items(&[], &commands);
+        assert_eq!(contributed_command_for_text("/review", &items), None);
+        assert_eq!(
+            contributed_command_for_text("/first:review", &items),
+            Some((first, String::new()))
+        );
+        assert_eq!(
+            contributed_command_for_text("/second:review", &items),
+            Some((second.clone(), String::new()))
+        );
+        let items = command_items(&[], &commands[1..]);
+        assert_eq!(
+            contributed_command_for_text("/second:review", &items),
+            Some((second, String::new()))
         );
     }
 }

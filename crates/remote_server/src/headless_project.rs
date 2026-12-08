@@ -113,7 +113,11 @@ impl HeadlessProject {
         init_worktree_trust: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        debug_adapter_extension::init(proxy.clone(), cx);
+        let debugger_enabled =
+            wu_kernel::runtime_profile(cx).includes(wu_kernel::FeatureGroup::Debugger);
+        if debugger_enabled {
+            debug_adapter_extension::init(proxy.clone(), cx);
+        }
         languages::init(languages.clone(), fs.clone(), node_runtime.clone(), cx);
 
         let worktree_store = cx.new(|cx| {
@@ -159,20 +163,22 @@ impl HeadlessProject {
             breakpoint_store
         });
 
-        let dap_store = cx.new(|cx| {
-            let mut dap_store = DapStore::new_local(
-                http_client.clone(),
-                node_runtime.clone(),
-                fs.clone(),
-                environment.clone(),
-                toolchain_store.read(cx).as_language_toolchain_store(),
-                worktree_store.clone(),
-                breakpoint_store.clone(),
-                true,
-                cx,
-            );
-            dap_store.shared(REMOTE_SERVER_PROJECT_ID, session.clone(), cx);
-            dap_store
+        let dap_store = debugger_enabled.then(|| {
+            cx.new(|cx| {
+                let mut dap_store = DapStore::new_local(
+                    http_client.clone(),
+                    node_runtime.clone(),
+                    fs.clone(),
+                    environment.clone(),
+                    toolchain_store.read(cx).as_language_toolchain_store(),
+                    worktree_store.clone(),
+                    breakpoint_store.clone(),
+                    true,
+                    cx,
+                );
+                dap_store.shared(REMOTE_SERVER_PROJECT_ID, session.clone(), cx);
+                dap_store
+            })
         });
 
         let git_store = cx.new(|cx| {
@@ -272,7 +278,9 @@ impl HeadlessProject {
         session.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &lsp_store);
         session.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &task_store);
         session.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &toolchain_store);
-        session.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &dap_store);
+        if let Some(dap_store) = &dap_store {
+            session.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, dap_store);
+        }
         session.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &breakpoint_store);
         session.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &settings_observer);
         session.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &git_store);
@@ -321,7 +329,9 @@ impl HeadlessProject {
         LspStore::init(&session);
         TaskStore::init(Some(&session));
         ToolchainStore::init(&session);
-        DapStore::init(&session, cx);
+        if dap_store.is_some() {
+            DapStore::init(&session, cx);
+        }
         // todo(debugger): Re init breakpoint store when we set it up for collab
         BreakpointStore::init(&session);
         GitStore::init(&session);
@@ -396,7 +406,7 @@ impl HeadlessProject {
             project_extensions: ProjectExtensions::default()
                 .with(toolchain_store)
                 .with(breakpoint_store)
-                .with(dap_store),
+                .with_optional(dap_store),
             kernels: Default::default(),
             search_buffer_batches,
             _search_buffer_sender: search_buffer_sender,

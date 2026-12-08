@@ -489,6 +489,8 @@ pub fn execute_run(
     stdout_socket: PathBuf,
     stderr_socket: PathBuf,
 ) -> Result<()> {
+    let runtime_profile =
+        remote_runtime_profile(std::env::var("WU_REMOTE_PROFILE").ok().as_deref())?;
     init_paths()?;
 
     let startup_time = Instant::now();
@@ -535,7 +537,7 @@ pub fn execute_run(
     let git_hosting_provider_registry = Arc::new(GitHostingProviderRegistry::new());
     let run = move |cx: &mut App| {
         let registry = wu_kernel::init(cx);
-        wu_kernel::set_runtime_profile(RuntimeProfile::HeadlessServer, cx);
+        wu_kernel::set_runtime_profile(runtime_profile, cx);
         let [foundation_manifest, project_manifest] = server_stage_manifests();
         let registered = registry
             .register(LegacyInitPlugin::new(
@@ -580,6 +582,17 @@ pub fn execute_run(
     } else {
         log::info!("gpui app is shut down. quitting.");
         Ok(())
+    }
+}
+
+fn remote_runtime_profile(setting: Option<&str>) -> Result<RuntimeProfile> {
+    match setting.map(str::trim).filter(|setting| !setting.is_empty()) {
+        None => Ok(RuntimeProfile::HeadlessServer),
+        Some(setting) => RuntimeProfile::from_id(setting)
+            .filter(|profile| profile.is_headless())
+            .with_context(|| {
+                format!("unknown WU_REMOTE_PROFILE {setting:?}; choose headless-server or headless-minimal")
+            }),
     }
 }
 
@@ -639,7 +652,9 @@ fn start_headless_project(
 
     GitHostingProviderRegistry::set_global(git_hosting_provider_registry, cx);
     git_hosting_providers::init(cx);
-    dap_adapters::init(cx);
+    if wu_kernel::runtime_profile(cx).includes(wu_kernel::FeatureGroup::Debugger) {
+        dap_adapters::init(cx);
+    }
 
     extension::init(cx);
     let extension_host_proxy = ExtensionHostProxy::global(cx);
@@ -1492,6 +1507,19 @@ mod tests {
             std::fs::read(&log_path).expect("read active log"),
             new_contents
         );
+    }
+
+    #[test]
+    fn remote_runtime_profiles_are_opt_in() {
+        assert_eq!(
+            remote_runtime_profile(None).unwrap(),
+            RuntimeProfile::HeadlessServer
+        );
+        assert_eq!(
+            remote_runtime_profile(Some("headless-minimal")).unwrap(),
+            RuntimeProfile::HeadlessMinimal
+        );
+        assert!(remote_runtime_profile(Some("minimal")).is_err());
     }
 
     #[gpui::test]

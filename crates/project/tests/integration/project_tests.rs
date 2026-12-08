@@ -18191,6 +18191,7 @@ async fn test_project_extensions_are_released_with_the_project(cx: &mut gpui::Te
     let extension_handles = project.update(cx, |project, cx| {
         assert!(project.extensions().get::<ExampleStore>().is_some());
         assert!(project.toolchain_store().is_some());
+        assert!(project.try_dap_store().is_some());
         assert!(
             project
                 .extensions_mut()
@@ -18204,7 +18205,7 @@ async fn test_project_extensions_are_released_with_the_project(cx: &mut gpui::Te
             .map(gpui::AnyEntity::downgrade)
             .collect::<Vec<_>>()
     });
-    assert_eq!(extension_handles.len(), 5);
+    assert_eq!(extension_handles.len(), 2);
 
     drop(project);
     cx.run_until_parked();
@@ -18212,6 +18213,23 @@ async fn test_project_extensions_are_released_with_the_project(cx: &mut gpui::Te
     for handle in extension_handles {
         handle.assert_released();
     }
+}
+
+#[gpui::test]
+async fn local_project_skips_debugger_when_disabled(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+    cx.update(|cx| Project::set_debugger_enabled(false, cx));
+    let _unexpected_creation = cx.update(|cx| {
+        cx.observe_new(|_: &mut project::debugger::dap_store::DapStore, _, _| {
+            panic!("a project started a debug adapter store while the debugger was disabled");
+        })
+    });
+    let project = Project::test(FakeFs::new(cx.executor()), [], cx).await;
+    project.read_with(cx, |project, cx| {
+        assert!(project.try_dap_store().is_none());
+        assert!(project.active_debug_session(cx).is_none());
+        assert!(project.toolchain_store().is_some());
+    });
 }
 
 pub fn init_test(cx: &mut gpui::TestAppContext) {

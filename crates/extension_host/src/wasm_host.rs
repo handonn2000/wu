@@ -13,11 +13,9 @@ use fs::Fs;
 use futures::future::LocalBoxFuture;
 use futures::{
     Future, FutureExt, StreamExt as _,
-    channel::{
-        mpsc::{self, UnboundedSender},
-        oneshot,
-    },
-    future::BoxFuture,
+    channel::{mpsc, oneshot},
+    future::{AbortHandle, Abortable, BoxFuture},
+    select_biased,
 };
 use gpui::{App, AsyncApp, BackgroundExecutor, EntityId, Task};
 use http_client::HttpClient;
@@ -43,6 +41,9 @@ use wasmtime::{
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wit::Extension;
 
+const EXTENSION_CALL_QUEUE_CAPACITY: usize = 32;
+const EXTENSION_CALL_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub struct WasmHost {
     engine: Engine,
     release_channel: ReleaseChannel,
@@ -57,9 +58,11 @@ pub struct WasmHost {
     main_thread_message_tx: mpsc::UnboundedSender<MainThreadCall>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct WasmExtension {
-    tx: UnboundedSender<ExtensionCall>,
+    tx: async_channel::Sender<ExtensionCall>,
+    worker_abort: AbortHandle,
+    executor: BackgroundExecutor,
     pub manifest: Arc<ExtensionManifest>,
     pub work_dir: Arc<Path>,
     #[allow(unused)]
@@ -67,9 +70,13 @@ pub struct WasmExtension {
     _task: Arc<Task<Result<(), gpui_tokio::JoinError>>>,
 }
 
-impl Drop for WasmExtension {
-    fn drop(&mut self) {
-        self.tx.close_channel();
+impl std::fmt::Debug for WasmExtension {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WasmExtension")
+            .field("id", &self.manifest.id)
+            .field("zed_api_version", &self.zed_api_version)
+            .finish_non_exhaustive()
     }
 }
 
@@ -81,6 +88,11 @@ impl extension::Extension for WasmExtension {
 
     fn work_dir(&self) -> Arc<Path> {
         self.work_dir.clone()
+    }
+
+    fn unload(&self) {
+        self.tx.close();
+        self.worker_abort.abort();
     }
 
     async fn language_server_command(
@@ -535,6 +547,14 @@ impl extension::Extension for WasmExtension {
                     .call_acp_agent_command(store, &agent_id, resource)
                     .await?
                     .map_err(|err| store.data().extension_error(err))?;
+                store
+                    .data()
+                    .capability_granter
+                    .grant_acp_launch(&command.command, &command.args)?;
+                anyhow::ensure!(
+                    command.env.is_empty(),
+                    "extension ACP agents cannot set the host process environment"
+                );
                 Ok(command.into())
             }
             .boxed()
@@ -554,9 +574,68 @@ pub struct WasmState {
 
 type MainThreadCall = Box<dyn Send + for<'a> FnOnce(&'a mut AsyncApp) -> LocalBoxFuture<'a, ()>>;
 
+type ExtensionInstance = (Extension, Store<WasmState>);
 type ExtensionCall = Box<
-    dyn Send + for<'a> FnOnce(&'a mut Extension, &'a mut Store<WasmState>) -> BoxFuture<'a, ()>,
+    dyn Send
+        + for<'a> FnOnce(&'a mut Option<ExtensionInstance>, &'a ExtensionRuntime) -> BoxFuture<'a, ()>,
 >;
+
+struct ExtensionRuntime {
+    host: Arc<WasmHost>,
+    manifest: Arc<ExtensionManifest>,
+    api_version: Version,
+    component: Component,
+    executor: BackgroundExecutor,
+}
+
+impl ExtensionRuntime {
+    async fn instantiate(&self) -> Result<ExtensionInstance> {
+        let mut store = Store::new(
+            &self.host.engine,
+            WasmState {
+                ctx: self.host.build_wasi_ctx(&self.manifest).await?,
+                manifest: self.manifest.clone(),
+                table: ResourceTable::new(),
+                host: self.host.clone(),
+                capability_granter: CapabilityGranter::new(
+                    self.host.granted_capabilities.clone(),
+                    self.manifest.clone(),
+                ),
+                language_server_status_source: None,
+            },
+        );
+        store.set_epoch_deadline(1);
+        store.epoch_deadline_async_yield_and_update(1);
+
+        let extension = Extension::instantiate_async(
+            &self.executor,
+            &mut store,
+            self.host.release_channel,
+            self.api_version.clone(),
+            &self.component,
+        )
+        .await?;
+        extension
+            .call_init_extension(&mut store)
+            .await
+            .map_err(anyhow::Error::from)
+            .context("failed to initialize wasm extension")?;
+        Ok((extension, store))
+    }
+
+    async fn serve(
+        self,
+        mut instance: Option<ExtensionInstance>,
+        receiver: &async_channel::Receiver<ExtensionCall>,
+    ) {
+        while let Ok(call) = receiver.recv().await {
+            if receiver.is_closed() {
+                break;
+            }
+            call(&mut instance, &self).await;
+        }
+    }
+}
 
 fn wasm_engine(executor: &BackgroundExecutor) -> wasmtime::Engine {
     static WASM_ENGINE: OnceLock<wasmtime::Engine> = OnceLock::new();
@@ -670,73 +749,47 @@ impl WasmHost {
             })
         };
 
-        let load_extension = |zed_api_version: Version, component| async move {
-            let wasi_ctx = this.build_wasi_ctx(&manifest).await?;
-            let mut store = wasmtime::Store::new(
-                &this.engine,
-                WasmState {
-                    ctx: wasi_ctx,
-                    manifest: manifest.clone(),
-                    table: ResourceTable::new(),
-                    host: this.clone(),
-                    capability_granter: CapabilityGranter::new(
-                        this.granted_capabilities.clone(),
-                        manifest.clone(),
-                    ),
-                    language_server_status_source: None,
-                },
-            );
-            // Store will yield after 1 tick, and get a new deadline of 1 tick after each yield.
-            store.set_epoch_deadline(1);
-            store.epoch_deadline_async_yield_and_update(1);
-
-            let mut extension = Extension::instantiate_async(
-                &executor,
-                &mut store,
-                this.release_channel,
-                zed_api_version.clone(),
-                &component,
-            )
-            .await?;
-
-            extension
-                .call_init_extension(&mut store)
-                .await
-                .map_err(anyhow::Error::from)
-                .context("failed to initialize wasm extension")?;
-
-            let (tx, mut rx) = mpsc::unbounded::<ExtensionCall>();
-            let extension_task = async move {
-                while let Some(call) = rx.next().await {
-                    (call)(&mut extension, &mut store).await;
-                }
-            };
-
-            anyhow::Ok((
-                extension_task,
-                manifest.clone(),
-                this.work_dir.join(manifest.id.as_ref()).into(),
-                tx,
-                zed_api_version,
-            ))
-        };
-
         cx.spawn(async move |cx| {
             let (zed_api_version, component) = compile_task.await?;
+            let work_dir = this.work_dir.join(manifest.id.as_ref()).into();
+            let runtime = ExtensionRuntime {
+                host: this,
+                manifest: manifest.clone(),
+                api_version: zed_api_version.clone(),
+                component,
+                executor: executor.clone(),
+            };
+            // wasmtime_wasi uses Tokio for I/O during both initialization and calls.
+            let init = gpui_tokio::Tokio::spawn(cx, async move {
+                let instance = runtime.instantiate().await?;
+                Ok::<_, anyhow::Error>((runtime, instance))
+            })
+            .fuse();
+            let timeout = executor.timer(EXTENSION_CALL_TIMEOUT).fuse();
+            futures::pin_mut!(init, timeout);
+            let (runtime, instance) = select_biased! {
+                result = init => result??,
+                _ = timeout => bail!("WASM extension {} timed out during initialization", manifest.id),
+            };
 
-            // Run wasi-dependent operations on tokio.
-            // wasmtime_wasi internally uses tokio for I/O operations.
-            let (extension_task, manifest, work_dir, tx, zed_api_version) =
-                gpui_tokio::Tokio::spawn(cx, load_extension(zed_api_version, component)).await??;
-
-            // Run the extension message loop on tokio since extension
-            // calls may invoke wasi functions that require a tokio runtime.
-            let task = Arc::new(gpui_tokio::Tokio::spawn(cx, extension_task));
+            let (tx, receiver) = async_channel::bounded(EXTENSION_CALL_QUEUE_CAPACITY);
+            let (worker_abort, worker_registration) = AbortHandle::new_pair();
+            let task = Arc::new(gpui_tokio::Tokio::spawn(cx, async move {
+                match Abortable::new(runtime.serve(Some(instance), &receiver), worker_registration).await {
+                    Ok(()) | Err(futures::future::Aborted) => {}
+                }
+                receiver.close();
+                while let Ok(call) = receiver.try_recv() {
+                    drop(call);
+                }
+            }));
 
             Ok(WasmExtension {
                 manifest,
                 work_dir,
                 tx,
+                worker_abort,
+                executor,
                 zed_api_version,
                 _task: task,
             })
@@ -921,27 +974,67 @@ impl WasmExtension {
             + for<'a> FnOnce(&'a mut Extension, &'a mut Store<WasmState>) -> BoxFuture<'a, T>,
     {
         let (return_tx, return_rx) = oneshot::channel();
-        self.tx
-            .unbounded_send(Box::new(move |extension, store| {
-                async {
-                    let result = f(extension, store).await;
-                    return_tx.send(result).ok();
+        let call: ExtensionCall = Box::new(move |instance, runtime| {
+            async move {
+                let mut return_tx = return_tx;
+                if return_tx.is_canceled() {
+                    return;
                 }
-                .boxed()
-            }))
-            .map_err(|_| {
-                anyhow!(
-                    "wasm extension channel should not be closed yet, extension {} (id {})",
-                    self.manifest.name,
-                    self.manifest.id,
-                )
-            })?;
-        return_rx.await.with_context(|| {
-            format!(
-                "wasm extension channel, extension {} (id {})",
-                self.manifest.name, self.manifest.id,
-            )
-        })
+                let result = {
+                    let invoke = async {
+                        let (extension, store) = match instance {
+                            Some(instance) => instance,
+                            None => instance.insert(runtime.instantiate().await?),
+                        };
+                        Ok::<_, anyhow::Error>(f(extension, store).await)
+                    };
+                    run_until_call_cancelled(&mut return_tx, invoke).await
+                };
+                if let Some(result) = result {
+                    // The receiver can finish cancellation after the guest returns.
+                    drop(return_tx.send(result));
+                } else {
+                    // Interrupting a guest can leave the component unable to accept another call.
+                    // Instantiate a fresh guest on demand, while preserving its on-disk data.
+                    *instance = None;
+                }
+            }
+            .boxed()
+        });
+        match self.tx.try_send(call) {
+            Ok(()) => {}
+            Err(async_channel::TrySendError::Full(_)) => {
+                bail!(
+                    "WASM extension {} has too many pending calls",
+                    self.manifest.id
+                );
+            }
+            Err(async_channel::TrySendError::Closed(_)) => {
+                bail!("WASM extension {} is no longer running", self.manifest.id);
+            }
+        }
+        let response = return_rx.fuse();
+        let timeout = self.executor.timer(EXTENSION_CALL_TIMEOUT).fuse();
+        futures::pin_mut!(response, timeout);
+        select_biased! {
+            result = response => result.with_context(|| {
+                format!("WASM extension {} stopped before the call completed", self.manifest.id)
+            })?,
+            _ = timeout => bail!("WASM extension {} call timed out", self.manifest.id),
+        }
+    }
+}
+
+async fn run_until_call_cancelled<T>(
+    response: &mut oneshot::Sender<T>,
+    call: impl Future<Output = T>,
+) -> Option<T> {
+    let cancelled = response.cancellation().fuse();
+    let call = call.fuse();
+    futures::pin_mut!(cancelled, call);
+    select_biased! {
+        _ = cancelled => None,
+        result = call => Some(result),
     }
 }
 
@@ -956,9 +1049,13 @@ impl WasmState {
             .main_thread_message_tx
             .clone()
             .unbounded_send(Box::new(move |cx| {
-                async {
-                    let result = f(cx).await;
-                    return_tx.send(result).ok();
+                async move {
+                    let mut return_tx = return_tx;
+                    if let Some(result) =
+                        run_until_call_cancelled(&mut return_tx, async move { f(cx).await }).await
+                    {
+                        drop(return_tx.send(result));
+                    }
                 }
                 .boxed_local()
             }))
@@ -1056,6 +1153,39 @@ mod tests {
             extension::init(cx);
             gpui_tokio::init(cx);
         });
+    }
+
+    #[test]
+    fn abandoned_request_drops_running_call() {
+        let (mut response, receiver) = oneshot::channel::<()>();
+        let (call_lifetime, call_finished) = oneshot::channel::<()>();
+        let started = std::cell::Cell::new(false);
+        let call_started = &started;
+        let call = async move {
+            call_started.set(true);
+            let _call_lifetime = call_lifetime;
+            futures::future::pending::<()>().await;
+        };
+        let mut request = std::pin::pin!(run_until_call_cancelled(&mut response, call));
+        assert_eq!(request.as_mut().now_or_never(), None);
+        assert!(started.get());
+
+        drop(receiver);
+        assert_eq!(request.as_mut().now_or_never(), Some(None));
+        assert!(matches!(call_finished.now_or_never(), Some(Err(_))));
+    }
+
+    #[test]
+    fn abandoned_request_never_polls_queued_call() {
+        let (mut response, receiver) = oneshot::channel::<()>();
+        drop(receiver);
+        let polled = std::cell::Cell::new(false);
+        let call = async { polled.set(true) };
+        assert_eq!(
+            run_until_call_cancelled(&mut response, call).now_or_never(),
+            Some(None)
+        );
+        assert!(!polled.get());
     }
 
     #[gpui::test]
