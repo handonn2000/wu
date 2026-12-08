@@ -1284,8 +1284,8 @@ struct Args {
     #[arg(hide = true)]
     askpass: Option<String>,
 
-    /// The runtime profile, which decides what Wu starts: "standard", "minimal", "agent-focus"
-    /// (or "agent") or "creator". Defaults to the `WU_PROFILE` environment variable, or "standard".
+    /// The runtime profile, which decides what Wu starts: "standard", "minimal" or "creator".
+    /// Defaults to the `WU_PROFILE` environment variable, or "standard".
     #[arg(long, value_name = "PROFILE", value_parser = parse_runtime_profile)]
     profile: Option<DesktopProfile>,
 
@@ -1307,8 +1307,17 @@ fn parse_runtime_profile(id: &str) -> std::result::Result<DesktopProfile, String
             id.trim()
         ));
     }
+    if matches!(
+        id.trim().to_ascii_lowercase().as_str(),
+        "agent-focus" | "agent"
+    ) {
+        return Err(format!(
+            "the {} profile was removed because it saved almost nothing over standard; run `wu --profile standard`",
+            id.trim()
+        ));
+    }
     Err(format!(
-        "unknown profile {id:?}; choose standard, minimal, agent-focus or creator"
+        "unknown profile {id:?}; choose standard, minimal or creator"
     ))
 }
 
@@ -2146,8 +2155,8 @@ mod bootstrap_tests {
             Ok(DesktopProfile::Standard)
         );
         assert_eq!(
-            runtime_profile_from(None, Some("agent".into())),
-            Ok(DesktopProfile::AgentFocus)
+            runtime_profile_from(None, Some("creator".into())),
+            Ok(DesktopProfile::Creator)
         );
         assert_eq!(
             runtime_profile_from(Some(DesktopProfile::Minimal), Some("creator".into())),
@@ -2169,7 +2178,7 @@ mod bootstrap_tests {
         assert_eq!(args.profile, Some(DesktopProfile::Minimal));
         assert_eq!(args.paths_or_urls, ["notes.md"]);
         assert_eq!(Args::try_parse_from(["wu"]).unwrap().profile, None);
-        for rejected in ["headless-server", "bogus"] {
+        for rejected in ["headless-server", "agent-focus", "bogus"] {
             assert!(
                 Args::try_parse_from(["wu", "--profile", rejected]).is_err(),
                 "{rejected} is not a desktop profile"
@@ -2184,7 +2193,6 @@ mod bootstrap_tests {
         for profile in [
             DesktopProfile::Standard,
             DesktopProfile::Minimal,
-            DesktopProfile::AgentFocus,
             DesktopProfile::Creator,
         ] {
             let registry = PluginRegistry::new();

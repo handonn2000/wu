@@ -521,7 +521,7 @@ def main():
     parser.add_argument("--zed", type=Path, default=os.getenv("ZED_BIN", str(Path.home() / ".local/zed.app/libexec/zed-editor")))
     parser.add_argument("--vscode", type=Path, default=os.getenv("VSCODE_BIN", str(Path.home() / ".local/vscode/code")))
     parser.add_argument("--editors", nargs="+", choices=("Wu", "Zed", "VSCode"), default=["Wu", "Zed"])
-    parser.add_argument("--profiles", nargs="*", choices=("standard", "minimal", "agent-focus", "creator"),
+    parser.add_argument("--profiles", nargs="*", choices=("standard", "minimal", "creator"),
                         help="Compare Wu profiles on the same workload, without the terminal phase. Defaults to standard and minimal when no profiles are given.")
     arguments = parser.parse_args()
     if arguments.profiles == []:
