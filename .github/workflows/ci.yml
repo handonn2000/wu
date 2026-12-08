@@ -1,0 +1,124 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+jobs:
+  check_linux:
+    name: cargo check (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: ./script/linux
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check the workspace
+        run: cargo check --workspace --locked
+
+  check_windows:
+    name: cargo check (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check the workspace
+        run: cargo check --workspace --locked
+
+  boot_tests:
+    name: Boot and plugin lifecycle tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: ./script/linux
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: boot-tests
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Kernel lifecycle tests
+        run: cargo test --locked -p wu_kernel
+      - name: Native agent restarts when its settings change
+        run: cargo test --locked -p plugin_agent_native_dsh
+      - name: Runtime profiles boot their feature groups after the bootstrap stages
+        run: cargo test --locked -p wu --bin wu bootstrap_tests
+
+  plugin_lints:
+    name: Plugin lints (Dylint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CC: clang
+      CXX: clang++
+      # Only the plugin rules fail the job: the other lints in the library still report
+      # existing code, and `-A warnings` would also hide the plugin rules.
+      DYLINT_RUSTFLAGS: >-
+        -D plugin_detached_effect
+        -D plugin_unscoped_global
+        -A shared_string_from_str_literal
+        -A async_block_without_await
+        -A blocking_io_on_foreground
+        -A entity_update_in_render
+        -A notify_in_render
+        -A owned_string_into_shared
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: ./script/linux
+      - name: Install the pinned Rust toolchains
+        run: |
+          rustup toolchain install
+          cd tooling/lints && rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: plugin-lints
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-directories: target/dylint
+      - name: Install Dylint
+        run: cargo install --locked cargo-dylint@6.3.2 dylint-link@6.4.0
+      - name: Lint the crates that implement plugins
+        run: |
+          cargo dylint --all -- \
+            -p wu_kernel \
+            -p workspace_spi \
+            -p agent_spi \
+            -p agent_harness \
+            -p agent_chat \
+            -p search \
+            -p plugin_agent_antigravity \
+            -p plugin_agent_claude \
+            -p plugin_agent_codex \
+            -p plugin_agent_native_dsh \
+            -p plugin_agent_opencode \
+            -p plugin_extension_agents \
+            -p plugin_ide_agent_tools
