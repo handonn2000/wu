@@ -96,3 +96,16 @@ Measured on the same M3 Pro, comparing release builds of `8bb9d5d` and of the li
 | Link of `wu` (`Total ExecuteLinker`) | not measured | 1.06 s |
 
 Time to first window is the median of seven launches per profile and build, alternating builds, after one warm-up launch each. Each launch uses a throwaway `--user-data-dir` with `ZED_STATELESS=1` and polls `CGWindowListCopyWindowInfo` every 20 ms for a normal-layer window owned by the process. The window appears before the profile's feature groups finish loading, so this measure doesn't separate profiles.
+
+### Time until a profile's plugins are active on macOS
+
+Wu logs `the <profile> profile's plugins were active <n> ms after launch` once every plugin of the profile has activated. Measured on the same M3 Pro with a release build of `9474a07`:
+
+| Profile | Plugins active after launch | Faster than standard |
+| --- | ---: | ---: |
+| standard | 170 ms | |
+| minimal | 165 ms | 3% |
+| agent-focus | 146 ms | 14% |
+| creator | 171 ms | -1% |
+
+Values are medians of seven launches per profile, alternating profiles, after one warm-up round. Each launch uses a throwaway `--user-data-dir` with `ZED_STATELESS=1` and reads the line from `~/Library/Logs/Wu/Wu.log`. The medians differ by 25 ms at most, while launches of one profile varied by 20 to 106 ms: most of the startup time is spent before plugins activate, so leaving feature groups out barely changes it. `agent-focus` was faster than standard in six of seven rounds, but `minimal`, which leaves out more, was not, so the cause of that lead is unknown.
