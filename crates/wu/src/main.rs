@@ -56,10 +56,11 @@ use wu::{
     OpenListener, OpenRequest, RawOpenRequest, app_menus, build_window_options,
     derive_paths_with_position, handle_cli_connection, handle_keymap_file_changes,
     initialize_workspace, open_paths_with_positions,
+    runtime_profiles::{DesktopProfile, FeatureGroup},
 };
 use wu_kernel::{
-    FeatureGroup, ForegroundServiceKey, LegacyInitPlugin, PluginId, PluginManifest, PluginRegistry,
-    RuntimeProfile, SharedServiceKey,
+    ForegroundServiceKey, LegacyInitPlugin, PluginId, PluginManifest, PluginRegistry,
+    SharedServiceKey,
 };
 
 use crate::wu::{OpenRequestKind, eager_load_active_theme_and_icon_theme};
@@ -458,7 +459,7 @@ fn main() {
 
     app.run(move |cx| {
         let registry = wu_kernel::init(cx);
-        wu_kernel::set_runtime_profile(runtime_profile, cx);
+        wu_kernel::set_runtime_profile(runtime_profile.kernel_profile(), cx);
         project::Project::set_debugger_enabled(
             runtime_profile.includes(FeatureGroup::Debugger),
             cx,
@@ -1280,7 +1281,7 @@ struct Args {
     /// The runtime profile, which decides what Wu starts: "standard", "minimal", "agent-focus"
     /// (or "agent") or "creator". Defaults to the `WU_PROFILE` environment variable, or "standard".
     #[arg(long, value_name = "PROFILE", value_parser = parse_runtime_profile)]
-    profile: Option<RuntimeProfile>,
+    profile: Option<DesktopProfile>,
 
     #[arg(long, hide = true)]
     dump_all_actions: bool,
@@ -1290,23 +1291,26 @@ struct Args {
     printenv: bool,
 }
 
-fn parse_runtime_profile(id: &str) -> std::result::Result<RuntimeProfile, String> {
-    match RuntimeProfile::from_id(id) {
-        Some(profile) if profile.is_headless() => Err(format!(
-            "the {profile} profile is for the remote server; run `wu --profile minimal` for a lean editor"
-        )),
-        Some(profile) => Ok(profile),
-        None => Err(format!(
-            "unknown profile {id:?}; choose standard, minimal, agent-focus or creator"
-        )),
+fn parse_runtime_profile(id: &str) -> std::result::Result<DesktopProfile, String> {
+    if let Some(profile) = DesktopProfile::from_id(id) {
+        return Ok(profile);
     }
+    if id.trim().to_ascii_lowercase().starts_with("headless") {
+        return Err(format!(
+            "the {} profile is for the remote server; run `wu --profile minimal` for a lean editor",
+            id.trim()
+        ));
+    }
+    Err(format!(
+        "unknown profile {id:?}; choose standard, minimal, agent-focus or creator"
+    ))
 }
 
 /// The `--profile` flag, then the `WU_PROFILE` environment variable, then "standard".
 fn runtime_profile_from(
-    flag: Option<RuntimeProfile>,
+    flag: Option<DesktopProfile>,
     environment: Option<String>,
-) -> std::result::Result<RuntimeProfile, String> {
+) -> std::result::Result<DesktopProfile, String> {
     if let Some(profile) = flag {
         return Ok(profile);
     }
@@ -1314,7 +1318,7 @@ fn runtime_profile_from(
         Some(value) => {
             parse_runtime_profile(&value).map_err(|error| format!("WU_PROFILE: {error}"))
         }
-        None => Ok(RuntimeProfile::Standard),
+        None => Ok(DesktopProfile::Standard),
     }
 }
 
@@ -1634,7 +1638,7 @@ const BOOTSTRAP_IDE_FEATURES_KEY: SharedServiceKey<IdeFeaturesReady> =
     SharedServiceKey::new("wu.bootstrap.ide_features_ready");
 
 struct BootstrapInputs {
-    runtime_profile: RuntimeProfile,
+    runtime_profile: DesktopProfile,
     app_db: db::AppDatabase,
     app_version: semver::Version,
     app_commit_sha: Option<AppCommitSha>,
@@ -2133,19 +2137,19 @@ mod bootstrap_tests {
     fn profile_flag_wins_over_the_environment_and_defaults_to_standard() {
         assert_eq!(
             runtime_profile_from(None, None),
-            Ok(RuntimeProfile::Standard)
+            Ok(DesktopProfile::Standard)
         );
         assert_eq!(
             runtime_profile_from(None, Some("agent".into())),
-            Ok(RuntimeProfile::AgentFocus)
+            Ok(DesktopProfile::AgentFocus)
         );
         assert_eq!(
-            runtime_profile_from(Some(RuntimeProfile::Minimal), Some("creator".into())),
-            Ok(RuntimeProfile::Minimal)
+            runtime_profile_from(Some(DesktopProfile::Minimal), Some("creator".into())),
+            Ok(DesktopProfile::Minimal)
         );
         assert_eq!(
             runtime_profile_from(None, Some("  ".into())),
-            Ok(RuntimeProfile::Standard)
+            Ok(DesktopProfile::Standard)
         );
         assert!(
             runtime_profile_from(None, Some("fast".into()))
@@ -2156,7 +2160,7 @@ mod bootstrap_tests {
     #[test]
     fn profile_flag_parses_on_the_command_line() {
         let args = Args::try_parse_from(["wu", "--profile", "minimal", "notes.md"]).unwrap();
-        assert_eq!(args.profile, Some(RuntimeProfile::Minimal));
+        assert_eq!(args.profile, Some(DesktopProfile::Minimal));
         assert_eq!(args.paths_or_urls, ["notes.md"]);
         assert_eq!(Args::try_parse_from(["wu"]).unwrap().profile, None);
         for rejected in ["headless-server", "bogus"] {
@@ -2172,10 +2176,10 @@ mod bootstrap_tests {
         cx: &mut TestAppContext,
     ) {
         for profile in [
-            RuntimeProfile::Standard,
-            RuntimeProfile::Minimal,
-            RuntimeProfile::AgentFocus,
-            RuntimeProfile::Creator,
+            DesktopProfile::Standard,
+            DesktopProfile::Minimal,
+            DesktopProfile::AgentFocus,
+            DesktopProfile::Creator,
         ] {
             let registry = PluginRegistry::new();
             let stages = bootstrap_stage_manifests();

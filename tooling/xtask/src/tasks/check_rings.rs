@@ -32,26 +32,65 @@ const RING_0_ALLOWLIST: &[&str] = &[
     "ztracing_macro",
 ];
 
+/// Libraries that are not plugins but sit above every SPI, so no SPI may depend on them.
 const HIGH_LEVEL_NON_SPI_CRATES: &[&str] = &[
-    "wu",
     "remote_server",
-    "git_ui",
-    "debugger_ui",
-    "agent_chat",
     "agent_harness",
-    "project_panel",
-    "outline_panel",
     "terminal_view",
     "search",
     "tasks_ui",
-    "extensions_ui",
     "settings_ui",
 ];
 
 const PLUGIN_BRIDGE_ALLOWLIST: &[&str] = &[];
-/// Plugins are wired up only at bootstrap, so that every other crate reaches them through an SPI.
-const PLUGIN_HOSTS: &[&str] = &["wu"];
 const HYGIENE_ALLOW_COMMENT: &str = "// wu-kernel-allow: legacy-bootstrap";
+
+/// A crate's place in the plugin architecture, declared in its `Cargo.toml` as
+/// `[package.metadata.wu] ring = "..."`. Crates that declare nothing are ordinary libraries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ring {
+    /// The plugin kernel, which may depend only on Ring 0 crates.
+    Kernel,
+    /// Traits and value types that plugins and hosts share.
+    Spi,
+    /// A feature that the app starts as a plugin. Only apps may depend on it.
+    Plugin,
+    /// A composition root that wires plugins together.
+    App,
+}
+
+impl Ring {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "kernel" => Some(Self::Kernel),
+            "spi" => Some(Self::Spi),
+            "plugin" => Some(Self::Plugin),
+            "app" => Some(Self::App),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct WorkspaceGraph {
+    pub dependencies: BTreeMap<String, BTreeSet<String>>,
+    pub rings: BTreeMap<String, Ring>,
+    pub invalid_rings: Vec<String>,
+}
+
+impl WorkspaceGraph {
+    fn ring(&self, crate_name: &str) -> Option<Ring> {
+        self.rings.get(crate_name).copied()
+    }
+
+    fn crates_in(&self, ring: Ring) -> Vec<&str> {
+        self.rings
+            .iter()
+            .filter(|(_, crate_ring)| **crate_ring == ring)
+            .map(|(crate_name, _)| crate_name.as_str())
+            .collect()
+    }
+}
 
 pub fn run_check_rings(_args: CheckRingsArgs) -> Result<()> {
     let workspace = load_workspace_packages()?;
@@ -69,16 +108,16 @@ pub fn run_check_rings(_args: CheckRingsArgs) -> Result<()> {
     }
 
     println!(
-        "check-rings: verified {} workspace crates (Ring 0 purity, *_spi isolation, plugin DAG, and effect hygiene)",
-        graph.len()
+        "check-rings: verified {} workspace crates (Ring 0 purity, SPI isolation, plugin DAG, and effect hygiene)",
+        graph.dependencies.len()
     );
     Ok(())
 }
 
-fn build_workspace_graph(workspace: &Metadata) -> BTreeMap<String, BTreeSet<String>> {
+fn build_workspace_graph(workspace: &Metadata) -> WorkspaceGraph {
     let packages = workspace.workspace_packages();
     let member_names: BTreeSet<&str> = packages.iter().map(|pkg| pkg.name.as_str()).collect();
-    let mut graph = BTreeMap::new();
+    let mut graph = WorkspaceGraph::default();
     for package in packages {
         let deps = package
             .dependencies
@@ -88,35 +127,58 @@ fn build_workspace_graph(workspace: &Metadata) -> BTreeMap<String, BTreeSet<Stri
             .filter(|name| member_names.contains(name))
             .map(ToOwned::to_owned)
             .collect::<BTreeSet<_>>();
-        graph.insert(package.name.to_string(), deps);
+        graph.dependencies.insert(package.name.to_string(), deps);
+        if let Some(value) = package.metadata.pointer("/wu/ring") {
+            match value.as_str().and_then(Ring::parse) {
+                Some(ring) => {
+                    graph.rings.insert(package.name.to_string(), ring);
+                }
+                None => graph.invalid_rings.push(format!(
+                    "`{}` declares unknown ring {value}; use \"kernel\", \"spi\", \"plugin\" or \"app\"",
+                    package.name
+                )),
+            }
+        }
     }
     graph
 }
 
-pub fn check_ring_dependencies(graph: &BTreeMap<String, BTreeSet<String>>) -> Vec<String> {
-    let mut violations = Vec::new();
+pub fn check_ring_dependencies(graph: &WorkspaceGraph) -> Vec<String> {
+    let mut violations = graph.invalid_rings.clone();
+    let dependencies = &graph.dependencies;
     let ring_0_set: BTreeSet<&str> = RING_0_ALLOWLIST.iter().copied().collect();
     let high_level_set: BTreeSet<&str> = HIGH_LEVEL_NON_SPI_CRATES.iter().copied().collect();
     let bridge_allowlist: BTreeSet<&str> = PLUGIN_BRIDGE_ALLOWLIST.iter().copied().collect();
+    let apps = graph.crates_in(Ring::App);
 
-    if graph.contains_key("wu_kernel") {
-        for (target, path) in transitive_closure(graph, "wu_kernel") {
+    for kernel in graph.crates_in(Ring::Kernel) {
+        for (target, path) in transitive_closure(dependencies, kernel) {
             if !ring_0_set.contains(target.as_str()) {
                 violations.push(format!(
-                    "Ring 0 violation: `wu_kernel` transitively depends on non-Ring-0 crate `{target}` via {}",
+                    "Ring 0 violation: `{kernel}` transitively depends on non-Ring-0 crate `{target}` via {}",
                     path.join(" -> ")
                 ));
             }
         }
     }
 
-    for crate_name in graph.keys() {
-        if crate_name.ends_with("_spi") {
-            for (target, path) in transitive_closure(graph, crate_name) {
-                if target == *crate_name {
-                    continue;
-                }
-                if target.starts_with("plugin_") || high_level_set.contains(target.as_str()) {
+    for crate_name in dependencies.keys() {
+        let ring = graph.ring(crate_name);
+
+        // The `plugin_` prefix is a naming convention only; the ring rules follow the metadata, so a
+        // prefixed crate that forgot it would silently escape them.
+        if crate_name.starts_with("plugin_") && ring != Some(Ring::Plugin) {
+            violations.push(format!(
+                "Ring declaration missing: `{crate_name}` must declare `[package.metadata.wu] ring = \"plugin\"`"
+            ));
+        }
+
+        if ring == Some(Ring::Spi) {
+            for (target, path) in transitive_closure(dependencies, crate_name) {
+                let target_ring = graph.ring(&target);
+                if matches!(target_ring, Some(Ring::Plugin | Ring::App))
+                    || high_level_set.contains(target.as_str())
+                {
                     violations.push(format!(
                         "SPI boundary violation: `{crate_name}` transitively depends on `{target}` via {}",
                         path.join(" -> ")
@@ -125,20 +187,20 @@ pub fn check_ring_dependencies(graph: &BTreeMap<String, BTreeSet<String>>) -> Ve
             }
         }
 
-        if !crate_name.starts_with("plugin_") && !PLUGIN_HOSTS.contains(&crate_name.as_str()) {
-            for dependency in graph.get(crate_name).into_iter().flatten() {
-                if dependency.starts_with("plugin_") {
+        if ring != Some(Ring::App) {
+            for dependency in dependencies.get(crate_name).into_iter().flatten() {
+                if graph.ring(dependency) == Some(Ring::Plugin) {
                     violations.push(format!(
                         "Plugin isolation violation: `{crate_name}` depends on `{dependency}`; only {} may depend on plugin crates",
-                        PLUGIN_HOSTS.join(", ")
+                        apps.join(", ")
                     ));
                 }
             }
         }
 
-        if crate_name.starts_with("plugin_") && !bridge_allowlist.contains(crate_name.as_str()) {
-            for (target, path) in transitive_closure(graph, crate_name) {
-                if target != *crate_name && target.starts_with("plugin_") {
+        if ring == Some(Ring::Plugin) && !bridge_allowlist.contains(crate_name.as_str()) {
+            for (target, path) in transitive_closure(dependencies, crate_name) {
+                if graph.ring(&target) == Some(Ring::Plugin) {
                     violations.push(format!(
                         "Sibling plugin violation: `{crate_name}` transitively depends on `{target}` via {}",
                         path.join(" -> ")
@@ -302,25 +364,35 @@ fn strip_cfg_test_tail(content: &str) -> &str {
 mod tests {
     use super::*;
 
-    fn map(entries: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
-        entries
-            .iter()
-            .map(|(name, deps)| {
-                (
-                    (*name).to_owned(),
-                    deps.iter().map(|dep| (*dep).to_owned()).collect(),
-                )
-            })
-            .collect()
+    fn graph(entries: &[(&str, &[&str])], rings: &[(&str, Ring)]) -> WorkspaceGraph {
+        WorkspaceGraph {
+            dependencies: entries
+                .iter()
+                .map(|(name, deps)| {
+                    (
+                        (*name).to_owned(),
+                        deps.iter().map(|dep| (*dep).to_owned()).collect(),
+                    )
+                })
+                .collect(),
+            rings: rings
+                .iter()
+                .map(|(name, ring)| ((*name).to_owned(), *ring))
+                .collect(),
+            invalid_rings: Vec::new(),
+        }
     }
 
     #[test]
     fn test_ring_dependency_violations_detected() {
-        let bad_kernel = map(&[
-            ("wu_kernel", &["gpui", "workspace"]),
-            ("gpui", &[]),
-            ("workspace", &[]),
-        ]);
+        let bad_kernel = graph(
+            &[
+                ("wu_kernel", &["gpui", "workspace"]),
+                ("gpui", &[]),
+                ("workspace", &[]),
+            ],
+            &[("wu_kernel", Ring::Kernel)],
+        );
         let violations = check_ring_dependencies(&bad_kernel);
         assert!(
             violations.iter().any(
@@ -328,32 +400,59 @@ mod tests {
             )
         );
 
-        let bad_spi = map(&[("workspace_spi", &["git_ui"]), ("git_ui", &[])]);
+        let bad_spi = graph(
+            &[("agent_spi", &["git_ui"]), ("git_ui", &[])],
+            &[("agent_spi", Ring::Spi), ("git_ui", Ring::Plugin)],
+        );
         let violations = check_ring_dependencies(&bad_spi);
         assert!(violations.iter().any(
             |message| message.contains("SPI boundary violation") && message.contains("git_ui")
         ));
 
-        let bad_sibling = map(&[("plugin_git", &["plugin_agent"]), ("plugin_agent", &[])]);
+        let bad_sibling = graph(
+            &[("debugger_ui", &["git_ui"]), ("git_ui", &[])],
+            &[("debugger_ui", Ring::Plugin), ("git_ui", Ring::Plugin)],
+        );
         let violations = check_ring_dependencies(&bad_sibling);
         assert!(violations.iter().any(|message| {
-            message.contains("Sibling plugin violation") && message.contains("plugin_agent")
+            message.contains("Sibling plugin violation") && message.contains("`git_ui`")
         }));
     }
 
     #[test]
-    fn test_only_plugin_hosts_depend_on_plugins() {
-        let graph = map(&[
-            ("wu", &["agent_chat", "plugin_agent"]),
-            ("agent_chat", &["agent_spi", "plugin_agent"]),
-            ("agent_spi", &[]),
-            ("plugin_agent", &["agent_spi"]),
-        ]);
+    fn test_only_apps_depend_on_plugins() {
+        let graph = graph(
+            &[
+                ("wu", &["agent_chat", "plugin_agent"]),
+                ("settings_ui", &["agent_chat"]),
+                ("agent_chat", &["agent_spi"]),
+                ("agent_spi", &[]),
+                ("plugin_agent", &["agent_spi"]),
+            ],
+            &[
+                ("wu", Ring::App),
+                ("agent_chat", Ring::Plugin),
+                ("agent_spi", Ring::Spi),
+                ("plugin_agent", Ring::Plugin),
+            ],
+        );
         let violations = check_ring_dependencies(&graph);
         assert_eq!(
             violations,
             vec![
-                "Plugin isolation violation: `agent_chat` depends on `plugin_agent`; only wu may depend on plugin crates"
+                "Plugin isolation violation: `settings_ui` depends on `agent_chat`; only wu may depend on plugin crates"
+                    .to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn test_prefixed_plugin_crates_must_declare_their_ring() {
+        let graph = graph(&[("plugin_demo", &[])], &[]);
+        assert_eq!(
+            check_ring_dependencies(&graph),
+            vec![
+                "Ring declaration missing: `plugin_demo` must declare `[package.metadata.wu] ring = \"plugin\"`"
                     .to_owned()
             ]
         );

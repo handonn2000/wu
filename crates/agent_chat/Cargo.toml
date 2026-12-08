@@ -73,3 +73,6 @@ project = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
 workspace = { workspace = true, features = ["test-support"] }
 wu_kernel = { workspace = true, features = ["test-support"] }
+
+[package.metadata.wu]
+ring = "plugin"

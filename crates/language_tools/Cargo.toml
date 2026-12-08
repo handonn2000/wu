@@ -47,3 +47,6 @@ semver.workspace = true
 util = { workspace = true, features = ["test-support"] }
 zlog.workspace = true
 theme_settings.workspace = true
+
+[package.metadata.wu]
+ring = "plugin"

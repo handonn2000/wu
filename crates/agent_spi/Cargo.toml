@@ -41,3 +41,6 @@ wu_kernel.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 wu_kernel = { workspace = true, features = ["test-support"] }
+
+[package.metadata.wu]
+ring = "spi"

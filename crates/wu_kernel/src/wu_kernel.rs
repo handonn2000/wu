@@ -24,7 +24,7 @@ mod runtime_profile;
 
 pub use effect_scope::EffectScope;
 pub use plugin_registry::{PluginContext, PluginRegistry, PluginSummary, init};
-pub use runtime_profile::{FeatureGroup, RuntimeProfile, runtime_profile, set_runtime_profile};
+pub use runtime_profile::{RuntimeProfile, includes_feature, runtime_profile, set_runtime_profile};
 
 /// Unique identifier for a plugin (for example, `"wu.git_ui"`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

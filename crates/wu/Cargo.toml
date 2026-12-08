@@ -254,3 +254,6 @@ osx_url_schemes = ["wu"]
 
 [package.metadata.cargo-shear]
 ignored = ["profiling", "tracing"]
+
+[package.metadata.wu]
+ring = "app"

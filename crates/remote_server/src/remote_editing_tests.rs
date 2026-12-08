@@ -68,7 +68,7 @@ use util::{
 async fn remote_editing_without_debugger(cx: &mut TestAppContext, server_cx: &mut TestAppContext) {
     cx.update(|cx| Project::set_debugger_enabled(false, cx));
     server_cx.update(|cx| {
-        wu_kernel::set_runtime_profile(wu_kernel::RuntimeProfile::HeadlessMinimal, cx);
+        wu_kernel::set_runtime_profile(crate::HEADLESS_MINIMAL_PROFILE, cx);
     });
     let fs = FakeFs::new(server_cx.executor());
     fs.insert_tree(path!("/code"), json!({"notes.txt": "remote notes"}))
