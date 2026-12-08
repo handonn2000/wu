@@ -221,6 +221,7 @@ fn install_panic_hook() {
 }
 
 fn main() {
+    let launched_at = std::time::Instant::now();
     #[cfg(unix)]
     util::prevent_root_execution();
 
@@ -489,6 +490,11 @@ fn main() {
             fail_to_open_window(anyhow::Error::from(error), cx);
             return;
         }
+        // docs/memory-benchmark.md times each profile's startup from this line.
+        log::info!(
+            "the {runtime_profile} profile's plugins were active {} ms after launch",
+            launched_at.elapsed().as_millis()
+        );
         let app_state = match registry.shared(&BOOTSTRAP_APP_STATE_KEY) {
             Ok(app_state) => app_state,
             Err(error) => {

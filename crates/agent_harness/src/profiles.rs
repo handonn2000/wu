@@ -1,12 +1,9 @@
-use std::sync::Arc;
-
-use gpui::{App, SharedString};
+use gpui::App;
 use wu_kernel::{KernelError, Plugin, PluginContext, PluginId, PluginManifest};
 
 use crate::{
-    AcpHarness, AgentEvent, AgentProfileId, Harness, HarnessDescriptor, HarnessError, Model,
-    PermissionChoice, PermissionMode, ReasoningLevel, RunControls, RunRequest, SteeringMode,
-    acp::AcpAgentConfig,
+    AgentEvent, AgentProfileId, Harness, HarnessDescriptor, HarnessError, Model, PermissionChoice,
+    PermissionMode, ReasoningLevel, RunControls, RunRequest, SteeringMode,
 };
 
 pub struct UnavailableHarness(pub AgentProfileId);
@@ -133,57 +130,4 @@ pub fn permission_choices(
             }
         })
         .collect()
-}
-
-/// Config-driven [`Plugin`] registering an ACP-compatible agent profile in [`agent_spi::AgentRegistry`].
-pub struct AcpAgentPlugin {
-    plugin_id: PluginId,
-    descriptor: HarnessDescriptor,
-}
-
-impl AcpAgentPlugin {
-    pub fn new(plugin_id: PluginId, config: AcpAgentConfig) -> Self {
-        let profile_id = config.id.clone();
-        let display_name = SharedString::from(config.name.clone());
-        let permission_choices = config
-            .permission_choices
-            .iter()
-            .copied()
-            .map(PermissionChoice::standard)
-            .collect();
-        let descriptor = HarnessDescriptor::new(profile_id, display_name, move || {
-            Arc::new(AcpHarness::from_config(config.clone()))
-        })
-        .with_permission_choices(permission_choices);
-        Self {
-            plugin_id,
-            descriptor,
-        }
-    }
-
-    pub fn with_descriptor(
-        mut self,
-        customize: impl FnOnce(HarnessDescriptor) -> HarnessDescriptor,
-    ) -> Self {
-        self.descriptor = customize(self.descriptor);
-        self
-    }
-}
-
-impl Plugin for AcpAgentPlugin {
-    fn manifest(&self) -> PluginManifest {
-        PluginManifest::new(self.plugin_id.clone(), self.descriptor.display_name.clone())
-            .requires_shared(&agent_spi::AGENT_REGISTRY_SERVICE)
-    }
-
-    fn activate(&self, context: &mut PluginContext<'_>, cx: &mut App) -> anyhow::Result<()> {
-        let registry = context.shared(&agent_spi::AGENT_REGISTRY_SERVICE)?;
-        agent_spi::register_agent_profile_in(
-            &registry,
-            context.effects(),
-            cx,
-            self.descriptor.clone(),
-        );
-        Ok(())
-    }
 }
