@@ -66,6 +66,8 @@ pub struct AcpAgentConfig {
     pub name: String,
     pub program: String,
     pub args: Vec<String>,
+    /// Environment variables set for the agent's process.
+    pub env: Vec<(String, String)>,
     pub executable_env: Option<String>,
     pub install_paths: fn() -> Vec<PathBuf>,
     pub searched: String,
@@ -106,6 +108,7 @@ impl AcpAgentConfig {
             searched: format!("searched PATH for {program_string}"),
             program: program_string,
             args: vec!["acp".to_owned()],
+            env: Vec::new(),
             executable_env: None,
             install_paths: Vec::new,
             update_args: &[],
@@ -137,6 +140,7 @@ impl AcpAgentConfig {
             name: agent.name.to_owned(),
             program: agent.program.to_owned(),
             args: agent.args.iter().map(|arg| (*arg).to_owned()).collect(),
+            env: Vec::new(),
             executable_env: (!agent.executable_env.is_empty())
                 .then(|| agent.executable_env.to_owned()),
             install_paths: agent.install_paths,
@@ -171,6 +175,11 @@ impl AcpAgentConfig {
             .collect();
         self.permission_choices = collected.iter().map(|(mode, _)| *mode).collect();
         self.modes = collected;
+        self
+    }
+
+    pub fn with_env(mut self, env: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.env = env.into_iter().collect();
         self
     }
 
@@ -279,6 +288,7 @@ impl AcpHarness {
         let exe = self.resolve_executable()?;
         let mut cmd = crate::process::command(&exe);
         cmd.args(&self.agent.args);
+        cmd.envs(self.agent.env.iter().map(|(name, value)| (name, value)));
         cmd.current_dir(cwd);
         crate::compose_child_path(&mut cmd, &exe);
         cmd.stdin(Stdio::piped())

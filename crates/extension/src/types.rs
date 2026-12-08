@@ -65,3 +65,11 @@ pub struct CodeLabelSpanLiteral {
     /// The name of the highlight to use for this literal.
     pub highlight_name: Option<String>,
 }
+
+/// An item a context provider offers in the chat box's `@` menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentContextItem {
+    pub label: String,
+    /// What the extension needs to return the item's text.
+    pub id: String,
+}

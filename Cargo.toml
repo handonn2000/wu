@@ -112,6 +112,7 @@ members = [
     "crates/plugin_agent_codex",
     "crates/plugin_agent_native_dsh",
     "crates/plugin_agent_opencode",
+    "crates/plugin_extension_agents",
     "crates/plugin_ide_agent_tools",
     "crates/project",
     "crates/project_benchmarks",
@@ -318,6 +319,7 @@ plugin_agent_claude = { path = "crates/plugin_agent_claude" }
 plugin_agent_codex = { path = "crates/plugin_agent_codex" }
 plugin_agent_native_dsh = { path = "crates/plugin_agent_native_dsh" }
 plugin_agent_opencode = { path = "crates/plugin_agent_opencode" }
+plugin_extension_agents = { path = "crates/plugin_extension_agents" }
 plugin_ide_agent_tools = { path = "crates/plugin_ide_agent_tools" }
 project = { path = "crates/project" }
 project_panel = { path = "crates/project_panel" }

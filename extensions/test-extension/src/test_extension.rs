@@ -186,6 +186,60 @@ impl zed::Extension for TestExtension {
             code,
         })
     }
+
+    fn run_agent_tool(
+        &mut self,
+        tool_name: String,
+        input: String,
+        context: zed::AgentToolCallContext,
+    ) -> Result<String> {
+        match tool_name.as_str() {
+            "echo" => Ok(format!("{input} in {}", context.working_directory)),
+            _ => Err(format!("unknown tool {tool_name}")),
+        }
+    }
+
+    fn run_slash_command(
+        &mut self,
+        command_name: String,
+        arguments: String,
+        _worktree: Option<&zed::Worktree>,
+    ) -> Result<String> {
+        Ok(format!("/{command_name} since {arguments}"))
+    }
+
+    fn context_items(
+        &mut self,
+        _provider_name: String,
+        query: String,
+        _worktree: &zed::Worktree,
+    ) -> Result<Vec<zed::AgentContextItem>> {
+        Ok(vec![zed::AgentContextItem {
+            label: format!("note {query}"),
+            id: "note-1".into(),
+        }])
+    }
+
+    fn context_item_text(
+        &mut self,
+        _provider_name: String,
+        item_id: String,
+        _worktree: &zed::Worktree,
+    ) -> Result<String> {
+        Ok(format!("text of {item_id}"))
+    }
+
+    fn acp_agent_command(
+        &mut self,
+        agent_id: String,
+        _worktree: &zed::Worktree,
+    ) -> Result<zed::Command> {
+        Ok(zed::Command {
+            command: "echo".into(),
+            args: vec![agent_id, "acp".into()],
+            env: Default::default(),
+        })
+    }
 }
 
 zed::register_extension!(TestExtension);

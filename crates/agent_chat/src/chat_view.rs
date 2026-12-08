@@ -23,7 +23,7 @@ use crate::{
     },
     model_picker::{ModelPicker, Selection, agent_icon},
     session::{AgentSession, AgentStore, Entry, PendingQuestion, Prompt, ToolEntry, ToolStatus},
-    slash_commands::{CommandToken, app_command_for_text},
+    slash_commands::{CommandToken, app_command_for_text, contributed_command_for_text},
     usage_rings::{ContextCard, UsageCard, context_chip, usage_chip},
 };
 use agent_harness::{ToolCall, UserInputAnswer, UserInputQuestion, view};
@@ -181,6 +181,9 @@ pub struct ChatView {
     command_menu: Option<completion::CompletionMenu>,
     mention_results: Vec<completion::MentionItem>,
     _mention_search: Task<()>,
+    context_results: Vec<completion::ContextRow>,
+    _context_search: Task<()>,
+    _context_fetch: Task<()>,
     composer_skills: Vec<agent_harness::SkillRef>,
     attachments: Vec<std::path::PathBuf>,
     lightbox: Option<image_viewer::Lightbox>,
@@ -194,6 +197,7 @@ pub struct ChatView {
     _dictation_events: Task<()>,
     _dictation_download: Task<()>,
     _glide: Task<()>,
+    contributed_command: Task<()>,
     container_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     root_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     painted_rows: Rc<std::cell::RefCell<HashMap<Row, Bounds<Pixels>>>>,
@@ -376,6 +380,9 @@ impl ChatView {
             command_menu: None,
             mention_results: Vec::new(),
             _mention_search: Task::ready(()),
+            context_results: Vec::new(),
+            _context_search: Task::ready(()),
+            _context_fetch: Task::ready(()),
             composer_skills: Vec::new(),
             attachments: Vec::new(),
             lightbox: None,
@@ -389,6 +396,7 @@ impl ChatView {
             _dictation_events: Task::ready(()),
             _dictation_download: Task::ready(()),
             _glide: Task::ready(()),
+            contributed_command: Task::ready(()),
             container_bounds: Default::default(),
             root_bounds: Default::default(),
             painted_rows: Default::default(),
@@ -860,6 +868,14 @@ impl ChatView {
         {
             return;
         }
+        if self.attachments.is_empty()
+            && self.editing_queued.is_none()
+            && let Some((registry_name, arguments)) =
+                contributed_command_for_text(&text, &self.command_items(cx))
+        {
+            self.run_contributed_command(registry_name, arguments, cx);
+            return;
+        }
         let skills = std::mem::take(&mut self.composer_skills)
             .into_iter()
             .filter(|skill| text.contains(&format!("${}", skill.name)))
@@ -879,6 +895,58 @@ impl ChatView {
             session.send_message(prompt, cx);
         });
         self.glide_to_bottom(cx);
+    }
+
+    /// Sends what a plugin's or extension's slash command expands to, or shows why it failed.
+    fn run_contributed_command(
+        &mut self,
+        registry_name: String,
+        arguments: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(provider) = agent_spi::slash_command_registry(cx).get(&registry_name) else {
+            return;
+        };
+        let working_directory = Some(self.session.read(cx).metadata().cwd.clone());
+        let expansion =
+            cx.background_spawn(async move { provider.run(arguments, working_directory).await });
+        self.contributed_command = cx.spawn(async move |this, cx| {
+            let expansion = expansion.await;
+            this.update(cx, |this, cx| match expansion {
+                Ok(text) => {
+                    let prompt = Prompt {
+                        text,
+                        attachments: Vec::new(),
+                        skills: Vec::new(),
+                    };
+                    this.session.update(cx, |session, cx| {
+                        session.bind_native_project(&this.project);
+                        session.send_message(prompt, cx);
+                    });
+                    this.glide_to_bottom(cx);
+                }
+                Err(error) => {
+                    let message = t!(
+                        "/{name} failed: {error}",
+                        name = registry_name,
+                        error = format!("{error:#}")
+                    )
+                    .to_string();
+                    this.workspace
+                        .update(cx, |workspace, cx| {
+                            workspace.show_toast(
+                                workspace::Toast::new(
+                                    workspace::notifications::NotificationId::unique::<ChatView>(),
+                                    message,
+                                ),
+                                cx,
+                            )
+                        })
+                        .ok();
+                }
+            })
+            .ok();
+        });
     }
 
     fn glide_to_bottom(&mut self, cx: &mut Context<Self>) {

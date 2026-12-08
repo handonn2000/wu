@@ -161,6 +161,55 @@ pub trait Extension: Send + Sync + 'static {
         locator_name: String,
         config: SpawnInTerminal,
     ) -> Result<DebugRequest>;
+
+    /// Runs one of the agent tools the extension declares. `input` is JSON.
+    async fn run_agent_tool(
+        &self,
+        tool_name: Arc<str>,
+        _input: String,
+        _working_directory: String,
+    ) -> Result<String> {
+        bail!("agent tool {tool_name} needs extension API 0.9.0")
+    }
+
+    /// Expands one of the slash commands the extension declares into the text sent to the agent.
+    async fn run_slash_command(
+        &self,
+        command_name: Arc<str>,
+        _arguments: String,
+        _worktree: Option<Arc<dyn WorktreeDelegate>>,
+    ) -> Result<String> {
+        bail!("slash command {command_name} needs extension API 0.9.0")
+    }
+
+    /// Lists what one of the extension's context providers offers for a query.
+    async fn context_items(
+        &self,
+        provider_name: Arc<str>,
+        _query: String,
+        _worktree: Arc<dyn WorktreeDelegate>,
+    ) -> Result<Vec<AgentContextItem>> {
+        bail!("context provider {provider_name} needs extension API 0.9.0")
+    }
+
+    /// Returns the text of an item one of the extension's context providers offered.
+    async fn context_item_text(
+        &self,
+        provider_name: Arc<str>,
+        _item_id: String,
+        _worktree: Arc<dyn WorktreeDelegate>,
+    ) -> Result<String> {
+        bail!("context provider {provider_name} needs extension API 0.9.0")
+    }
+
+    /// Returns the command that starts one of the ACP agents the extension declares.
+    async fn acp_agent_command(
+        &self,
+        agent_id: Arc<str>,
+        _worktree: Arc<dyn WorktreeDelegate>,
+    ) -> Result<Command> {
+        bail!("ACP agent {agent_id} needs extension API 0.9.0")
+    }
 }
 
 pub fn parse_wasm_extension_version(extension_id: &str, wasm_bytes: &[u8]) -> Result<Version> {

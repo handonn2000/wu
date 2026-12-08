@@ -118,6 +118,73 @@ pub struct ExtensionManifest {
     pub debug_locators: BTreeMap<Arc<str>, DebugLocatorManifestEntry>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub language_model_providers: BTreeMap<Arc<str>, LanguageModelProviderManifestEntry>,
+    /// What the extension adds to agent chats, from extension API 0.9.0.
+    #[serde(default, flatten)]
+    pub agent: AgentContributions,
+}
+
+/// The agent tools, slash commands, context providers and ACP agents an extension declares, each
+/// by a name unique within the extension.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Deserialize, Serialize)]
+pub struct AgentContributions {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent_tools: BTreeMap<Arc<str>, AgentToolManifestEntry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub slash_commands: BTreeMap<Arc<str>, SlashCommandManifestEntry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub context_providers: BTreeMap<Arc<str>, ContextProviderManifestEntry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub acp_agents: BTreeMap<Arc<str>, AcpAgentManifestEntry>,
+}
+
+impl AgentContributions {
+    pub fn is_empty(&self) -> bool {
+        self.agent_tools.is_empty()
+            && self.slash_commands.is_empty()
+            && self.context_providers.is_empty()
+            && self.acp_agents.is_empty()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize, Serialize)]
+pub struct AgentToolManifestEntry {
+    pub description: String,
+    /// A JSON Schema file in the extension describing the tool's input.
+    pub input_schema: RelPathBuf,
+    #[serde(default)]
+    pub permission: AgentToolPermission,
+}
+
+/// What a tool may do, which decides whether a chat asks before running it.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentToolPermission {
+    #[default]
+    Read,
+    Edit,
+    Execute,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize, Serialize)]
+pub struct SlashCommandManifestEntry {
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_hint: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize, Serialize)]
+pub struct ContextProviderManifestEntry {
+    pub description: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize, Serialize)]
+pub struct AcpAgentManifestEntry {
+    pub name: String,
+    /// The agent's own mode for each of Wu's permission modes, such as `ask = "default"`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub permission_modes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_hint: Option<String>,
 }
 
 impl ExtensionManifest {
@@ -369,6 +436,7 @@ fn manifest_from_old_manifest(
         debug_adapters: Default::default(),
         debug_locators: Default::default(),
         language_model_providers: Default::default(),
+        agent: Default::default(),
     }
 }
 
@@ -401,6 +469,7 @@ mod tests {
             debug_adapters: Default::default(),
             debug_locators: Default::default(),
             language_model_providers: BTreeMap::default(),
+            agent: Default::default(),
         }
     }
 

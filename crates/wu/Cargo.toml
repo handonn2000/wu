@@ -142,6 +142,7 @@ plugin_agent_claude.workspace = true
 plugin_agent_codex.workspace = true
 plugin_agent_native_dsh.workspace = true
 plugin_agent_opencode.workspace = true
+plugin_extension_agents.workspace = true
 plugin_ide_agent_tools.workspace = true
 profiling.workspace = true
 project.workspace = true

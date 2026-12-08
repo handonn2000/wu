@@ -23,3 +23,19 @@ args = ["hello from a child process!"]
 kind = "process:exec"
 command = "cmd"
 args = ["/C", "echo", "hello from a child process!"]
+
+[agent_tools.echo]
+description = "Returns its input."
+input_schema = "agent_tools/echo.json"
+permission = "read"
+
+[slash_commands.standup]
+description = "Summarize work for a standup."
+input_hint = "since"
+
+[context_providers.notes]
+description = "Adds a note."
+
+[acp_agents.echo-agent]
+name = "Echo Agent"
+permission_modes = { ask = "default", full_access = "yolo" }

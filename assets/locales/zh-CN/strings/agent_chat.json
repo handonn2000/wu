@@ -1,5 +1,6 @@
 {
   "%b %-d, %-I:%M %p": "%-m月%-d日 %H:%M",
+  "/{name} failed: {error}": "/{name} 失败：{error}",
   "/{name} only works in {agent} in the terminal.": "/{name} 只能在终端里的 {agent} 中使用。",
   "Account provider unavailable": "账号提供程序不可用",
   "Add to favorites": "加星标",

@@ -1898,6 +1898,9 @@ fn register_bootstrap_plugins(
             auto_update_ui::init(cx);
             reliability::init(app_state.workspace_store.clone(), cx);
             if runtime_profile.includes(FeatureGroup::Extensions) {
+                if runtime_profile.includes(FeatureGroup::Agents) {
+                    plugin_extension_agents::init(cx).log_err();
+                }
                 extension_host::init(
                     extension_host_proxy,
                     app_state.fs.clone(),

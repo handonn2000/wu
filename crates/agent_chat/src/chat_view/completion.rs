@@ -4,8 +4,8 @@ use crate::{
     SelectPreviousCommand, Send, ToggleFocus,
     chat_style::{MENU_ITEM_RADIUS, icon, ink, popover_card, selected_row, working_animation},
     slash_commands::{
-        AppCommand, CommandItem, CommandTarget, CommandToken, TokenKind, command_items,
-        completion_token, filter_commands,
+        AppCommand, CommandItem, CommandTarget, CommandToken, ContributedCommand, TokenKind,
+        command_items, completion_token, filter_commands,
     },
 };
 use agent_harness::SkillRef;
@@ -44,11 +44,20 @@ pub(super) struct MentionItem {
     pub is_dir: bool,
 }
 
+/// An item a plugin's or extension's context provider offers in the `@` menu.
+#[derive(Clone)]
+pub(super) struct ContextRow {
+    pub provider: String,
+    pub provider_description: String,
+    pub item: agent_spi::ContextItem,
+}
+
 #[derive(Clone)]
 enum Row {
     Command(CommandItem),
     Skill(agent_harness::Skill),
     Mention(MentionItem),
+    Context(ContextRow),
 }
 
 impl Row {
@@ -62,6 +71,7 @@ impl Row {
                     .size(IconSize::Custom(ui(size)))
                     .into_any_element();
             }
+            Row::Context(_) => IconName::AgentWidget,
         };
         icon(name, px(size), cx.theme().colors().text_muted).into_any_element()
     }
@@ -71,6 +81,7 @@ impl Row {
             Row::Command(item) => format!("/{}", item.name),
             Row::Skill(skill) => skill_display_name(&skill.name),
             Row::Mention(item) => item.label.clone(),
+            Row::Context(context) => format!("@{}", context.item.label),
         }
     }
 
@@ -79,6 +90,7 @@ impl Row {
             Row::Command(item) => item.detail.clone(),
             Row::Skill(skill) => skill.description.clone(),
             Row::Mention(item) => item.detail.clone(),
+            Row::Context(context) => context.provider_description.clone(),
         }
     }
 }
@@ -179,7 +191,19 @@ impl ChatView {
     pub(super) fn command_items(&self, cx: &App) -> Vec<CommandItem> {
         let (kind, cwd) = self.session_kind_and_cwd(cx);
         let catalog = self.store.read(cx).commands(&kind, &cwd);
-        command_items(catalog.map_or(&[], |catalog| catalog.commands.as_slice()))
+        let contributed = agent_spi::slash_command_registry(cx)
+            .all_with_owners()
+            .into_iter()
+            .map(|(registry_name, owner, provider)| ContributedCommand {
+                registry_name,
+                owner,
+                command: provider.command(),
+            })
+            .collect::<Vec<_>>();
+        command_items(
+            catalog.map_or(&[], |catalog| catalog.commands.as_slice()),
+            &contributed,
+        )
     }
 
     fn rows(&self, cx: &App) -> Vec<Row> {
@@ -221,6 +245,7 @@ impl ChatView {
                 .iter()
                 .cloned()
                 .map(Row::Mention)
+                .chain(self.context_results.iter().cloned().map(Row::Context))
                 .collect(),
         }
     }
@@ -264,6 +289,7 @@ impl ChatView {
                 Row::Command(item) => item.name,
                 Row::Skill(skill) => skill.name,
                 Row::Mention(item) => item.label,
+                Row::Context(context) => context.item.label,
             })
             .collect()
     }
@@ -378,7 +404,69 @@ impl ChatView {
             .collect()
     }
 
+    /// Adds the picked item's text to the message, once its provider returns it.
+    fn insert_context(
+        &mut self,
+        context: ContextRow,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(provider) = agent_spi::context_provider_registry(cx).get(&context.provider) else {
+            return;
+        };
+        let text =
+            cx.background_spawn(
+                async move { provider.item_text(context.item.id.clone(), cwd).await },
+            );
+        let label = context.item.label;
+        self._context_fetch = cx.spawn_in(window, async move |this, cx| {
+            let text = text.await;
+            this.update_in(cx, |this, window, cx| match text {
+                Ok(text) => {
+                    this.composer.update(cx, |editor, cx| {
+                        editor.insert(&format!("\n```{label}\n{text}\n```\n"), window, cx)
+                    });
+                }
+                Err(error) => log::error!("couldn't add {label} to the message: {error:#}"),
+            })
+            .log_err();
+        });
+    }
+
+    fn search_context_providers(&mut self, query: String, cx: &mut Context<Self>) {
+        let cwd = self.session.read(cx).metadata().cwd.clone();
+        let providers = agent_spi::context_provider_registry(cx).all();
+        if providers.is_empty() {
+            self.context_results.clear();
+            return;
+        }
+        let results = cx.background_spawn(async move {
+            let mut rows = Vec::new();
+            for (name, provider) in providers {
+                match provider.items(query.clone(), cwd.clone()).await {
+                    Ok(items) => rows.extend(items.into_iter().map(|item| ContextRow {
+                        provider: name.clone(),
+                        provider_description: provider.description(),
+                        item,
+                    })),
+                    Err(error) => log::warn!("context provider {name} failed: {error:#}"),
+                }
+            }
+            rows
+        });
+        self._context_search = cx.spawn(async move |this, cx| {
+            let rows = results.await;
+            this.update(cx, |this, cx| {
+                this.context_results = rows;
+                cx.notify();
+            })
+            .log_err();
+        });
+    }
+
     fn search_mentions(&mut self, query: String, cx: &mut Context<Self>) {
+        self.search_context_providers(query.clone(), cx);
         let cwd = self.session.read(cx).metadata().cwd.clone();
         if query.is_empty() {
             let workspace = self.workspace.clone();
@@ -577,6 +665,12 @@ impl ChatView {
                 format!("${}", skill.name)
             }
             Row::Mention(item) => mention_text(&item.path, item.is_dir, &cwd),
+            Row::Context(context) => {
+                self.insert_at_token(range, String::new(), window, cx);
+                self.insert_context(context.clone(), cwd, window, cx);
+                cx.notify();
+                return;
+            }
         };
         let badge_range = range.start..range.start + text.len();
         self.insert_at_token(range, text, window, cx);

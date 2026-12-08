@@ -959,6 +959,18 @@ impl AgentSession {
         if let Some(tools) = &ide_tools {
             environment.tools.extend_from_slice(tools.tools());
         }
+        // A tool an extension adds never replaces one Wu provides under the same name.
+        for (name, tool) in agent_spi::agent_tool_registry(cx).all() {
+            let taken = environment
+                .tools
+                .iter()
+                .any(|existing| existing.definition().name == name);
+            if taken {
+                log::warn!("skipping the extension tool {name}, whose name a built-in tool uses");
+            } else {
+                environment.tools.push(tool);
+            }
+        }
         environment.sandbox_selection = self.native_sandbox.clone();
         let environment = Arc::new(environment);
         if self.metadata.native_session_id.is_none() {

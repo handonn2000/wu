@@ -35,6 +35,10 @@ pub use wit::{
     zed::extension::platform::{Architecture, Os, current_platform},
 };
 
+pub use wit::zed::extension::agent::{
+    ContextItem as AgentContextItem, ToolCallContext as AgentToolCallContext,
+};
+
 // Undocumented WIT re-exports.
 //
 // These are symbols that need to be public for the purposes of implementing
@@ -240,6 +244,65 @@ pub trait Extension: Send + Sync {
     ) -> Result<DebugRequest, String> {
         Err("`run_dap_locator` not implemented".to_string())
     }
+
+    /// Runs one of the agent tools declared under `[agent_tools]` in `extension.toml`.
+    ///
+    /// `input` is JSON that matches the tool's input schema. The returned text goes back to the
+    /// model that called the tool.
+    fn run_agent_tool(
+        &mut self,
+        tool_name: String,
+        _input: String,
+        _context: AgentToolCallContext,
+    ) -> Result<String, String> {
+        Err(format!("agent tool `{tool_name}` is not implemented"))
+    }
+
+    /// Expands one of the slash commands declared under `[slash_commands]` in `extension.toml`
+    /// into the text sent to the agent.
+    fn run_slash_command(
+        &mut self,
+        command_name: String,
+        _arguments: String,
+        _worktree: Option<&Worktree>,
+    ) -> Result<String, String> {
+        Err(format!("slash command `{command_name}` is not implemented"))
+    }
+
+    /// Lists the items one of the context providers declared under `[context_providers]` offers
+    /// for what was typed after `@`.
+    fn context_items(
+        &mut self,
+        provider_name: String,
+        _query: String,
+        _worktree: &Worktree,
+    ) -> Result<Vec<AgentContextItem>, String> {
+        Err(format!(
+            "context provider `{provider_name}` is not implemented"
+        ))
+    }
+
+    /// Returns the text of an item a context provider offered.
+    fn context_item_text(
+        &mut self,
+        provider_name: String,
+        _item_id: String,
+        _worktree: &Worktree,
+    ) -> Result<String, String> {
+        Err(format!(
+            "context provider `{provider_name}` is not implemented"
+        ))
+    }
+
+    /// Returns the command that starts one of the ACP agents declared under `[acp_agents]`,
+    /// after installing it if needed.
+    fn acp_agent_command(
+        &mut self,
+        agent_id: String,
+        _worktree: &Worktree,
+    ) -> Result<Command, String> {
+        Err(format!("ACP agent `{agent_id}` is not implemented"))
+    }
 }
 
 /// Registers the provided type as a Zed extension.
@@ -314,7 +377,7 @@ pub static ZED_API_VERSION: [u8; 6] = *include_bytes!(concat!(env!("OUT_DIR"), "
 mod wit {
     wit_bindgen::generate!({
         skip: ["init-extension"],
-        path: "./wit/since_v0.8.0",
+        path: "./wit/since_v0.9.0",
     });
 }
 
@@ -486,6 +549,42 @@ impl wit::Guest for Component {
         build_task: TaskTemplate,
     ) -> Result<DebugRequest, String> {
         extension().run_dap_locator(locator_name, build_task)
+    }
+
+    fn run_agent_tool(
+        tool_name: String,
+        input: String,
+        context: AgentToolCallContext,
+    ) -> Result<String, String> {
+        extension().run_agent_tool(tool_name, input, context)
+    }
+
+    fn run_slash_command(
+        command_name: String,
+        arguments: String,
+        worktree: Option<&Worktree>,
+    ) -> Result<String, String> {
+        extension().run_slash_command(command_name, arguments, worktree)
+    }
+
+    fn context_items(
+        provider_name: String,
+        query: String,
+        worktree: &Worktree,
+    ) -> Result<Vec<AgentContextItem>, String> {
+        extension().context_items(provider_name, query, worktree)
+    }
+
+    fn context_item_text(
+        provider_name: String,
+        item_id: String,
+        worktree: &Worktree,
+    ) -> Result<String, String> {
+        extension().context_item_text(provider_name, item_id, worktree)
+    }
+
+    fn acp_agent_command(agent_id: String, worktree: &Worktree) -> Result<Command, String> {
+        extension().acp_agent_command(agent_id, worktree)
     }
 }
 

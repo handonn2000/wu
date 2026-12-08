@@ -239,6 +239,7 @@ mod agent_sandbox;
 mod agent_tool;
 #[cfg(any(test, feature = "test-support"))]
 pub mod contracts;
+mod contributions;
 mod model_provider;
 mod protocol;
 mod session_storage;
@@ -248,6 +249,7 @@ pub use agent_sandbox::*;
 pub use agent_tool::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use contracts::*;
+pub use contributions::*;
 pub use model_provider::*;
 pub use protocol::*;
 pub use session_storage::*;

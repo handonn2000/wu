@@ -482,6 +482,38 @@ impl ExtensionLanguageModelProviderProxy for ExtensionHostProxy {
     }
 }
 
+/// Receives what an extension adds to agent chats: its agent tools, slash commands, context
+/// providers and ACP agents, which its manifest declares.
+pub trait ExtensionAgentContributionProxy: Send + Sync + 'static {
+    fn register_agent_contributions(
+        &self,
+        extension: Arc<dyn Extension>,
+        extension_dir: PathBuf,
+        cx: &mut App,
+    );
+
+    fn unregister_agent_contributions(&self, extension_id: Arc<str>, cx: &mut App);
+}
+
+impl ExtensionAgentContributionProxy for ExtensionHostProxy {
+    fn register_agent_contributions(
+        &self,
+        extension: Arc<dyn Extension>,
+        extension_dir: PathBuf,
+        cx: &mut App,
+    ) {
+        for proxy in self.proxies::<dyn ExtensionAgentContributionProxy>() {
+            proxy.register_agent_contributions(extension.clone(), extension_dir.clone(), cx);
+        }
+    }
+
+    fn unregister_agent_contributions(&self, extension_id: Arc<str>, cx: &mut App) {
+        for proxy in self.proxies::<dyn ExtensionAgentContributionProxy>() {
+            proxy.unregister_agent_contributions(extension_id.clone(), cx);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

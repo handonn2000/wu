@@ -444,6 +444,103 @@ impl extension::Extension for WasmExtension {
         })
         .await?
     }
+
+    async fn run_agent_tool(
+        &self,
+        tool_name: Arc<str>,
+        input: String,
+        working_directory: String,
+    ) -> Result<String> {
+        self.call(|extension, store| {
+            async move {
+                extension
+                    .call_run_agent_tool(store, &tool_name, &input, working_directory)
+                    .await?
+                    .map_err(|err| store.data().extension_error(err))
+            }
+            .boxed()
+        })
+        .await?
+    }
+
+    async fn run_slash_command(
+        &self,
+        command_name: Arc<str>,
+        arguments: String,
+        worktree: Option<Arc<dyn WorktreeDelegate>>,
+    ) -> Result<String> {
+        self.call(|extension, store| {
+            async move {
+                let resource = match worktree {
+                    Some(worktree) => Some(store.data_mut().table.push(worktree)?),
+                    None => None,
+                };
+                extension
+                    .call_run_slash_command(store, &command_name, &arguments, resource)
+                    .await?
+                    .map_err(|err| store.data().extension_error(err))
+            }
+            .boxed()
+        })
+        .await?
+    }
+
+    async fn context_items(
+        &self,
+        provider_name: Arc<str>,
+        query: String,
+        worktree: Arc<dyn WorktreeDelegate>,
+    ) -> Result<Vec<extension::AgentContextItem>> {
+        self.call(|extension, store| {
+            async move {
+                let resource = store.data_mut().table.push(worktree)?;
+                extension
+                    .call_context_items(store, &provider_name, &query, resource)
+                    .await?
+                    .map_err(|err| store.data().extension_error(err))
+            }
+            .boxed()
+        })
+        .await?
+    }
+
+    async fn context_item_text(
+        &self,
+        provider_name: Arc<str>,
+        item_id: String,
+        worktree: Arc<dyn WorktreeDelegate>,
+    ) -> Result<String> {
+        self.call(|extension, store| {
+            async move {
+                let resource = store.data_mut().table.push(worktree)?;
+                extension
+                    .call_context_item_text(store, &provider_name, &item_id, resource)
+                    .await?
+                    .map_err(|err| store.data().extension_error(err))
+            }
+            .boxed()
+        })
+        .await?
+    }
+
+    async fn acp_agent_command(
+        &self,
+        agent_id: Arc<str>,
+        worktree: Arc<dyn WorktreeDelegate>,
+    ) -> Result<extension::Command> {
+        self.call(|extension, store| {
+            async move {
+                let resource = store.data_mut().table.push(worktree)?;
+                let command = extension
+                    .call_acp_agent_command(store, &agent_id, resource)
+                    .await?
+                    .map_err(|err| store.data().extension_error(err))?;
+                Ok(command.into())
+            }
+            .boxed()
+        })
+        .await?
+    }
 }
 
 pub struct WasmState {

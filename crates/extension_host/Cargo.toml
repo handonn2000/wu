@@ -57,6 +57,8 @@ ztracing.workspace = true
 wu_kernel.workspace = true
 
 [dev-dependencies]
+agent_spi.workspace = true
+plugin_extension_agents.workspace = true
 criterion.workspace = true
 ctor.workspace = true
 fs = { workspace = true, features = ["test-support"] }

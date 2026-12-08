@@ -1,0 +1,15 @@
+interface agent {
+    /// What an agent tool may know about the chat that called it.
+    record tool-call-context {
+        /// The chat's working directory.
+        working-directory: string,
+    }
+
+    /// An item a context provider offers in the chat box's `@` menu.
+    record context-item {
+        /// Shown in the `@` menu.
+        label: string,
+        /// Passed back to `context-item-text` when the item is picked.
+        id: string,
+    }
+}

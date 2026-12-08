@@ -144,6 +144,15 @@ impl AppCommand {
 pub(crate) enum CommandTarget {
     Agent,
     App(AppCommand),
+    /// A command a plugin or extension adds, by its name in the slash command registry.
+    Contributed(String),
+}
+
+/// A command from the slash command registry, with the extension or plugin that added it.
+pub(crate) struct ContributedCommand {
+    pub registry_name: String,
+    pub owner: String,
+    pub command: SlashCommand,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,20 +163,41 @@ pub(crate) struct CommandItem {
     pub is_skill: bool,
 }
 
-pub(crate) fn command_items(agent_commands: &[SlashCommand]) -> Vec<CommandItem> {
+fn command_detail(command: &SlashCommand) -> String {
+    match (command.description.is_empty(), &command.input_hint) {
+        (_, None) => command.description.clone(),
+        (true, Some(hint)) => format!("<{hint}>"),
+        (false, Some(hint)) => format!("{} · <{hint}>", command.description),
+    }
+}
+
+/// The agent's own commands win a name clash; a contributed command then goes by
+/// `owner:name`, and Wu's own commands by `wu:name`.
+pub(crate) fn command_items(
+    agent_commands: &[SlashCommand],
+    contributed: &[ContributedCommand],
+) -> Vec<CommandItem> {
     let mut items: Vec<CommandItem> = agent_commands
         .iter()
         .map(|command| CommandItem {
             name: command.name.clone(),
-            detail: match (command.description.is_empty(), &command.input_hint) {
-                (_, None) => command.description.clone(),
-                (true, Some(hint)) => format!("<{hint}>"),
-                (false, Some(hint)) => format!("{} · <{hint}>", command.description),
-            },
+            detail: command_detail(command),
             target: CommandTarget::Agent,
             is_skill: command.is_skill,
         })
         .collect();
+    for contribution in contributed {
+        let mut name = contribution.command.name.clone();
+        if items.iter().any(|item| item.name == name) {
+            name = format!("{}:{name}", contribution.owner);
+        }
+        items.push(CommandItem {
+            name,
+            detail: command_detail(&contribution.command),
+            target: CommandTarget::Contributed(contribution.registry_name.clone()),
+            is_skill: false,
+        });
+    }
     for command in AppCommand::ALL {
         let mut name = command.name().to_string();
         while items.iter().any(|item| item.name == name) {
@@ -202,6 +232,24 @@ pub(crate) fn filter_commands(query: &str, items: Vec<CommandItem>) -> Vec<Comma
         .collect();
     ranked.sort_by_key(|(rank, index, _)| (*rank, *index));
     ranked.into_iter().map(|(_, _, item)| item).collect()
+}
+
+/// A contributed command typed as the whole message, with the text after its name.
+pub(crate) fn contributed_command_for_text(
+    text: &str,
+    items: &[CommandItem],
+) -> Option<(String, String)> {
+    let rest = text.trim().strip_prefix('/')?;
+    let (name, arguments) = match rest.split_once(char::is_whitespace) {
+        Some((name, arguments)) => (name, arguments.trim()),
+        None => (rest, ""),
+    };
+    items.iter().find_map(|item| match &item.target {
+        CommandTarget::Contributed(registry_name) if item.name == name => {
+            Some((registry_name.clone(), arguments.to_string()))
+        }
+        _ => None,
+    })
 }
 
 pub(crate) fn app_command_for_text(text: &str, items: &[CommandItem]) -> Option<AppCommand> {
@@ -275,7 +323,7 @@ mod tests {
 
     #[test]
     fn wu_commands_step_aside_for_agent_commands() {
-        let items = command_items(&[agent("review"), agent("model")]);
+        let items = command_items(&[agent("review"), agent("model")], &[]);
         let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
         assert_eq!(&names[..3], ["review", "model", "wu:model"]);
         assert_eq!(
@@ -296,18 +344,60 @@ mod tests {
             is_skill: false,
         };
         assert_eq!(
-            command_items(&[command])[0].detail,
+            command_items(&[command], &[])[0].detail,
             "Review a pull request · <[pr number]>"
         );
     }
 
     #[test]
     fn prefix_matches_come_first() {
-        let items = command_items(&[agent("compact"), agent("pr-comments"), agent("compress")]);
+        let items = command_items(
+            &[agent("compact"), agent("pr-comments"), agent("compress")],
+            &[],
+        );
         let names: Vec<String> = filter_commands("COM", items)
             .into_iter()
             .map(|item| item.name)
             .collect();
         assert_eq!(names, ["compact", "compress", "pr-comments"]);
+    }
+
+    #[test]
+    fn contributed_commands_yield_to_the_agents_and_keep_their_arguments() {
+        let contributed = |name: &str, owner: &str| ContributedCommand {
+            registry_name: name.to_string(),
+            owner: owner.to_string(),
+            command: SlashCommand {
+                name: name.to_string(),
+                description: "From an extension".into(),
+                input_hint: Some("since".into()),
+                is_skill: false,
+            },
+        };
+        let items = command_items(
+            &[agent("review")],
+            &[
+                contributed("standup", "git-tools"),
+                contributed("review", "lint-tools"),
+            ],
+        );
+        assert!(items.iter().any(|item| item.name == "standup"
+            && item.target == CommandTarget::Contributed("standup".into())
+            && item.detail == "From an extension · <since>"));
+        assert!(items.iter().any(|item| item.name == "lint-tools:review"
+            && item.target == CommandTarget::Contributed("review".into())));
+        assert_eq!(
+            contributed_command_for_text(" /standup  yesterday ", &items),
+            Some(("standup".into(), "yesterday".into()))
+        );
+        assert_eq!(
+            contributed_command_for_text("/lint-tools:review", &items),
+            Some(("review".into(), String::new()))
+        );
+        assert_eq!(contributed_command_for_text("/review", &items), None);
+        assert_eq!(
+            contributed_command_for_text("please /standup", &items),
+            None
+        );
     }
 }

@@ -397,6 +397,7 @@ async fn test_extension_store(cx: &mut TestAppContext) {
                         debug_adapters: Default::default(),
                         debug_locators: Default::default(),
                         language_model_providers: BTreeMap::default(),
+                        agent: Default::default(),
                     }),
                     dev: false,
                 },
@@ -426,6 +427,7 @@ async fn test_extension_store(cx: &mut TestAppContext) {
                         debug_adapters: Default::default(),
                         debug_locators: Default::default(),
                         language_model_providers: BTreeMap::default(),
+                        agent: Default::default(),
                     }),
                     dev: false,
                 },
@@ -609,6 +611,7 @@ async fn test_extension_store(cx: &mut TestAppContext) {
                 debug_adapters: Default::default(),
                 debug_locators: Default::default(),
                 language_model_providers: BTreeMap::default(),
+                agent: Default::default(),
             }),
             dev: false,
         },
@@ -841,6 +844,102 @@ async fn test_uninstalling_an_extension_restores_the_bundled_theme_it_replaced(
     );
 }
 
+/// Calls every agent contribution an extension declares as soon as it registers, and records
+/// what each returned.
+#[derive(Default)]
+struct RecordingAgentContributionProxy {
+    results: Arc<Mutex<Vec<String>>>,
+    unregistered: Mutex<Vec<Arc<str>>>,
+}
+
+struct TestWorktree(PathBuf);
+
+#[async_trait]
+impl WorktreeDelegate for TestWorktree {
+    fn id(&self) -> u64 {
+        0
+    }
+
+    fn root_path(&self) -> String {
+        self.0.to_string_lossy().into_owned()
+    }
+
+    async fn read_text_file(&self, _path: &util::rel_path::RelPath) -> anyhow::Result<String> {
+        anyhow::bail!("not needed by the test")
+    }
+
+    async fn which(&self, _binary_name: String) -> Option<String> {
+        None
+    }
+
+    async fn shell_env(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+}
+
+impl extension::ExtensionAgentContributionProxy for RecordingAgentContributionProxy {
+    fn register_agent_contributions(
+        &self,
+        extension: Arc<dyn Extension>,
+        extension_dir: PathBuf,
+        cx: &mut gpui::App,
+    ) {
+        let results = self.results.clone();
+        let manifest = extension.manifest();
+        results.lock().push(format!(
+            "declared {} tool, {} command, {} provider, {} agent in {}",
+            manifest.agent.agent_tools.len(),
+            manifest.agent.slash_commands.len(),
+            manifest.agent.context_providers.len(),
+            manifest.agent.acp_agents.len(),
+            extension_dir
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
+        ));
+        cx.background_spawn(async move {
+            let worktree: Arc<dyn WorktreeDelegate> = Arc::new(TestWorktree("/repo".into()));
+            let mut calls = Vec::new();
+            calls.push(
+                extension
+                    .run_agent_tool("echo".into(), r#"{"text":"hi"}"#.into(), "/repo".into())
+                    .await,
+            );
+            calls.push(
+                extension
+                    .run_slash_command("standup".into(), "monday".into(), None)
+                    .await,
+            );
+            calls.push(
+                extension
+                    .context_items("notes".into(), "q".into(), worktree.clone())
+                    .await
+                    .map(|items| format!("{items:?}")),
+            );
+            calls.push(
+                extension
+                    .context_item_text("notes".into(), "note-1".into(), worktree.clone())
+                    .await,
+            );
+            calls.push(
+                extension
+                    .acp_agent_command("echo-agent".into(), worktree)
+                    .await
+                    .map(|command| format!("{} {:?}", command.command.display(), command.args)),
+            );
+            let mut results = results.lock();
+            for call in calls {
+                results.push(call.unwrap_or_else(|error| format!("error: {error:#}")));
+            }
+        })
+        .detach();
+    }
+
+    fn unregister_agent_contributions(&self, extension_id: Arc<str>, _cx: &mut gpui::App) {
+        self.unregistered.lock().push(extension_id);
+    }
+}
+
 #[derive(Default)]
 struct RecordingThemeProxy {
     removed_themes: Mutex<Vec<String>>,
@@ -1040,6 +1139,9 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
     .await;
 
     let proxy = Arc::new(ExtensionHostProxy::new());
+    let agent_contributions = Arc::new(RecordingAgentContributionProxy::default());
+    let _agent_contributions_registration = proxy
+        .register::<dyn extension::ExtensionAgentContributionProxy>(agent_contributions.clone());
     let theme_registry = Arc::new(ThemeRegistry::new(Box::new(())));
     theme_extension::init(proxy.clone(), theme_registry.clone(), cx.executor());
     let language_registry = project.read_with(cx, |project, _cx| project.languages().clone());
@@ -1214,6 +1316,24 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
         },
     )
     .await;
+
+    await_or_timeout(&executor, "awaiting the agent contributions", 10, async {
+        while agent_contributions.results.lock().len() < 6 {
+            executor.timer(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        *agent_contributions.results.lock(),
+        [
+            "declared 1 tool, 1 command, 1 provider, 1 agent in test-extension",
+            r#"{"text":"hi"} in /repo"#,
+            "/standup since monday",
+            r#"[AgentContextItem { label: "note q", id: "note-1" }]"#,
+            "text of note-1",
+            r#"echo ["echo-agent", "acp"]"#,
+        ]
+    );
 
     let mut fake_servers = language_registry.register_fake_lsp_server(
         LanguageServerName("gleam".into()),
@@ -1463,6 +1583,11 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
     )
     .await;
     cx.executor().run_until_parked();
+    assert_eq!(
+        *agent_contributions.unregistered.lock(),
+        [Arc::<str>::from("test-extension")],
+        "reloading the extension removes what it contributed before registering it again"
+    );
     project.update(cx, |project, cx| {
         project.restart_language_servers_for_buffers(
             vec![buffer.clone()],
@@ -3205,7 +3330,7 @@ async fn test_headless_dev_reload_replaces_registrations(cx: &mut TestAppContext
         )],
         debug_adapters: Vec::new(),
         debug_locators: Vec::new(),
-        wasm_extension: Some(Arc::new(FakeExtension)),
+        wasm_extension: Some(Arc::new(FakeExtension::default())),
         content_fingerprint: None,
     };
     let foo = LanguageName::new("Foo");
@@ -4293,7 +4418,10 @@ async fn insert_language_extension(fs: &Arc<FakeFs>, id: &str, language: &str, s
     .await;
 }
 
-struct FakeExtension;
+#[derive(Default)]
+struct FakeExtension {
+    agent: extension::AgentContributions,
+}
 
 #[async_trait]
 impl Extension for FakeExtension {
@@ -4317,6 +4445,7 @@ impl Extension for FakeExtension {
             debug_adapters: BTreeMap::default(),
             debug_locators: BTreeMap::default(),
             language_model_providers: BTreeMap::default(),
+            agent: self.agent.clone(),
         })
     }
 
@@ -4462,4 +4591,97 @@ impl Extension for FakeExtension {
     ) -> anyhow::Result<DebugRequest> {
         anyhow::bail!("not supported by FakeExtension")
     }
+}
+
+#[gpui::test]
+async fn test_extension_agent_contributions_enter_and_leave_the_registries(
+    cx: &mut TestAppContext,
+) {
+    use extension::ExtensionAgentContributionProxy as _;
+    init_test(cx);
+    let extension_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(extension_dir.path().join("agent_tools")).unwrap();
+    std::fs::write(
+        extension_dir.path().join("agent_tools/echo.json"),
+        r#"{"type":"object"}"#,
+    )
+    .unwrap();
+    let agent: extension::AgentContributions = toml::from_str(
+        r#"
+        [agent_tools.echo]
+        description = "Returns its input."
+        input_schema = "agent_tools/echo.json"
+        permission = "execute"
+
+        [slash_commands.standup]
+        description = "Summarize work."
+
+        [context_providers.notes]
+        description = "Adds a note."
+        "#,
+    )
+    .unwrap();
+    let extension: Arc<dyn Extension> = Arc::new(FakeExtension { agent });
+    cx.update(|cx| plugin_extension_agents::init(cx).unwrap());
+    let proxy = cx.update(|cx| ExtensionHostProxy::default_global(cx));
+
+    for cycle in 1..=3 {
+        cx.update(|cx| {
+            proxy.register_agent_contributions(
+                extension.clone(),
+                extension_dir.path().to_path_buf(),
+                cx,
+            )
+        });
+        cx.executor().allow_parking();
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if cx.update(|cx| !agent_spi::agent_tool_registry(cx).is_empty()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        cx.update(|cx| {
+            let tool = agent_spi::agent_tool_registry(cx)
+                .get("echo")
+                .unwrap_or_else(|| panic!("cycle {cycle}: the tool is registered"));
+            assert_eq!(
+                tool.definition().input_schema,
+                serde_json::json!({"type": "object"})
+            );
+            assert_eq!(
+                tool.required_permission(),
+                agent_spi::ToolPermissionRequirement::Execute
+            );
+            let commands = agent_spi::slash_command_registry(cx).all_with_owners();
+            assert_eq!(commands.len(), 1);
+            assert_eq!(commands[0].0, "standup");
+            assert_eq!(commands[0].1, "fake-extension");
+            assert_eq!(agent_spi::context_provider_registry(cx).len(), 1);
+
+            proxy.unregister_agent_contributions("fake-extension".into(), cx);
+            assert!(agent_spi::agent_tool_registry(cx).is_empty());
+            assert!(agent_spi::slash_command_registry(cx).is_empty());
+            assert!(agent_spi::context_provider_registry(cx).is_empty());
+        });
+    }
+
+    cx.update(|cx| {
+        proxy.register_agent_contributions(
+            extension.clone(),
+            extension_dir.path().to_path_buf(),
+            cx,
+        );
+        proxy.unregister_agent_contributions("fake-extension".into(), cx);
+    });
+    for _ in 0..50 {
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    cx.update(|cx| {
+        assert!(
+            agent_spi::agent_tool_registry(cx).is_empty(),
+            "a tool still being prepared when its extension unloads is never registered"
+        );
+    });
 }

@@ -15,9 +15,9 @@ use collections::{BTreeMap, BTreeSet, FxHashSet, HashMap, HashSet, btree_map};
 pub use extension::ExtensionManifest;
 use extension::extension_builder::{CompileExtensionOptions, ExtensionBuilder};
 use extension::{
-    ExtensionDebugAdapterProviderProxy, ExtensionEvents, ExtensionGrammarProxy, ExtensionHostProxy,
-    ExtensionLanguageProxy, ExtensionLanguageServerProxy, ExtensionSnippetProxy,
-    ExtensionThemeProxy,
+    ExtensionAgentContributionProxy, ExtensionDebugAdapterProviderProxy, ExtensionEvents,
+    ExtensionGrammarProxy, ExtensionHostProxy, ExtensionLanguageProxy,
+    ExtensionLanguageServerProxy, ExtensionSnippetProxy, ExtensionThemeProxy,
 };
 use fs::{Fs, RemoveOptions, RenameOptions};
 use futures::future::{Shared, join_all};
@@ -1667,6 +1667,19 @@ impl ExtensionStore {
                         let proxy = this.proxy.clone();
                         let debug_adapter = debug_adapter.clone();
                         scope.effect(move |_| proxy.unregister_debug_adapter(debug_adapter));
+                    }
+
+                    if !manifest.agent.is_empty() {
+                        this.proxy.register_agent_contributions(
+                            extension.clone(),
+                            root_dir.join(manifest.id.as_ref()),
+                            cx,
+                        );
+                        let proxy = this.proxy.clone();
+                        let extension_id = manifest.id.clone();
+                        scope.effect(move |cx| {
+                            proxy.unregister_agent_contributions(extension_id, cx)
+                        });
                     }
 
                     for debug_locator in manifest.debug_locators.keys() {
