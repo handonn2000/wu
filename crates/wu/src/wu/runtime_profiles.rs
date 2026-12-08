@@ -48,14 +48,6 @@ const STANDARD_FEATURES: &[&str] = &[
     FeatureGroup::Extensions.id(),
 ];
 
-const AGENT_FOCUS_FEATURES: &[&str] = &[
-    FeatureGroup::Agents.id(),
-    FeatureGroup::Terminal.id(),
-    FeatureGroup::Git.id(),
-    FeatureGroup::Previews.id(),
-    FeatureGroup::Extensions.id(),
-];
-
 const CREATOR_FEATURES: &[&str] = &[
     FeatureGroup::Agents.id(),
     FeatureGroup::Terminal.id(),
@@ -76,25 +68,15 @@ pub enum DesktopProfile {
     Standard,
     /// The editor, file finder and search, for quick edits of config files, logs and notes.
     Minimal,
-    /// Agent chats with the terminal and Git, without the debugger and code navigation panels.
-    AgentFocus,
     /// Standard, plus the plugin kernel inspector for building and testing plugins.
     Creator,
 }
 
 impl DesktopProfile {
-    pub const ALL: [Self; 4] = [
-        Self::Standard,
-        Self::Minimal,
-        Self::AgentFocus,
-        Self::Creator,
-    ];
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Minimal, Self::Creator];
 
     pub fn from_id(id: &str) -> Option<Self> {
         let id = id.trim().to_ascii_lowercase();
-        if id == "agent" {
-            return Some(Self::AgentFocus);
-        }
         Self::ALL
             .into_iter()
             .find(|profile| profile.kernel_profile().id == id)
@@ -104,7 +86,6 @@ impl DesktopProfile {
         match self {
             Self::Standard => wu_kernel::RuntimeProfile::new("standard", STANDARD_FEATURES),
             Self::Minimal => wu_kernel::RuntimeProfile::new("minimal", &[]),
-            Self::AgentFocus => wu_kernel::RuntimeProfile::new("agent-focus", AGENT_FOCUS_FEATURES),
             Self::Creator => wu_kernel::RuntimeProfile::new("creator", CREATOR_FEATURES),
         }
     }
@@ -140,9 +121,10 @@ mod tests {
             );
         }
         assert_eq!(
-            DesktopProfile::from_id(" Agent "),
-            Some(DesktopProfile::AgentFocus)
+            DesktopProfile::from_id(" Creator "),
+            Some(DesktopProfile::Creator)
         );
+        assert_eq!(DesktopProfile::from_id("agent-focus"), None);
         assert_eq!(DesktopProfile::from_id("fast"), None);
         assert_eq!(DesktopProfile::from_id("headless-server"), None);
     }
@@ -164,10 +146,6 @@ mod tests {
             ]
         );
         assert_eq!(groups(DesktopProfile::Minimal), []);
-        assert_eq!(
-            groups(DesktopProfile::AgentFocus),
-            [Agents, Terminal, Git, Previews, Extensions]
-        );
         assert_eq!(groups(DesktopProfile::Creator), FeatureGroup::ALL);
     }
 }

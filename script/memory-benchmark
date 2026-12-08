@@ -12,7 +12,7 @@
 #   RUNS=5 SETTLE_SECONDS=30 script/memory-benchmark   # override defaults
 #   WU_BIN=... ZED_BIN=... script/memory-benchmark     # override app paths
 #   script/memory-benchmark --profiles                 # Wu's runtime profiles against standard
-#   PROFILES="standard minimal agent-focus" script/memory-benchmark --profiles
+#   PROFILES="standard minimal creator" script/memory-benchmark --profiles
 #   Linux: script/memory-benchmark --help (PSS/RSS; requires an X11 display)
 
 set -euo pipefail

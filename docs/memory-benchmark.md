@@ -53,7 +53,7 @@ See the [benchmark runner](../script/memory-benchmark-linux.py). It supports Lin
 
 ## Runtime profiles
 
-`wu --profile minimal` starts without agents, the terminal, Git, the debugger, code navigation panels, previews or extensions. On macOS it uses 16.8% less memory than the standard profile at idle, and `agent-focus` uses about the same as standard.
+`wu --profile minimal` starts without agents, the terminal, Git, the debugger, code navigation panels, previews or extensions. On macOS it uses 16.8% less memory than the standard profile at idle. An `agent-focus` profile, in the table below, used about the same as standard and was removed.
 
 | Profile | Footprint (MB) | Less than standard |
 | --- | ---: | ---: |
@@ -80,7 +80,7 @@ xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- \
 
 The profile workload runs the same file opening, editing, search, large log and tab closing stages in both profiles. It omits terminal output because the minimal profile leaves out the terminal. The editor comparison still includes that phase.
 
-Desktop `minimal` and `agent-focus` omit the debug adapter store. To measure a remote server without that store, set `WU_REMOTE_PROFILE=headless-minimal` in the server process environment. Use a client profile without debugging for that comparison.
+Desktop `minimal` omits the debug adapter store. To measure a remote server without that store, set `WU_REMOTE_PROFILE=headless-minimal` in the server process environment. Use a client profile without debugging for that comparison.
 
 On the macOS toolchain configured to use LLD, warm the release build and measure the next link with `cargo rustc -p wu --release --bin wu --features gpui_platform/runtime_shaders -- -C link-arg=-Wl,--time-trace=/tmp/wu-link.json`. The trace's `Total ExecuteLinker` duration measures the linker itself. Compare traces from equivalent feature sets and toolchains.
 
@@ -108,4 +108,4 @@ Wu logs `the <profile> profile's plugins were active <n> ms after launch` once e
 | agent-focus | 146 ms | 14% |
 | creator | 171 ms | -1% |
 
-Values are medians of seven launches per profile, alternating profiles, after one warm-up round. Each launch uses a throwaway `--user-data-dir` with `ZED_STATELESS=1` and reads the line from `~/Library/Logs/Wu/Wu.log`. The medians differ by 25 ms at most, while launches of one profile varied by 20 to 106 ms: most of the startup time is spent before plugins activate, so leaving feature groups out barely changes it. `agent-focus` was faster than standard in six of seven rounds, but `minimal`, which leaves out more, was not, so the cause of that lead is unknown.
+Values are medians of seven launches per profile, alternating profiles, after one warm-up round. Each launch uses a throwaway `--user-data-dir` with `ZED_STATELESS=1` and reads the line from `~/Library/Logs/Wu/Wu.log`. The medians differ by 25 ms at most, while launches of one profile varied by 20 to 106 ms: most of the startup time is spent before plugins activate, so leaving feature groups out barely changes it. `agent-focus` was faster than standard in six of seven rounds, but `minimal`, which leaves out more, was not, so the cause of that lead is unknown. With 0.7% less memory and no clear startup gain, `agent-focus` was removed after this measurement.
