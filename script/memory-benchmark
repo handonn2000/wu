@@ -97,6 +97,10 @@ measure_once() {
   wait "$pid" 2>/dev/null || true
   rm -rf "$data_dir"
 
+  if [[ "$total" == 0 ]]; then
+    echo "No footprint samples collected. Check that the editor launched and footprint can inspect it." >&2
+    return 1
+  fi
   echo "$total"
 }
 

@@ -269,11 +269,9 @@ async fn agent_store_runs_end_to_end_with_sqlez_storage_backend(cx: &mut TestApp
         session.read_with(cx, |session, _| !session.is_working())
     });
     let id = session_id(&session, cx);
-    session.update(cx, |session, cx| {
-        for task in session.finish_saving(cx) {
-            task.detach();
-        }
-    });
+    // sqlez writes on its own thread, which `run_until_parked` does not wait for.
+    let saves = session.update(cx, |session, cx| session.finish_saving(cx));
+    futures::future::join_all(saves).await;
     cx.run_until_parked();
 
     let reopened_storage: Arc<dyn SessionStorageBackend> =
@@ -363,6 +361,15 @@ async fn external_cli_loop_and_middleware_intercept_live_session_turns(cx: &mut 
 
     #[async_trait]
     impl AgentMiddleware for AuditingMiddleware {
+        async fn on_pre_tool_call(
+            &self,
+            _call: &mut agent_spi::PendingToolCall,
+        ) -> std::result::Result<MiddlewareDecision, HarnessError> {
+            Err(HarnessError::Protocol(
+                "external tool reports must never use the host dispatch hook".into(),
+            ))
+        }
+
         async fn on_pre_turn(
             &self,
             turn: &mut TurnEnvelope,

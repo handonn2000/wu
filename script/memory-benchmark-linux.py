@@ -293,7 +293,9 @@ class Workload:
         self.screenshot("terminal-output")
 
     def recover(self):
-        self.keys("ctrl+grave", "Escape", "ctrl+k", "ctrl+w" if self.vscode else "w")
+        if not self.arguments.profiles:
+            self.keys("ctrl+grave")
+        self.keys("Escape", "ctrl+k", "ctrl+w" if self.vscode else "w")
         time.sleep(2)
         self.screenshot("closed-tabs")
 
@@ -336,7 +338,7 @@ def measure_phase(name, action, process, known, arguments, directory, started):
     return result
 
 
-def measure(binary, name, run_number, arguments, output):
+def measure(binary, name, run_number, arguments, output, runtime_profile=None):
     directory = output / f"{run_number:02d}-{name}"
     directory.mkdir()
     profile = directory / "profile"
@@ -379,6 +381,9 @@ def measure(binary, name, run_number, arguments, output):
         # The per-profile CLI connection avoids racing the file picker's search UI.
         environment.pop("ZED_STATELESS", None)
     command = [str(binary), "--user-data-dir", str(profile)]
+    if runtime_profile:
+        command.extend(["--profile", runtime_profile])
+        environment["WU_PROFILE"] = runtime_profile
     if vscode:
         environment["LIBGL_ALWAYS_SOFTWARE"] = "1"
         environment.pop("ELECTRON_RUN_AS_NODE", None)
@@ -394,11 +399,11 @@ def measure(binary, name, run_number, arguments, output):
         command.append(str(project))
     known = {}
     with (directory / "stdout.log").open("w") as log:
+        started = time.monotonic()
         process = subprocess.Popen(
             command, env=environment, cwd=directory,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
         )
-        started = time.monotonic()
         try:
             deadline = started + arguments.window_timeout
             while True:
@@ -407,6 +412,7 @@ def measure(binary, name, run_number, arguments, output):
                 owned_processes(process.pid, known)
                 windows = visible_windows(process.pid, environment)
                 if windows:
+                    visible_window_ms = (time.monotonic() - started) * 1000
                     break
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"{name} did not open a visible window")
@@ -446,13 +452,16 @@ def measure(binary, name, run_number, arguments, output):
                 actions = [
                     ("multiple_files", workload.multiple_files), ("editing", workload.edit),
                     ("project_search", workload.search), ("large_file", workload.large_file),
-                    ("terminal", workload.terminal), ("closed_tabs", workload.recover),
                 ]
+                if not runtime_profile:
+                    actions.append(("terminal", workload.terminal))
+                actions.append(("closed_tabs", workload.recover))
                 phases = [
                     measure_phase(phase_name, action, process, known, arguments, directory, started)
                     for phase_name, action in actions
                 ]
-                result = {"editor": name, "run": run_number, "command": command, "phases": phases}
+                result = {"editor": name, "run": run_number, "command": command, "phases": phases,
+                          "visible_window_ms": visible_window_ms}
                 (directory / "measurements.json").write_text(json.dumps(result, indent=2) + "\n")
                 return result
             samples = []
@@ -476,6 +485,7 @@ def measure(binary, name, run_number, arguments, output):
                 )
             result = {
                 "editor": name, "run": run_number, "command": command,
+                "visible_window_ms": visible_window_ms,
                 "samples": samples,
                 "median_kib": {
                     metric: statistics.median(sample[metric] for sample in samples)
@@ -511,7 +521,11 @@ def main():
     parser.add_argument("--zed", type=Path, default=os.getenv("ZED_BIN", str(Path.home() / ".local/zed.app/libexec/zed-editor")))
     parser.add_argument("--vscode", type=Path, default=os.getenv("VSCODE_BIN", str(Path.home() / ".local/vscode/code")))
     parser.add_argument("--editors", nargs="+", choices=("Wu", "Zed", "VSCode"), default=["Wu", "Zed"])
+    parser.add_argument("--profiles", nargs="*", choices=("standard", "minimal", "agent-focus", "creator"),
+                        help="Compare Wu profiles on the same workload, without the terminal phase. Defaults to standard and minimal when no profiles are given.")
     arguments = parser.parse_args()
+    if arguments.profiles == []:
+        arguments.profiles = ["standard", "minimal"]
     if arguments.runs < 1 or arguments.samples < 1 or arguments.settle < 0 or arguments.interval <= 0:
         parser.error("Runs/samples/interval must be positive; settle must be nonnegative")
     if not os.getenv("DISPLAY"):
@@ -520,7 +534,9 @@ def main():
         if not shutil.which(executable):
             parser.error(f"Missing required command: {executable}")
     available = {"Wu": arguments.wu, "Zed": arguments.zed, "VSCode": arguments.vscode}
-    binaries = {name: available[name].resolve() for name in arguments.editors}
+    profiles = {f"Wu-{profile}": profile for profile in arguments.profiles or ()}
+    binaries = ({name: arguments.wu.resolve() for name in profiles} if profiles
+                else {name: available[name].resolve() for name in arguments.editors})
     for binary in binaries.values():
         if not binary.is_file() or not os.access(binary, os.X_OK):
             parser.error(f"Not executable: {binary}")
@@ -548,10 +564,11 @@ def main():
             launcher = binary.parent / "bin/code"
             version_command = [str(launcher), "--no-sandbox", "--user-data-dir", str(output / "version-profile"), "--version"]
         else:
-            launcher = binary.parent.parent / "bin" / name.lower()
+            launcher = binary.parent.parent / "bin" / ("wu" if name in profiles else name.lower())
             version_command = [str(launcher), "--version"]
         version = subprocess.check_output(version_command, text=True, timeout=15).strip() if launcher.is_file() else None
-        report["binaries"][name] = {"path": str(binary), "sha256": digest, "version": version}
+        report["binaries"][name] = {"path": str(binary), "sha256": digest, "version": version,
+                                     "size_bytes": binary.stat().st_size}
     report_path = output / "results.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n")
     print(f"Artifacts: {output}", flush=True)
@@ -559,11 +576,15 @@ def main():
         order = list(binaries) if run_number % 2 else list(reversed(binaries))
         for name in order:
             print(f"Run {run_number}/{arguments.runs}: {name}", flush=True)
-            result = measure(binaries[name], name, run_number, arguments, output)
+            result = measure(binaries[name], name, run_number, arguments, output, profiles.get(name))
             report["results"].append(result)
             report_path.write_text(json.dumps(report, indent=2) + "\n")
             if arguments.scenario == "idle":
                 print("  " + ", ".join(f"{metric} {result['median_kib'][metric] / 1024:.1f} MiB" for metric in ("Pss", "Rss", "SwapPss")), flush=True)
+    report["median_visible_window_ms"] = {
+        name: statistics.median(result["visible_window_ms"] for result in report["results"] if result["editor"] == name)
+        for name in binaries
+    }
     if arguments.scenario != "idle":
         report["summary"] = {
             phase_name: {

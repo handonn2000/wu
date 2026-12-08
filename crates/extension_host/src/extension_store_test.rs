@@ -1331,7 +1331,7 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
             "/standup since monday",
             r#"[AgentContextItem { label: "note q", id: "note-1" }]"#,
             "text of note-1",
-            r#"echo ["echo-agent", "acp"]"#,
+            "error: extension ACP launch requires an absolute executable path",
         ]
     );
 
@@ -1573,6 +1573,15 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
 
     // Reload the extension, clearing its cache.
     // Start a new instance of the language server.
+    let old_extension = extension_store.read_with(cx, |store, _| {
+        store
+            .wasm_extensions
+            .iter()
+            .find(|(manifest, _)| manifest.id.as_ref() == test_extension_id)
+            .expect("test WASM extension is loaded")
+            .1
+            .clone()
+    });
     await_or_timeout(
         &executor,
         "awaiting extension_store.reload(test-extension)",
@@ -1582,6 +1591,11 @@ async fn test_extension_store_with_test_extension(cx: &mut TestAppContext) {
         }),
     )
     .await;
+    let error = old_extension
+        .call(|_, _| futures::future::ready(()).boxed())
+        .await
+        .expect_err("a retained handle cannot invoke an unloaded WASM instance");
+    assert!(error.to_string().contains("is no longer running"));
     cx.executor().run_until_parked();
     assert_eq!(
         *agent_contributions.unregistered.lock(),
@@ -4641,9 +4655,9 @@ async fn test_extension_agent_contributions_enter_and_leave_the_registries(
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        cx.update(|cx| {
+        let (tool, command, provider) = cx.update(|cx| {
             let tool = agent_spi::agent_tool_registry(cx)
-                .get("echo")
+                .get(&agent_spi::ContributionId::new("fake-extension", "echo"))
                 .unwrap_or_else(|| panic!("cycle {cycle}: the tool is registered"));
             assert_eq!(
                 tool.definition().input_schema,
@@ -4653,17 +4667,40 @@ async fn test_extension_agent_contributions_enter_and_leave_the_registries(
                 tool.required_permission(),
                 agent_spi::ToolPermissionRequirement::Execute
             );
-            let commands = agent_spi::slash_command_registry(cx).all_with_owners();
+            let commands = agent_spi::slash_command_registry(cx).all();
             assert_eq!(commands.len(), 1);
-            assert_eq!(commands[0].0, "standup");
-            assert_eq!(commands[0].1, "fake-extension");
-            assert_eq!(agent_spi::context_provider_registry(cx).len(), 1);
+            assert_eq!(
+                commands[0].0,
+                agent_spi::ContributionId::new("fake-extension", "standup"),
+            );
+            let command = commands[0].1.clone();
+            let providers = agent_spi::context_provider_registry(cx).all();
+            assert_eq!(providers.len(), 1);
+            let provider = providers[0].1.clone();
 
             proxy.unregister_agent_contributions("fake-extension".into(), cx);
             assert!(agent_spi::agent_tool_registry(cx).is_empty());
             assert!(agent_spi::slash_command_registry(cx).is_empty());
             assert!(agent_spi::context_provider_registry(cx).is_empty());
+            (tool, command, provider)
         });
+        let context = agent_spi::ToolExecutionContext {
+            working_directory: extension_dir.path().to_path_buf(),
+            cancellation: agent_spi::CancellationToken::new(),
+            sandbox_selection: None,
+        };
+        let tool_error = tool
+            .execute(serde_json::json!({}), &context)
+            .await
+            .unwrap_err();
+        let command_error = command.run(String::new(), None).await.unwrap_err();
+        let provider_error = provider
+            .item_text("note".into(), context.working_directory.clone())
+            .await
+            .unwrap_err();
+        for error in [tool_error, command_error, provider_error] {
+            assert_eq!(error.to_string(), "the extension was unloaded");
+        }
     }
 
     cx.update(|cx| {

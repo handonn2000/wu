@@ -219,6 +219,7 @@ pub struct AcpHarness {
     agent: Arc<AcpAgentConfig>,
     models_cache: crate::catalog::Catalog,
     executable: Option<PathBuf>,
+    extension_lifetime: Option<CancellationToken>,
     interrupt_grace: Duration,
     kill_grace: Duration,
 }
@@ -241,6 +242,7 @@ impl AcpHarness {
             agent: Arc::new(agent),
             models_cache: crate::catalog::Catalog::default(),
             executable: None,
+            extension_lifetime: None,
             interrupt_grace: Duration::from_secs(2),
             kill_grace: Duration::from_secs(3),
         }
@@ -248,6 +250,12 @@ impl AcpHarness {
 
     pub fn with_executable(mut self, path: impl Into<PathBuf>) -> Self {
         self.executable = Some(path.into());
+        self
+    }
+
+    /// Limits the environment of an extension-owned process and revokes its launch on unload.
+    pub fn with_extension_lifetime(mut self, lifetime: CancellationToken) -> Self {
+        self.extension_lifetime = Some(lifetime);
         self
     }
 
@@ -259,6 +267,23 @@ impl AcpHarness {
     }
 
     fn resolve_executable(&self) -> Result<PathBuf, HarnessError> {
+        if let Some(lifetime) = &self.extension_lifetime {
+            if lifetime.is_cancelled() {
+                return Err(HarnessError::Protocol(
+                    "the ACP extension was unloaded".into(),
+                ));
+            }
+            let path = self
+                .executable
+                .as_ref()
+                .filter(|path| path.is_absolute())
+                .ok_or_else(|| {
+                    HarnessError::Protocol(
+                        "an extension ACP agent needs an absolute executable path".into(),
+                    )
+                })?;
+            return crate::executable::validate_native_override(path);
+        }
         if let Some(path) = &self.executable {
             return crate::executable::validate_native_override(path);
         }
@@ -274,21 +299,45 @@ impl AcpHarness {
     fn current_model_context(&self) -> Result<crate::ModelContext, HarnessError> {
         let home = crate::executable::home_or_current_dir();
         let files = (self.agent.config_files)(&home);
-        crate::model_context::compute(
-            &self.resolve_executable()?,
-            ModelContextSpec {
-                files: &files,
-                env_prefixes: &self.agent.env_prefixes,
-                ignore_schema_only_json: false,
-            },
-        )
+        let binary = self.resolve_executable()?;
+        let spec = ModelContextSpec {
+            files: &files,
+            env_prefixes: &self.agent.env_prefixes,
+            ignore_schema_only_json: false,
+        };
+        if self.extension_lifetime.is_some() {
+            // The launch grant covers the configured arguments, not a separate `--version` run.
+            crate::model_context::compute_without_version_probe(&binary, spec)
+        } else {
+            crate::model_context::compute(&binary, spec)
+        }
     }
 
     async fn connect(&self, cwd: &Path) -> Result<Connection, HarnessError> {
         let exe = self.resolve_executable()?;
         let mut cmd = crate::process::command(&exe);
         cmd.args(&self.agent.args);
-        cmd.envs(self.agent.env.iter().map(|(name, value)| (name, value)));
+        if self.extension_lifetime.is_some() {
+            cmd.env_clear();
+            for name in [
+                "HOME",
+                "USERPROFILE",
+                "SYSTEMROOT",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "TEMP",
+                "TMP",
+                "TMPDIR",
+                "LANG",
+                "LC_ALL",
+            ] {
+                if let Some(value) = std::env::var_os(name) {
+                    cmd.env(name, value);
+                }
+            }
+        } else {
+            cmd.envs(self.agent.env.iter().map(|(name, value)| (name, value)));
+        }
         cmd.current_dir(cwd);
         crate::compose_child_path(&mut cmd, &exe);
         cmd.stdin(Stdio::piped())
@@ -297,7 +346,11 @@ impl AcpHarness {
             .kill_on_drop(true);
         let mut child = cmd.spawn().map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
-                HarnessError::NotInstalled(crate::executable::binary_hint(&exe))
+                if self.extension_lifetime.is_some() {
+                    self.agent.missing_error()
+                } else {
+                    HarnessError::NotInstalled(crate::executable::binary_hint(&exe))
+                }
             } else {
                 HarnessError::Io(error)
             }
@@ -353,7 +406,14 @@ impl AcpHarness {
             request_collecting(&client, &mut incoming, "initialize", initialize_params()).await?;
             body(client.clone(), incoming).await
         };
-        let result = tokio::time::timeout(timeout, probe).await;
+        let result = if let Some(lifetime) = &self.extension_lifetime {
+            tokio::select! {
+                result = tokio::time::timeout(timeout, probe) => result,
+                _ = lifetime.cancelled() => return Err(HarnessError::Protocol("the ACP extension was unloaded".into())),
+            }
+        } else {
+            tokio::time::timeout(timeout, probe).await
+        };
         let kill_grace = self.kill_grace;
         tokio::spawn(async move { shutdown_child(&mut child, kill_grace).await });
         match result {
@@ -944,16 +1004,36 @@ impl Harness for AcpHarness {
         };
         let connection = self.connect(&cwd).await?;
         let (event_tx, event_rx) = mpsc::channel::<Result<AgentEvent, HarnessError>>(256);
-        tokio::spawn(run_session(Session {
+        let session = Session {
             agent: self.agent.clone(),
             cwd,
             connection,
-            event_tx,
+            event_tx: event_tx.clone(),
             controls,
             request,
             interrupt_grace: self.interrupt_grace,
             kill_grace: self.kill_grace,
-        }));
+        };
+        if let Some(lifetime) = self.extension_lifetime.clone() {
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = run_session(session) => return,
+                    _ = lifetime.cancelled() => {}
+                }
+                send_final(
+                    &event_tx,
+                    AgentEvent::Done {
+                        status: DoneStatus::Interrupted,
+                        result: None,
+                        error: None,
+                        session_id: None,
+                    },
+                )
+                .await;
+            });
+        } else {
+            tokio::spawn(run_session(session));
+        }
         Ok(futures::stream::unfold(event_rx, |mut rx| async move {
             rx.recv().await.map(|event| (event, rx))
         })

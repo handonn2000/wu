@@ -445,13 +445,11 @@ impl ActivityIndicator {
             }
         }
 
-        if let Some(session) = self
-            .project
-            .read(cx)
-            .dap_store()
-            .read(cx)
-            .sessions()
-            .find(|s| !s.read(cx).is_started())
+        if let Some(dap_store) = self.project.read(cx).try_dap_store()
+            && let Some(session) = dap_store
+                .read(cx)
+                .sessions()
+                .find(|session| !session.read(cx).is_started())
         {
             return Some(Content {
                 icon: ActivityIcon::LoadingSpinner,

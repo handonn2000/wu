@@ -15,8 +15,8 @@ use collections::{BTreeMap, BTreeSet, FxHashSet, HashMap, HashSet, btree_map};
 pub use extension::ExtensionManifest;
 use extension::extension_builder::{CompileExtensionOptions, ExtensionBuilder};
 use extension::{
-    ExtensionAgentContributionProxy, ExtensionDebugAdapterProviderProxy, ExtensionEvents,
-    ExtensionGrammarProxy, ExtensionHostProxy, ExtensionLanguageProxy,
+    Extension as _, ExtensionAgentContributionProxy, ExtensionDebugAdapterProviderProxy,
+    ExtensionEvents, ExtensionGrammarProxy, ExtensionHostProxy, ExtensionLanguageProxy,
     ExtensionLanguageServerProxy, ExtensionSnippetProxy, ExtensionThemeProxy,
 };
 use fs::{Fs, RemoveOptions, RenameOptions};
@@ -1351,14 +1351,20 @@ impl ExtensionStore {
                 }
             }
         }
+        self.wasm_extensions.retain(|(manifest, extension)| {
+            if extensions_to_unload.contains(&manifest.id) {
+                extension.unload();
+                false
+            } else {
+                true
+            }
+        });
         for extension_id in &extensions_to_unload {
             if let Some(mut scope) = self.extension_scopes.remove(extension_id) {
                 scope.dispose(cx);
             }
         }
 
-        self.wasm_extensions
-            .retain(|(extension, _)| !extensions_to_unload.contains(&extension.id));
         self.proxy
             .remove_languages(&languages_to_remove, &grammars_to_remove);
 

@@ -36,10 +36,25 @@ pub trait ContextProvider: Send + Sync + 'static {
     async fn item_text(&self, item_id: String, working_directory: PathBuf) -> Result<String>;
 }
 
-/// Contributions of one kind, by name, each recorded with the owner that added it so that the
-/// owner's contributions can be removed together.
+/// Contribution names are unique only within their owner.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ContributionId {
+    pub owner: String,
+    pub name: String,
+}
+
+impl ContributionId {
+    pub fn new(owner: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            owner: owner.into(),
+            name: name.into(),
+        }
+    }
+}
+
+/// Contributions of one kind, keyed by owner and name.
 pub struct ContributionRegistry<T: ?Sized> {
-    entries: RwLock<BTreeMap<String, (String, Arc<T>)>>,
+    entries: RwLock<BTreeMap<ContributionId, Arc<T>>>,
 }
 
 impl<T: ?Sized> Default for ContributionRegistry<T> {
@@ -51,45 +66,45 @@ impl<T: ?Sized> Default for ContributionRegistry<T> {
 }
 
 impl<T: ?Sized> ContributionRegistry<T> {
-    /// Adds a contribution, replacing any other one with that name.
+    /// Adds or replaces a contribution from the same owner.
     pub fn insert(&self, owner: impl Into<String>, name: impl Into<String>, contribution: Arc<T>) {
         self.entries
             .write()
-            .insert(name.into(), (owner.into(), contribution));
+            .insert(ContributionId::new(owner, name), contribution);
+    }
+
+    /// Publishes a complete set of contributions from one owner in a single write.
+    pub fn replace_owned_by(
+        &self,
+        owner: &str,
+        contributions: impl IntoIterator<Item = (String, Arc<T>)>,
+    ) {
+        let contributions = contributions
+            .into_iter()
+            .map(|(name, contribution)| (ContributionId::new(owner, name), contribution))
+            .collect::<Vec<_>>();
+        let mut entries = self.entries.write();
+        entries.retain(|id, _| id.owner != owner);
+        entries.extend(contributions);
     }
 
     /// Removes every contribution `owner` added, returning how many there were.
     pub fn remove_owned_by(&self, owner: &str) -> usize {
         let mut entries = self.entries.write();
         let before = entries.len();
-        entries.retain(|_, (entry_owner, _)| entry_owner != owner);
+        entries.retain(|id, _| id.owner != owner);
         before - entries.len()
     }
 
-    pub fn get(&self, name: &str) -> Option<Arc<T>> {
-        self.entries
-            .read()
-            .get(name)
-            .map(|(_, contribution)| contribution.clone())
+    pub fn get(&self, id: &ContributionId) -> Option<Arc<T>> {
+        self.entries.read().get(id).cloned()
     }
 
-    /// Every contribution, by name.
-    pub fn all(&self) -> Vec<(String, Arc<T>)> {
+    pub fn all(&self) -> Vec<(ContributionId, Arc<T>)> {
         self.entries
             .read()
             .iter()
-            .map(|(name, (_, contribution))| (name.clone(), contribution.clone()))
-            .collect()
-    }
-
-    /// Every contribution with its name and owner, by name.
-    pub fn all_with_owners(&self) -> Vec<(String, String, Arc<T>)> {
-        self.entries
-            .read()
-            .iter()
-            .map(|(name, (owner, contribution))| {
-                (name.clone(), owner.clone(), contribution.clone())
-            })
+            .map(|(id, contribution)| (id.clone(), contribution.clone()))
             .collect()
     }
 
@@ -199,11 +214,27 @@ mod tests {
             registry
                 .all()
                 .into_iter()
-                .map(|(name, value)| (name, value.to_string()))
+                .map(|(id, value)| (id.name, value.to_string()))
                 .collect::<Vec<_>>(),
             [("c".to_string(), "three".to_string())]
         );
         assert_eq!(registry.remove_owned_by("first"), 0);
+    }
+
+    #[test]
+    fn same_name_from_different_owners_survives_replacement_and_removal() {
+        let registry = ContributionRegistry::<str>::default();
+        let first = ContributionId::new("first", "review");
+        let second = ContributionId::new("second", "review");
+        registry.insert("first", "review", Arc::from("old first"));
+        registry.insert("second", "review", Arc::from("second"));
+        registry.replace_owned_by("first", [("review".into(), Arc::from("new first"))]);
+
+        assert_eq!(registry.get(&first).as_deref(), Some("new first"));
+        assert_eq!(registry.get(&second).as_deref(), Some("second"));
+        assert_eq!(registry.remove_owned_by("first"), 1);
+        assert!(registry.get(&first).is_none());
+        assert_eq!(registry.get(&second).as_deref(), Some("second"));
     }
 
     #[gpui::test]
@@ -218,7 +249,11 @@ mod tests {
                 "hello",
                 Arc::new(EchoCommand) as Arc<dyn SlashCommandProvider>,
             );
-            assert!(slash_command_registry(cx).get("hello").is_some());
+            assert!(
+                slash_command_registry(cx)
+                    .get(&ContributionId::new("test", "hello"))
+                    .is_some()
+            );
         });
     }
 

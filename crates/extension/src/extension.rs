@@ -54,6 +54,9 @@ pub trait Extension: Send + Sync + 'static {
     /// Returns the path to this extension's working directory.
     fn work_dir(&self) -> Arc<Path>;
 
+    /// Stops servicing calls through this instance when the host unloads it.
+    fn unload(&self) {}
+
     /// Returns a path relative to this extension's working directory.
     fn path_from_extension(&self, path: &Path) -> PathBuf {
         path::normalize_path(&self.work_dir().join(path))

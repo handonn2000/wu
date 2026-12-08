@@ -46,6 +46,26 @@ impl CapabilityGranter {
         Ok(())
     }
 
+    pub fn grant_acp_launch(&self, command: &str, args: &[String]) -> Result<()> {
+        anyhow::ensure!(
+            std::path::Path::new(command).is_absolute(),
+            "extension ACP launch requires an absolute executable path"
+        );
+        self.manifest.allow_exec(command, args)?;
+
+        // The default process grant matches every executable. Starting an agent requires an
+        // executable-specific host grant because it can continue running outside Wasmtime.
+        if !self.granted_capabilities.iter().any(|capability| {
+            matches!(capability, ExtensionCapability::ProcessExec(exec)
+                    if exec.command == command && exec.allows(command, args))
+        }) {
+            bail!(
+                "extension ACP agent needs an executable-specific process:exec grant for {command}"
+            );
+        }
+        Ok(())
+    }
+
     pub fn grant_download_file(&self, desired_url: &Url) -> Result<()> {
         let is_allowed = self
             .granted_capabilities
@@ -148,5 +168,40 @@ mod tests {
             manifest,
         );
         assert!(granter.grant_exec("ls", &["-la"]).is_ok());
+    }
+
+    #[test]
+    fn acp_launch_requires_an_executable_specific_host_grant() {
+        let executable = if cfg!(windows) {
+            "C:\\test-agent.exe"
+        } else {
+            "/test-agent"
+        };
+        let args = vec!["acp".to_string()];
+        let grant = ExtensionCapability::ProcessExec(ProcessExecCapability {
+            command: executable.into(),
+            args: args.clone(),
+        });
+        let manifest = Arc::new(ExtensionManifest {
+            capabilities: vec![grant.clone()],
+            ..extension_manifest()
+        });
+        let wildcard = ExtensionCapability::ProcessExec(ProcessExecCapability {
+            command: "*".into(),
+            args: vec!["**".into()],
+        });
+        assert!(
+            CapabilityGranter::new(vec![wildcard], manifest.clone())
+                .grant_acp_launch(executable, &args)
+                .is_err()
+        );
+        let granter = CapabilityGranter::new(vec![grant.clone()], manifest);
+        assert!(granter.grant_acp_launch(executable, &args).is_ok());
+        assert!(granter.grant_acp_launch(executable, &[]).is_err());
+        assert!(
+            CapabilityGranter::new(vec![grant], Arc::new(extension_manifest()))
+                .grant_acp_launch(executable, &args)
+                .is_err()
+        );
     }
 }

@@ -196,6 +196,7 @@ impl NativeLoopCore {
             supports_steering: false,
             steering_mode: SteeringMode::TurnBoundary,
             stops_turn_in_place: false,
+            tool_dispatch: agent_spi::ToolDispatch::Host,
         }
     }
 

@@ -325,6 +325,9 @@ impl HeadlessExtensionStore {
 
         let mut removal_tasks = Vec::new();
         if let Some(previous) = previous {
+            if let Some(extension) = &previous.wasm_extension {
+                extension.unload();
+            }
             let mut languages_to_remove = Vec::new();
             for (language, _) in &previous.languages {
                 if current.as_ref().is_some_and(|current| {

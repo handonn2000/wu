@@ -459,6 +459,10 @@ fn main() {
     app.run(move |cx| {
         let registry = wu_kernel::init(cx);
         wu_kernel::set_runtime_profile(runtime_profile, cx);
+        project::Project::set_debugger_enabled(
+            runtime_profile.includes(FeatureGroup::Debugger),
+            cx,
+        );
         log::info!("starting with the {runtime_profile} runtime profile");
         if let Err(error) = register_bootstrap_plugins(
             &registry,
@@ -1288,9 +1292,9 @@ struct Args {
 
 fn parse_runtime_profile(id: &str) -> std::result::Result<RuntimeProfile, String> {
     match RuntimeProfile::from_id(id) {
-        Some(RuntimeProfile::HeadlessServer) => {
-            Err("the headless-server profile is the remote server's; run `wu --profile minimal` for a lean editor".to_string())
-        }
+        Some(profile) if profile.is_headless() => Err(format!(
+            "the {profile} profile is for the remote server; run `wu --profile minimal` for a lean editor"
+        )),
         Some(profile) => Ok(profile),
         None => Err(format!(
             "unknown profile {id:?}; choose standard, minimal, agent-focus or creator"
@@ -1824,7 +1828,9 @@ fn register_bootstrap_plugins(
             let node_runtime =
                 NodeRuntime::new(client.http_client(), Some(shell_env_loaded_rx), rx);
 
-            debug_adapter_extension::init(extension_host_proxy.clone(), cx);
+            if runtime_profile.includes(FeatureGroup::Debugger) {
+                debug_adapter_extension::init(extension_host_proxy.clone(), cx);
+            }
             languages::init(languages.clone(), fs, node_runtime.clone(), cx);
             let user_store = cx.new(|cx| UserStore::new(client.clone(), cx));
             let workspace_store = cx.new(|cx| WorkspaceStore::new(cx));
@@ -1894,7 +1900,9 @@ fn register_bootstrap_plugins(
             AppState::set_global(app_state.clone(), cx);
 
             auto_update::init(client, cx);
-            dap_adapters::init(cx);
+            if runtime_profile.includes(FeatureGroup::Debugger) {
+                dap_adapters::init(cx);
+            }
             auto_update_ui::init(cx);
             reliability::init(app_state.workspace_store.clone(), cx);
             if runtime_profile.includes(FeatureGroup::Extensions) {

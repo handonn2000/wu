@@ -13,6 +13,8 @@ pub enum RuntimeProfile {
     AgentFocus,
     /// The remote server: no windows, only what serves a remote project.
     HeadlessServer,
+    /// The remote server without debug adapter sessions.
+    HeadlessMinimal,
     /// Standard, plus the plugin kernel inspector for building and testing plugins.
     Creator,
 }
@@ -57,11 +59,12 @@ impl FeatureGroup {
 }
 
 impl RuntimeProfile {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Standard,
         Self::Minimal,
         Self::AgentFocus,
         Self::HeadlessServer,
+        Self::HeadlessMinimal,
         Self::Creator,
     ];
 
@@ -71,6 +74,7 @@ impl RuntimeProfile {
             Self::Minimal => "minimal",
             Self::AgentFocus => "agent-focus",
             Self::HeadlessServer => "headless-server",
+            Self::HeadlessMinimal => "headless-minimal",
             Self::Creator => "creator",
         }
     }
@@ -92,6 +96,7 @@ impl RuntimeProfile {
             Self::Minimal => false,
             Self::AgentFocus => matches!(group, Agents | Terminal | Git | Previews | Extensions),
             Self::HeadlessServer => matches!(group, Git | Debugger | Extensions),
+            Self::HeadlessMinimal => matches!(group, Git | Extensions),
         }
     }
 
@@ -103,7 +108,7 @@ impl RuntimeProfile {
     }
 
     pub fn is_headless(self) -> bool {
-        self == Self::HeadlessServer
+        matches!(self, Self::HeadlessServer | Self::HeadlessMinimal)
     }
 }
 
@@ -169,6 +174,7 @@ mod tests {
             groups(RuntimeProfile::HeadlessServer),
             [Git, Debugger, Extensions]
         );
+        assert_eq!(groups(RuntimeProfile::HeadlessMinimal), [Git, Extensions]);
         assert_eq!(groups(RuntimeProfile::Creator), FeatureGroup::ALL);
     }
 }

@@ -66,3 +66,33 @@ Most of what a profile leaves out is heap memory: at idle, standard holds 48 MB 
 - **Host:** Apple M3 Pro, 18 GiB RAM, macOS 27.2.1, built-in Retina display at 3024 × 1964.
 - **Build:** a local release build of `5d51032` with `--features gpui_platform/runtime_shaders`, since the machine has no Metal compiler. Shaders are then compiled when Wu starts instead of when it is built.
 - **Method:** `RUNS=5 SETTLE_SECONDS=20 PROFILES="standard minimal agent-focus" script/memory-benchmark --profiles`, which launches each profile with a throwaway data directory on its welcome window, waits 20 seconds and sums `footprint(1)` over the process tree. Values are medians of five runs.
+
+### Comparing profiles on Linux
+
+Use the same Wu package and display settings for both profiles. The profile runner reports total process-tree PSS, binary size and median time to first visible window for each profile. The startup measurement includes polling for the window and uses fresh user data, with no attempt to clear the OS page cache.
+
+```sh
+xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- \
+  script/memory-benchmark --wu /path/to/wu-editor --profiles standard minimal --scenario idle
+xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- \
+  script/memory-benchmark --wu /path/to/wu-editor --profiles standard minimal --scenario workspace
+```
+
+The profile workload runs the same file opening, editing, search, large log and tab closing stages in both profiles. It omits terminal output because the minimal profile leaves out the terminal. The editor comparison still includes that phase.
+
+Desktop `minimal` and `agent-focus` omit the debug adapter store. To measure a remote server without that store, set `WU_REMOTE_PROFILE=headless-minimal` in the server process environment. Use a client profile without debugging for that comparison.
+
+On the macOS toolchain configured to use LLD, warm the release build and measure the next link with `cargo rustc -p wu --release --bin wu --features gpui_platform/runtime_shaders -- -C link-arg=-Wl,--time-trace=/tmp/wu-link.json`. The trace's `Total ExecuteLinker` duration measures the linker itself. Compare traces from equivalent feature sets and toolchains.
+
+### Startup, binary size and link time on macOS
+
+Measured on the same M3 Pro, comparing release builds of `8bb9d5d` and of the lifecycle, extension and optional-debugger changes after it, both with `--features gpui_platform/runtime_shaders`.
+
+| Measure | `8bb9d5d` | After the changes |
+| --- | --- | --- |
+| Time to first window, standard | 288 ms | 288 ms |
+| Time to first window, minimal | 288 ms | 288 ms |
+| Release binary | 257.08 MB | 257.35 MB |
+| Link of `wu` (`Total ExecuteLinker`) | not measured | 1.06 s |
+
+Time to first window is the median of seven launches per profile and build, alternating builds, after one warm-up launch each. Each launch uses a throwaway `--user-data-dir` with `ZED_STATELESS=1` and polls `CGWindowListCopyWindowInfo` every 20 ms for a normal-layer window owned by the process. The window appears before the profile's feature groups finish loading, so this measure doesn't separate profiles.

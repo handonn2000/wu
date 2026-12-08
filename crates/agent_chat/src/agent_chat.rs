@@ -257,12 +257,14 @@ fn watch_enabled(cx: &mut App) {
         show_commands(false, cx);
     }
 
+    let mut pending_deactivation = None;
     cx.observe_global::<SettingsStore>(move |cx| {
         let now = AgentChatSettings::get_global(cx).enabled;
         if now == enabled {
             return;
         }
         enabled = now;
+        drop(pending_deactivation.take());
         let registry = wu_kernel::init(cx);
         if now {
             registry
@@ -271,15 +273,20 @@ fn watch_enabled(cx: &mut App) {
             session::load_saved_chats(cx);
         } else {
             let deactivate_task = registry.request_deactivate_plugin(&AGENT_CHAT_PLUGIN_ID, cx);
-            cx.spawn(async move |cx| {
-                if matches!(
-                    deactivate_task.await,
-                    Err(KernelError::DeactivationVetoed { .. })
-                ) {
-                    cx.update(turn_back_on);
+            pending_deactivation = Some(cx.spawn(async move |cx| {
+                if let Err(error) = deactivate_task.await {
+                    if !matches!(error, KernelError::DeactivationVetoed { .. }) {
+                        log::error!("failed to turn off agent chat: {error}");
+                    }
+                    cx.update(|cx| {
+                        if !AgentChatSettings::get_global(cx).enabled
+                            && registry.is_active(&AGENT_CHAT_PLUGIN_ID)
+                        {
+                            turn_back_on(cx);
+                        }
+                    });
                 }
-            })
-            .detach();
+            }));
         }
     })
     .detach();

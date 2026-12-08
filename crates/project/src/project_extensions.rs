@@ -21,6 +21,13 @@ impl ProjectExtensions {
         self
     }
 
+    pub fn with_optional<T: 'static>(self, entity: Option<Entity<T>>) -> Self {
+        match entity {
+            Some(entity) => self.with(entity),
+            None => self,
+        }
+    }
+
     /// Attaches a store of a type the project doesn't carry yet.
     pub fn attach<T: 'static>(&mut self, entity: Entity<T>) -> Result<()> {
         let type_id = TypeId::of::<T>();
