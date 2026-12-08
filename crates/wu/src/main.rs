@@ -58,8 +58,8 @@ use wu::{
     initialize_workspace, open_paths_with_positions,
 };
 use wu_kernel::{
-    ForegroundServiceKey, LegacyInitPlugin, PluginId, PluginManifest, PluginRegistry,
-    SharedServiceKey,
+    FeatureGroup, ForegroundServiceKey, LegacyInitPlugin, PluginId, PluginManifest, PluginRegistry,
+    RuntimeProfile, SharedServiceKey,
 };
 
 use crate::wu::{OpenRequestKind, eager_load_active_theme_and_icon_theme};
@@ -224,6 +224,14 @@ fn main() {
     util::prevent_root_execution();
 
     let args = Args::parse();
+    let runtime_profile = match runtime_profile_from(args.profile, std::env::var("WU_PROFILE").ok())
+    {
+        Ok(profile) => profile,
+        Err(error) => {
+            eprintln!("{error}");
+            process::exit(2);
+        }
+    };
 
     // `wu --askpass` Makes zed operate in nc/netcat mode for use with askpass
     #[cfg(not(target_os = "windows"))]
@@ -450,9 +458,12 @@ fn main() {
 
     app.run(move |cx| {
         let registry = wu_kernel::init(cx);
+        wu_kernel::set_runtime_profile(runtime_profile, cx);
+        log::info!("starting with the {runtime_profile} runtime profile");
         if let Err(error) = register_bootstrap_plugins(
             &registry,
             BootstrapInputs {
+                runtime_profile,
                 app_db,
                 app_version,
                 app_commit_sha,
@@ -1262,12 +1273,45 @@ struct Args {
     #[arg(hide = true)]
     askpass: Option<String>,
 
+    /// The runtime profile, which decides what Wu starts: "standard", "minimal", "agent-focus"
+    /// (or "agent") or "creator". Defaults to the `WU_PROFILE` environment variable, or "standard".
+    #[arg(long, value_name = "PROFILE", value_parser = parse_runtime_profile)]
+    profile: Option<RuntimeProfile>,
+
     #[arg(long, hide = true)]
     dump_all_actions: bool,
 
     /// Output current environment variables as JSON to stdout
     #[arg(long, hide = true)]
     printenv: bool,
+}
+
+fn parse_runtime_profile(id: &str) -> std::result::Result<RuntimeProfile, String> {
+    match RuntimeProfile::from_id(id) {
+        Some(RuntimeProfile::HeadlessServer) => {
+            Err("the headless-server profile is the remote server's; run `wu --profile minimal` for a lean editor".to_string())
+        }
+        Some(profile) => Ok(profile),
+        None => Err(format!(
+            "unknown profile {id:?}; choose standard, minimal, agent-focus or creator"
+        )),
+    }
+}
+
+/// The `--profile` flag, then the `WU_PROFILE` environment variable, then "standard".
+fn runtime_profile_from(
+    flag: Option<RuntimeProfile>,
+    environment: Option<String>,
+) -> std::result::Result<RuntimeProfile, String> {
+    if let Some(profile) = flag {
+        return Ok(profile);
+    }
+    match environment.filter(|value| !value.trim().is_empty()) {
+        Some(value) => {
+            parse_runtime_profile(&value).map_err(|error| format!("WU_PROFILE: {error}"))
+        }
+        None => Ok(RuntimeProfile::Standard),
+    }
 }
 
 fn open_request_from_args(args: &Args) -> RawOpenRequest {
@@ -1586,6 +1630,7 @@ const BOOTSTRAP_IDE_FEATURES_KEY: SharedServiceKey<IdeFeaturesReady> =
     SharedServiceKey::new("wu.bootstrap.ide_features_ready");
 
 struct BootstrapInputs {
+    runtime_profile: RuntimeProfile,
     app_db: db::AppDatabase,
     app_version: semver::Version,
     app_commit_sha: Option<AppCommitSha>,
@@ -1666,6 +1711,7 @@ fn register_bootstrap_plugins(
     ] = bootstrap_stage_manifests();
 
     let BootstrapInputs {
+        runtime_profile,
         app_db,
         app_version,
         app_commit_sha,
@@ -1831,8 +1877,6 @@ fn register_bootstrap_plugins(
             #[cfg(target_os = "macos")]
             wu::move_to_applications::init(cx);
             project::Project::init(&client, cx);
-            debugger_ui::init(cx);
-            debugger_tools::init(cx);
 
             let session = cx.foreground_executor().block_on(session);
             let app_session = cx.new(|cx| AppSession::new(session, cx));
@@ -1853,13 +1897,15 @@ fn register_bootstrap_plugins(
             dap_adapters::init(cx);
             auto_update_ui::init(cx);
             reliability::init(app_state.workspace_store.clone(), cx);
-            extension_host::init(
-                extension_host_proxy,
-                app_state.fs.clone(),
-                app_state.client.clone(),
-                app_state.node_runtime.clone(),
-                cx,
-            );
+            if runtime_profile.includes(FeatureGroup::Extensions) {
+                extension_host::init(
+                    extension_host_proxy,
+                    app_state.fs.clone(),
+                    app_state.client.clone(),
+                    app_state.node_runtime.clone(),
+                    cx,
+                );
+            }
 
             plugin_context.provide_shared(&BOOTSTRAP_APP_STATE_KEY, app_state)?;
             Ok(())
@@ -1914,40 +1960,18 @@ fn register_bootstrap_plugins(
             go_to_line::init(cx);
             file_finder::init(cx);
             tab_switcher::init(cx);
-            outline::init(cx);
-            call_hierarchy::init(cx);
-            project_symbols::init(cx);
             project_panel::init(cx);
-            outline_panel::init(cx);
-            plugin_agent_claude::init(cx).log_err();
-            plugin_agent_codex::init(cx).log_err();
-            plugin_agent_opencode::init(cx).log_err();
-            plugin_agent_antigravity::init(cx).log_err();
-            agent_chat::init(Some(agent_shell_env_rx), cx);
-            plugin_ide_agent_tools::init(cx).log_err();
-            plugin_agent_native_dsh::init(cx).log_err();
-            tasks_ui::init(cx);
             snippets_ui::init(cx);
             search::init(cx);
-            lsp_locations::init(cx);
-            terminal_view::init(cx);
             encoding_selector::init(cx);
             language_selector::init(cx);
             line_ending_selector::init(cx);
-            lsp_command_selector::init(cx);
-            toolchain_selector::init(cx);
             theme_selector::init(cx);
             settings_profile_selector::init(cx);
-            language_tools::init(cx);
             title_bar::init(cx);
-            git_ui::init(cx);
-            markdown_preview::init(cx);
-            tabular_data_preview::init(cx);
-            svg_preview::init(cx);
             onboarding::init(cx);
             settings_ui::init(cx);
             keymap_editor::init(cx);
-            extensions_ui::init(cx);
             inspector_ui::init(app_state.clone(), cx);
             json_schema_store::init(cx);
 
@@ -2015,13 +2039,177 @@ fn register_bootstrap_plugins(
         },
     ))?;
 
+    let mut agent_shell_env_rx = Some(agent_shell_env_rx);
+    for group in runtime_profile.feature_groups() {
+        let agent_shell_env_rx = match group {
+            FeatureGroup::Agents => agent_shell_env_rx.take(),
+            _ => None,
+        };
+        registry.register(LegacyInitPlugin::new(
+            feature_group_manifest(group),
+            move |_, cx| {
+                init_feature_group(group, agent_shell_env_rx, cx);
+                Ok(())
+            },
+        ))?;
+    }
+
     Ok(())
+}
+
+fn feature_group_manifest(group: FeatureGroup) -> PluginManifest {
+    PluginManifest::new(
+        PluginId(gpui::SharedString::from(format!(
+            "wu.feature.{}",
+            group.id()
+        ))),
+        gpui::SharedString::from(format!("Wu Feature: {}", group.id())),
+    )
+    .requires_shared(&BOOTSTRAP_IDE_FEATURES_KEY)
+    .with_reloadable(false)
+}
+
+/// The plugins a feature group starts, which run after every bootstrap stage so that windows
+/// open only once they are all in place.
+fn init_feature_group(
+    group: FeatureGroup,
+    agent_shell_env_rx: Option<oneshot::Receiver<()>>,
+    cx: &mut App,
+) {
+    match group {
+        FeatureGroup::Agents => {
+            plugin_agent_claude::init(cx).log_err();
+            plugin_agent_codex::init(cx).log_err();
+            plugin_agent_opencode::init(cx).log_err();
+            plugin_agent_antigravity::init(cx).log_err();
+            agent_chat::init(agent_shell_env_rx, cx);
+            plugin_ide_agent_tools::init(cx).log_err();
+            plugin_agent_native_dsh::init(cx).log_err();
+        }
+        FeatureGroup::Terminal => terminal_view::init(cx),
+        FeatureGroup::Git => git_ui::init(cx),
+        FeatureGroup::Debugger => {
+            debugger_ui::init(cx);
+            debugger_tools::init(cx);
+        }
+        FeatureGroup::CodeNavigation => {
+            outline::init(cx);
+            call_hierarchy::init(cx);
+            project_symbols::init(cx);
+            outline_panel::init(cx);
+            tasks_ui::init(cx);
+            lsp_locations::init(cx);
+            lsp_command_selector::init(cx);
+            toolchain_selector::init(cx);
+            language_tools::init(cx);
+        }
+        FeatureGroup::Previews => {
+            markdown_preview::init(cx);
+            tabular_data_preview::init(cx);
+            svg_preview::init(cx);
+        }
+        FeatureGroup::Extensions => extensions_ui::init(cx),
+        FeatureGroup::KernelInspector => wu::kernel_inspector::init(cx),
+    }
 }
 
 #[cfg(test)]
 mod bootstrap_tests {
     use super::*;
     use gpui::TestAppContext;
+
+    #[test]
+    fn profile_flag_wins_over_the_environment_and_defaults_to_standard() {
+        assert_eq!(
+            runtime_profile_from(None, None),
+            Ok(RuntimeProfile::Standard)
+        );
+        assert_eq!(
+            runtime_profile_from(None, Some("agent".into())),
+            Ok(RuntimeProfile::AgentFocus)
+        );
+        assert_eq!(
+            runtime_profile_from(Some(RuntimeProfile::Minimal), Some("creator".into())),
+            Ok(RuntimeProfile::Minimal)
+        );
+        assert_eq!(
+            runtime_profile_from(None, Some("  ".into())),
+            Ok(RuntimeProfile::Standard)
+        );
+        assert!(
+            runtime_profile_from(None, Some("fast".into()))
+                .is_err_and(|error| error.starts_with("WU_PROFILE: unknown profile"))
+        );
+    }
+
+    #[test]
+    fn profile_flag_parses_on_the_command_line() {
+        let args = Args::try_parse_from(["wu", "--profile", "minimal", "notes.md"]).unwrap();
+        assert_eq!(args.profile, Some(RuntimeProfile::Minimal));
+        assert_eq!(args.paths_or_urls, ["notes.md"]);
+        assert_eq!(Args::try_parse_from(["wu"]).unwrap().profile, None);
+        for rejected in ["headless-server", "bogus"] {
+            assert!(
+                Args::try_parse_from(["wu", "--profile", rejected]).is_err(),
+                "{rejected} is not a desktop profile"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn each_profile_activates_its_feature_groups_after_the_bootstrap_stages(
+        cx: &mut TestAppContext,
+    ) {
+        for profile in [
+            RuntimeProfile::Standard,
+            RuntimeProfile::Minimal,
+            RuntimeProfile::AgentFocus,
+            RuntimeProfile::Creator,
+        ] {
+            let registry = PluginRegistry::new();
+            let stages = bootstrap_stage_manifests();
+            let last_stage = stages.len() - 1;
+            for (index, manifest) in stages.into_iter().enumerate() {
+                registry
+                    .register(LegacyInitPlugin::new(manifest, move |plugin_context, _| {
+                        if index == last_stage {
+                            plugin_context.provide_shared(
+                                &BOOTSTRAP_IDE_FEATURES_KEY,
+                                Arc::new(IdeFeaturesReady),
+                            )?;
+                        }
+                        Ok(())
+                    }))
+                    .unwrap();
+            }
+            for group in profile.feature_groups() {
+                registry
+                    .register(LegacyInitPlugin::new(
+                        feature_group_manifest(group),
+                        |_, _| Ok(()),
+                    ))
+                    .unwrap();
+            }
+
+            let activated = cx.update(|cx| registry.activate_all(cx)).unwrap();
+            let features = activated
+                .iter()
+                .skip(5)
+                .map(|id| id.as_str().to_owned())
+                .collect::<std::collections::BTreeSet<_>>();
+            let expected = profile
+                .feature_groups()
+                .into_iter()
+                .map(|group| format!("wu.feature.{}", group.id()))
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(features, expected, "{profile}");
+            assert_eq!(
+                activated.get(4).map(|id| id.as_str()),
+                Some("wu.bootstrap.ide_and_agent_features"),
+                "{profile}: feature groups start after every bootstrap stage"
+            );
+        }
+    }
 
     #[gpui::test]
     fn bootstrap_dag_resolves_canonical_stage_order_from_reverse_registration(

@@ -72,6 +72,7 @@ worktree.workspace = true
 thiserror.workspace = true
 rayon.workspace = true
 uuid = { workspace = true, features = ["v4"] }
+wu_kernel.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

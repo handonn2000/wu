@@ -56,6 +56,7 @@ use std::{
 };
 use thiserror::Error;
 use util::{ResultExt, command::new_command};
+use wu_kernel::{LegacyInitPlugin, PluginId, PluginManifest, RuntimeProfile, SharedServiceKey};
 
 #[derive(Subcommand)]
 pub enum Commands {
@@ -533,89 +534,41 @@ pub fn execute_run(
 
     let git_hosting_provider_registry = Arc::new(GitHostingProviderRegistry::new());
     let run = move |cx: &mut App| {
-        settings::init(cx);
-        let app_commit_sha = option_env!("ZED_COMMIT_SHA").map(|s| AppCommitSha::new(s.to_owned()));
-        let app_version = AppVersion::load(
-            env!("ZED_PKG_VERSION"),
-            option_env!("ZED_BUILD_ID"),
-            app_commit_sha,
-        );
-        release_channel::init(app_version, cx);
-        gpui_tokio::init(cx);
-
-        HeadlessProject::init(cx);
-
-        let is_wsl_interop = if cfg!(target_os = "linux") {
-            // See: https://learn.microsoft.com/en-us/windows/wsl/filesystems#disable-interoperability
-            matches!(std::fs::read_to_string("/proc/sys/fs/binfmt_misc/WSLInterop").or_else(|_| std::fs::read_to_string("/proc/sys/fs/binfmt_misc/WSLInterop-late")), Ok(s) if s.contains("enabled"))
-        } else {
-            false
-        };
-
-        log::info!("gpui app started, initializing server");
-        let session = start_server(listeners, log_rx, cx, is_wsl_interop);
-        trusted_worktrees::init(HashMap::default(), cx);
-
-        GitHostingProviderRegistry::set_global(git_hosting_provider_registry, cx);
-        git_hosting_providers::init(cx);
-        dap_adapters::init(cx);
-
-        extension::init(cx);
-        let extension_host_proxy = ExtensionHostProxy::global(cx);
-
-        json_schema_store::init(cx);
-
-        let project = cx.new(|cx| {
-            let fs = Arc::new(RealFs::new(None, cx.background_executor().clone()));
-            let node_settings_rx = initialize_settings(session.clone(), fs.clone(), cx);
-
-            let proxy_url = read_proxy_settings(cx);
-
-            let http_client = {
-                let _guard = Tokio::handle(cx).enter();
-                Arc::new(
-                    ReqwestClient::proxy_and_user_agent(
-                        proxy_url,
-                        &format!(
-                            "Wu-Server/{} ({}; {})",
-                            env!("CARGO_PKG_VERSION"),
-                            std::env::consts::OS,
-                            std::env::consts::ARCH
-                        ),
-                    )
-                    .expect("Could not start HTTP client"),
-                )
-            };
-
-            let node_runtime =
-                NodeRuntime::new(http_client.clone(), shell_env_loaded_rx, node_settings_rx);
-
-            let mut languages = LanguageRegistry::new(cx.background_executor().clone());
-            languages.set_language_server_download_dir(paths::languages_dir().clone());
-            let languages = Arc::new(languages);
-
-            HeadlessProject::new(
-                HeadlessAppState {
-                    session: session.clone(),
-                    fs,
-                    http_client,
-                    node_runtime,
-                    languages,
-                    extension_host_proxy,
-                    startup_time,
+        let registry = wu_kernel::init(cx);
+        wu_kernel::set_runtime_profile(RuntimeProfile::HeadlessServer, cx);
+        let [foundation_manifest, project_manifest] = server_stage_manifests();
+        let registered = registry
+            .register(LegacyInitPlugin::new(
+                foundation_manifest,
+                |plugin_context, cx| {
+                    init_server_foundation(cx);
+                    plugin_context
+                        .provide_shared(&SERVER_FOUNDATION_KEY, Arc::new(ServerFoundationReady))?;
+                    Ok(())
                 },
-                true,
-                cx,
-            )
-        });
-
-        cx.background_spawn(async move {
-            cleanup_old_binaries_wsl();
-            cleanup_old_binaries()
-        })
-        .detach();
-
-        mem::forget(project);
+            ))
+            .and_then(|()| {
+                registry.register(LegacyInitPlugin::new(project_manifest, move |_, cx| {
+                    start_headless_project(
+                        listeners,
+                        log_rx,
+                        git_hosting_provider_registry,
+                        shell_env_loaded_rx,
+                        startup_time,
+                        cx,
+                    );
+                    Ok(())
+                }))
+            });
+        if let Err(error) = registered.map_err(anyhow::Error::from).and_then(|()| {
+            registry
+                .activate_all(cx)
+                .map(|_| ())
+                .map_err(anyhow::Error::from)
+        }) {
+            log::error!("failed to start the remote server: {error:#}");
+            cx.quit();
+        }
     };
     // We do not reuse any of the state after unwinding, so we don't run risk of observing broken invariants.
     let app = std::panic::AssertUnwindSafe(app);
@@ -628,6 +581,122 @@ pub fn execute_run(
         log::info!("gpui app is shut down. quitting.");
         Ok(())
     }
+}
+
+struct ServerFoundationReady;
+
+const SERVER_FOUNDATION_KEY: SharedServiceKey<ServerFoundationReady> =
+    SharedServiceKey::new("RemoteServerFoundation");
+
+/// The remote server starts in two stages: the settings, release channel and project types every
+/// connection needs, then the session and its headless project.
+fn server_stage_manifests() -> [PluginManifest; 2] {
+    [
+        PluginManifest::new(
+            PluginId::new_static("wu.server.foundation"),
+            gpui::SharedString::new_static("Remote Server: Foundation"),
+        )
+        .provides_shared(&SERVER_FOUNDATION_KEY),
+        PluginManifest::new(
+            PluginId::new_static("wu.server.headless_project"),
+            gpui::SharedString::new_static("Remote Server: Headless Project"),
+        )
+        .requires_shared(&SERVER_FOUNDATION_KEY),
+    ]
+}
+
+fn init_server_foundation(cx: &mut App) {
+    settings::init(cx);
+    let app_commit_sha = option_env!("ZED_COMMIT_SHA").map(|s| AppCommitSha::new(s.to_owned()));
+    let app_version = AppVersion::load(
+        env!("ZED_PKG_VERSION"),
+        option_env!("ZED_BUILD_ID"),
+        app_commit_sha,
+    );
+    release_channel::init(app_version, cx);
+    gpui_tokio::init(cx);
+    HeadlessProject::init(cx);
+}
+
+fn start_headless_project(
+    listeners: ServerListeners,
+    log_rx: Receiver<Vec<u8>>,
+    git_hosting_provider_registry: Arc<GitHostingProviderRegistry>,
+    shell_env_loaded_rx: Option<oneshot::Receiver<()>>,
+    startup_time: Instant,
+    cx: &mut App,
+) {
+    let is_wsl_interop = if cfg!(target_os = "linux") {
+        // See: https://learn.microsoft.com/en-us/windows/wsl/filesystems#disable-interoperability
+        matches!(std::fs::read_to_string("/proc/sys/fs/binfmt_misc/WSLInterop").or_else(|_| std::fs::read_to_string("/proc/sys/fs/binfmt_misc/WSLInterop-late")), Ok(s) if s.contains("enabled"))
+    } else {
+        false
+    };
+
+    log::info!("gpui app started, initializing server");
+    let session = start_server(listeners, log_rx, cx, is_wsl_interop);
+    trusted_worktrees::init(HashMap::default(), cx);
+
+    GitHostingProviderRegistry::set_global(git_hosting_provider_registry, cx);
+    git_hosting_providers::init(cx);
+    dap_adapters::init(cx);
+
+    extension::init(cx);
+    let extension_host_proxy = ExtensionHostProxy::global(cx);
+
+    json_schema_store::init(cx);
+
+    let project = cx.new(|cx| {
+        let fs = Arc::new(RealFs::new(None, cx.background_executor().clone()));
+        let node_settings_rx = initialize_settings(session.clone(), fs.clone(), cx);
+
+        let proxy_url = read_proxy_settings(cx);
+
+        let http_client = {
+            let _guard = Tokio::handle(cx).enter();
+            Arc::new(
+                ReqwestClient::proxy_and_user_agent(
+                    proxy_url,
+                    &format!(
+                        "Wu-Server/{} ({}; {})",
+                        env!("CARGO_PKG_VERSION"),
+                        std::env::consts::OS,
+                        std::env::consts::ARCH
+                    ),
+                )
+                .expect("Could not start HTTP client"),
+            )
+        };
+
+        let node_runtime =
+            NodeRuntime::new(http_client.clone(), shell_env_loaded_rx, node_settings_rx);
+
+        let mut languages = LanguageRegistry::new(cx.background_executor().clone());
+        languages.set_language_server_download_dir(paths::languages_dir().clone());
+        let languages = Arc::new(languages);
+
+        HeadlessProject::new(
+            HeadlessAppState {
+                session: session.clone(),
+                fs,
+                http_client,
+                node_runtime,
+                languages,
+                extension_host_proxy,
+                startup_time,
+            },
+            true,
+            cx,
+        )
+    });
+
+    cx.background_spawn(async move {
+        cleanup_old_binaries_wsl();
+        cleanup_old_binaries()
+    })
+    .detach();
+
+    mem::forget(project);
 }
 
 #[derive(Debug, Error)]
@@ -1422,6 +1491,50 @@ mod tests {
         assert_eq!(
             std::fs::read(&log_path).expect("read active log"),
             new_contents
+        );
+    }
+
+    #[gpui::test]
+    fn remote_server_stages_start_in_order_under_the_headless_profile(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let registry = wu_kernel::PluginRegistry::new();
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        for manifest in server_stage_manifests().into_iter().rev() {
+            let order = order.clone();
+            let id = manifest.id.clone();
+            registry
+                .register(LegacyInitPlugin::new(manifest, move |plugin_context, _| {
+                    if id.as_str() == "wu.server.foundation" {
+                        plugin_context.provide_shared(
+                            &SERVER_FOUNDATION_KEY,
+                            Arc::new(ServerFoundationReady),
+                        )?;
+                    }
+                    order
+                        .lock()
+                        .map_err(|_| anyhow!("order lock poisoned"))?
+                        .push(id);
+                    Ok(())
+                }))
+                .unwrap();
+        }
+        cx.update(|cx| {
+            wu_kernel::set_runtime_profile(RuntimeProfile::HeadlessServer, cx);
+            registry.activate_all(cx).unwrap();
+            assert_eq!(
+                wu_kernel::runtime_profile(cx),
+                RuntimeProfile::HeadlessServer
+            );
+        });
+        assert_eq!(
+            order
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+            ["wu.server.foundation", "wu.server.headless_project"]
         );
     }
 }

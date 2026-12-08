@@ -2553,7 +2553,11 @@ impl RemoteServerProjects {
                     }
                 };
             cx.update(|_, cx| {
-                ExtensionStore::global(cx).update(cx, |this, cx| {
+                let Some(extension_store) = ExtensionStore::try_global(cx) else {
+                    log::info!("extensions are off in this runtime profile, so the dev container's extensions aren't installed");
+                    return;
+                };
+                extension_store.update(cx, |this, cx| {
                     for extension in &dev_container_connection.extension_ids {
                         log::info!("Installing extension {extension} from devcontainer");
                         this.install_latest_extension(Arc::from(extension.clone()), cx);

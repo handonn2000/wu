@@ -10470,6 +10470,7 @@ dependencies = [
  "windows",
  "workspace",
  "worktree",
+ "wu_kernel",
  "zlog",
 ]
 

@@ -1,4 +1,5 @@
 mod app_menus;
+pub mod kernel_inspector;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_only_instance;
 #[cfg(target_os = "macos")]
@@ -2283,7 +2284,9 @@ fn open_settings_file(
 /// This fast path exists to load these themes as soon as possible so the user
 /// doesn't see the default themes while waiting on extensions to load.
 pub(crate) fn eager_load_active_theme_and_icon_theme(fs: Arc<dyn Fs>, cx: &mut App) {
-    let extension_store = ExtensionStore::global(cx);
+    let Some(extension_store) = ExtensionStore::try_global(cx) else {
+        return;
+    };
     let theme_registry = ThemeRegistry::global(cx);
     let theme_settings = ThemeSettings::get_global(cx);
     let appearance = SystemAppearance::global(cx).0;
@@ -5519,6 +5522,7 @@ mod tests {
                 "language_selector",
                 "welcome",
                 "line_ending_selector",
+                "kernel_inspector",
                 "lsp_command_selector",
                 "lsp_tool",
                 "markdown",

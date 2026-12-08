@@ -27,6 +27,10 @@ use gpui::{App, Entity, Global, SharedString, Subscription, Task};
 use parking_lot::{Mutex, RwLock};
 
 /// Unique identifier for a plugin (for example, `"wu.git_ui"`).
+mod runtime_profile;
+
+pub use runtime_profile::{FeatureGroup, RuntimeProfile, runtime_profile, set_runtime_profile};
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PluginId(pub SharedString);
 
@@ -311,6 +315,17 @@ struct ForegroundRegistryState {
     activation_sequence: Vec<PluginId>,
 }
 
+/// What [`PluginRegistry::plugin_summaries`] reports about one plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginSummary {
+    pub id: PluginId,
+    pub display_name: SharedString,
+    pub active: bool,
+    pub effect_count: usize,
+    pub requires: Vec<&'static str>,
+    pub provides: Vec<&'static str>,
+}
+
 /// Handle to the workspace's plugin graph and service registries.
 ///
 /// Cloning is cheap (`Arc`/`Rc` handles). Internal locks are always released before invoking
@@ -400,6 +415,33 @@ impl PluginRegistry {
             }
         }
         names
+    }
+
+    /// Every registered plugin, active or not, in id order.
+    pub fn plugin_summaries(&self) -> Vec<PluginSummary> {
+        self.foreground_state
+            .borrow()
+            .plugins
+            .values()
+            .map(|registered| PluginSummary {
+                id: registered.manifest.id.clone(),
+                display_name: registered.manifest.display_name.clone(),
+                active: registered.active,
+                effect_count: registered.scope.effect_count(),
+                requires: registered
+                    .manifest
+                    .requires
+                    .iter()
+                    .map(|service| service.name)
+                    .collect(),
+                provides: registered
+                    .manifest
+                    .provides
+                    .iter()
+                    .map(|service| service.name)
+                    .collect(),
+            })
+            .collect()
     }
 
     pub fn plugin_effect_count(&self, plugin_id: &PluginId) -> Option<usize> {

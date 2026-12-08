@@ -1,0 +1,6 @@
+{
+  "kernel_inspector::ShowPlugins": {
+    "name": "显示插件",
+    "description": "打开内核所知的每个插件的报告：是否已激活、它需要和提供的服务，以及它持有的清理步骤数。"
+  }
+}
