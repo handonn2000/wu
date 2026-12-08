@@ -50,3 +50,19 @@ Software-rendering allocations contribute to these results. Hardware-GPU desktop
 ## Reproduce
 
 See the [benchmark runner](../script/memory-benchmark-linux.py). It supports Linux and requires Python 3.11+, Xvfb, `xauth`, `dbus-run-session`, `xdotool`, `xwininfo`, `xclip`, ImageMagick, and a working Vulkan driver.
+
+## Runtime profiles
+
+`wu --profile minimal` starts without agents, the terminal, Git, the debugger, code navigation panels, previews or extensions. On macOS it uses 16.8% less memory than the standard profile at idle, and `agent-focus` uses about the same as standard.
+
+| Profile | Footprint (MB) | Less than standard |
+| --- | ---: | ---: |
+| standard | 143 | |
+| minimal | 119 | 16.8% |
+| agent-focus | 142 | 0.7% |
+
+Most of what a profile leaves out is heap memory: at idle, standard holds 48 MB of small allocations and minimal 27 MB, 44% less. The rest of the footprint is about the same in every profile, chiefly 67 MB of window surfaces that the GPU draws into, which depend on the window and the display, not on the plugins that run.
+
+- **Host:** Apple M3 Pro, 18 GiB RAM, macOS 27.2.1, built-in Retina display at 3024 × 1964.
+- **Build:** a local release build of `5d51032` with `--features gpui_platform/runtime_shaders`, since the machine has no Metal compiler. Shaders are then compiled when Wu starts instead of when it is built.
+- **Method:** `RUNS=5 SETTLE_SECONDS=20 PROFILES="standard minimal agent-focus" script/memory-benchmark --profiles`, which launches each profile with a throwaway data directory on its welcome window, waits 20 seconds and sums `footprint(1)` over the process tree. Values are medians of five runs.

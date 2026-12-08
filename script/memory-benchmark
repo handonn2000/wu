@@ -11,6 +11,8 @@
 # Usage: script/memory-benchmark
 #   RUNS=5 SETTLE_SECONDS=30 script/memory-benchmark   # override defaults
 #   WU_BIN=... ZED_BIN=... script/memory-benchmark     # override app paths
+#   script/memory-benchmark --profiles                 # Wu's runtime profiles against standard
+#   PROFILES="standard minimal agent-focus" script/memory-benchmark --profiles
 #   Linux: script/memory-benchmark --help (PSS/RSS; requires an X11 display)
 
 set -euo pipefail
@@ -28,8 +30,19 @@ RUNS=${RUNS:-3}
 SETTLE_SECONDS=${SETTLE_SECONDS:-20}
 WU_BIN=${WU_BIN:-/Applications/Wu.app/Contents/MacOS/wu}
 ZED_BIN=${ZED_BIN:-/Applications/Zed.app/Contents/MacOS/zed}
+PROFILES=${PROFILES:-"standard minimal"}
 
-for binary in "$WU_BIN" "$ZED_BIN"; do
+compare_profiles=false
+if [[ "${1:-}" == "--profiles" ]]; then
+  compare_profiles=true
+fi
+
+binaries=("$WU_BIN")
+if [[ "$compare_profiles" == false ]]; then
+  binaries+=("$ZED_BIN")
+fi
+
+for binary in "${binaries[@]}"; do
   if [[ ! -x "$binary" ]]; then
     echo "Not found or not executable: $binary" >&2
     exit 1
@@ -61,12 +74,13 @@ footprint_kb() {
 
 measure_once() {
   local binary=$1
+  shift
   local data_dir total pid p kb
   data_dir=$(mktemp -d)
 
   # ZED_STATELESS skips the single-instance handshake so the benchmark can run
   # while a normal instance of either app is open.
-  ZED_STATELESS=1 "$binary" --user-data-dir "$data_dir" ${OPEN_PATH:+"$OPEN_PATH"} >/dev/null 2>&1 &
+  ZED_STATELESS=1 "$binary" "$@" --user-data-dir "$data_dir" ${OPEN_PATH:+"$OPEN_PATH"} >/dev/null 2>&1 &
   pid=$!
   sleep "$SETTLE_SECONDS"
 
@@ -93,6 +107,43 @@ median() {
   }'
 }
 
+to_mb() {
+  awk -v kb="$1" 'BEGIN { printf "%.0f", kb / 1024 }'
+}
+
+if [[ "$compare_profiles" == true ]]; then
+  read -r -a profiles <<<"$PROFILES"
+  # macOS ships bash 3.2, which has no associative arrays, so samples go to one file per profile.
+  samples_dir=$(mktemp -d)
+  trap 'rm -rf "$samples_dir"' EXIT
+  for ((run = 1; run <= RUNS; run++)); do
+    for profile in "${profiles[@]}"; do
+      echo "Run $run/$RUNS: Wu --profile $profile..." >&2
+      measure_once "$WU_BIN" --profile "$profile" >>"$samples_dir/$profile"
+    done
+  done
+
+  echo
+  echo "Samples (KB):"
+  for profile in "${profiles[@]}"; do
+    echo "  $profile: $(tr '\n' ' ' <"$samples_dir/$profile")"
+  done
+  echo
+  echo "Median base memory footprint:"
+  # shellcheck disable=SC2046
+  baseline=$(median $(cat "$samples_dir/${profiles[0]}"))
+  for profile in "${profiles[@]}"; do
+    # shellcheck disable=SC2046
+    profile_median=$(median $(cat "$samples_dir/$profile"))
+    awk -v name="$profile" -v kb="$profile_median" -v base="$baseline" -v first="${profiles[0]}" 'BEGIN {
+      printf "  %-16s %5.0f MB", name, kb / 1024
+      if (name != first && base > 0) { printf "  (%.1f%% less than %s)", (1 - kb / base) * 100, first }
+      printf "\n"
+    }'
+  done
+  exit 0
+fi
+
 wu_samples=()
 zed_samples=()
 for ((run = 1; run <= RUNS; run++)); do
@@ -104,10 +155,6 @@ done
 
 wu_median=$(median "${wu_samples[@]}")
 zed_median=$(median "${zed_samples[@]}")
-
-to_mb() {
-  awk -v kb="$1" 'BEGIN { printf "%.0f", kb / 1024 }'
-}
 
 echo
 echo "Samples (KB):"
