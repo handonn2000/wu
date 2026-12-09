@@ -32,6 +32,11 @@
   - Use `cx.background_executor().timer(duration).await` (or `cx.background_executor.timer(duration).await` in `TestAppContext`) so the work is scheduled on GPUI's dispatcher.
   - Avoid `smol::Timer::after(...)` for test timeouts when you rely on `run_until_parked()`, because it may not be tracked by GPUI's scheduler and can lead to "nothing left to run" when pumping.
 
+# Plugin architecture
+
+* Read `docs/architecture.md` before adding a crate, a plugin, a feature group or a profile. It says which ring a crate belongs to and which plugins may stop at runtime.
+* Run `cargo xtask check-rings` after changing crate dependencies.
+
 # GPUI
 
 GPUI is a UI framework which also provides primitives for state and concurrency management.
