@@ -235,6 +235,32 @@ pub fn image_media_type(path: &std::path::Path, bytes: &[u8]) -> Option<&'static
     by_content.or(by_extension)
 }
 
+/// The channel a harness streams a turn's events into.
+pub type EventSender = tokio::sync::mpsc::Sender<Result<AgentEvent, HarnessError>>;
+
+pub fn new_message_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Gives `message_id` a new id and returns the previous and the new one.
+pub fn rotate_message_id(message_id: &mut String) -> (String, String) {
+    let previous = std::mem::replace(message_id, new_message_id());
+    (previous, message_id.clone())
+}
+
+/// Sends `event`, returning false once the receiver is gone.
+pub async fn send_event(event_tx: &EventSender, event: AgentEvent) -> bool {
+    event_tx.send(Ok(event)).await.is_ok()
+}
+
+/// Sends a turn's last event. A receiver that is already gone has stopped listening, so losing
+/// the event is not an error.
+pub async fn send_final_event(event_tx: &EventSender, event: AgentEvent) {
+    if !send_event(event_tx, event).await {
+        tracing::debug!("event receiver gone, dropping final event");
+    }
+}
+
 #[cfg_attr(not(unix), allow(unused_variables))]
 pub async fn shutdown_child(child: &mut process::Child, kill_grace: std::time::Duration) {
     #[cfg(not(unix))]

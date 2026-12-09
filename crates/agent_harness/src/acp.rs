@@ -22,6 +22,7 @@ use crate::{
     HarnessError, Model, PermissionMode, ReasoningLevel, RunControls, RunRequest, SlashCommand,
     Steer, SteeringMode, TurnSettings, UserInputAnswer, UserInputQuestion, shutdown_child,
 };
+use crate::{send_event, send_final_event};
 use normalize::Feed;
 
 const MAX_LISTED_SESSIONS: usize = 500;
@@ -1020,7 +1021,7 @@ impl Harness for AcpHarness {
                     _ = run_session(session) => return,
                     _ = lifetime.cancelled() => {}
                 }
-                send_final(
+                send_final_event(
                     &event_tx,
                     AgentEvent::Done {
                         status: DoneStatus::Interrupted,
@@ -1050,16 +1051,6 @@ struct Session {
     request: RunRequest,
     interrupt_grace: Duration,
     kill_grace: Duration,
-}
-
-async fn send(tx: &mpsc::Sender<Result<AgentEvent, HarnessError>>, event: AgentEvent) -> bool {
-    tx.send(Ok(event)).await.is_ok()
-}
-
-async fn send_final(tx: &mpsc::Sender<Result<AgentEvent, HarnessError>>, event: AgentEvent) {
-    if !send(tx, event).await {
-        tracing::debug!(target: "agent_harness::acp", "event receiver gone, dropping final event");
-    }
 }
 
 struct Opened {
@@ -1270,7 +1261,7 @@ async fn run_session(session: Session) {
             opened.map_err(|error| signed_out(&agent, error))
         }
         _ = interrupt.cancelled() => {
-            send_final(&event_tx, AgentEvent::Done {
+            send_final_event(&event_tx, AgentEvent::Done {
                 status: DoneStatus::Interrupted,
                 result: None,
                 error: None,
@@ -1288,7 +1279,7 @@ async fn run_session(session: Session) {
     } = match opened {
         Ok(opened) => opened,
         Err(error) => {
-            send_final(
+            send_final_event(
                 &event_tx,
                 AgentEvent::Done {
                     status: DoneStatus::Errored,
@@ -1316,13 +1307,13 @@ async fn run_session(session: Session) {
         session_id: session_id.clone(),
         assistant_message_id: feed.message_id().to_owned(),
     };
-    if !send(&event_tx, started).await {
+    if !send_event(&event_tx, started).await {
         shutdown_child(&mut child, kill_grace).await;
         return;
     }
     let (blocks, attachment_problems) = prompt_blocks(&request.prompt, &request.attachments).await;
     for message in problems.into_iter().chain(attachment_problems) {
-        if !send(&event_tx, AgentEvent::Error { message }).await {
+        if !send_event(&event_tx, AgentEvent::Error { message }).await {
             shutdown_child(&mut child, kill_grace).await;
             return;
         }
@@ -1357,7 +1348,7 @@ async fn run_session(session: Session) {
                 }
             } else {
                 for event in feed.update(update) {
-                    if !send(&event_tx, event).await {
+                    if !send_event(&event_tx, event).await {
                         break $label;
                     }
                 }
@@ -1377,7 +1368,7 @@ async fn run_session(session: Session) {
                     forward_update!(update, $label);
                 }
                 for message in applied.problems {
-                    if !send(&event_tx, AgentEvent::Error { message }).await {
+                    if !send_event(&event_tx, AgentEvent::Error { message }).await {
                         break $label;
                     }
                 }
@@ -1389,7 +1380,7 @@ async fn run_session(session: Session) {
             stopped_turn_may_trail = false;
             stopped_turn_settles_at = None;
             let (previous, next) = feed.rotate();
-            if !send(
+            if !send_event(
                 &event_tx,
                 AgentEvent::Steered {
                     assistant_message_id: Some(previous),
@@ -1449,11 +1440,11 @@ async fn run_session(session: Session) {
                     Err(error) => (DoneStatus::Errored, Some(sign_in_message(&agent, error))),
                 };
                 if let Some(usage) = result.as_ref().ok().and_then(usage_event)
-                    && !send(&event_tx, usage).await
+                    && !send_event(&event_tx, usage).await
                 {
                     break 'main;
                 }
-                if !send(&event_tx, feed.finish_message()).await {
+                if !send_event(&event_tx, feed.finish_message()).await {
                     break 'main;
                 }
                 done_sent = true;
@@ -1463,7 +1454,7 @@ async fn run_session(session: Session) {
                 {
                     interrupted = true;
                 }
-                if !send(&event_tx, AgentEvent::Done {
+                if !send_event(&event_tx, AgentEvent::Done {
                     status,
                     result: None,
                     error,
@@ -1508,7 +1499,7 @@ async fn run_session(session: Session) {
                 Some(Steer::Message(message)) => {
                     let (blocks, problems) = prompt_blocks(&message.prompt, &message.attachments).await;
                     for message in problems {
-                        if !send(&event_tx, AgentEvent::Error { message }).await {
+                        if !send_event(&event_tx, AgentEvent::Error { message }).await {
                             break 'main;
                         }
                     }
@@ -1593,7 +1584,7 @@ async fn run_session(session: Session) {
             }
             error = Some(crate::crash_message(&agent.name, exit, &stderr_tail));
         }
-        send_final(
+        send_final_event(
             &event_tx,
             AgentEvent::Done {
                 status: if cancelled {
