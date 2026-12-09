@@ -289,6 +289,9 @@ pub(crate) fn register_bootstrap_plugins(
             #[cfg(target_os = "macos")]
             wu::move_to_applications::init(cx);
             project::Project::init(&client, cx);
+            // Projects keep breakpoints in every profile; the debugger feature group turns on
+            // debug sessions before any window opens.
+            project_debugger::init(false, cx);
 
             let session = cx.foreground_executor().block_on(session);
             let app_session = cx.new(|cx| AppSession::new(session, cx));
@@ -306,9 +309,6 @@ pub(crate) fn register_bootstrap_plugins(
             AppState::set_global(app_state.clone(), cx);
 
             auto_update::init(client, cx);
-            if runtime_profile.includes(FeatureGroup::Debugger) {
-                dap_adapters::init(cx);
-            }
             auto_update_ui::init(cx);
             reliability::init(app_state.workspace_store.clone(), cx);
             if runtime_profile.includes(FeatureGroup::Extensions) {
@@ -509,6 +509,8 @@ pub(crate) fn init_feature_group(
         FeatureGroup::Terminal => terminal_view::init(cx),
         FeatureGroup::Git => git_ui::init(cx),
         FeatureGroup::Debugger => {
+            dap_adapters::init(cx);
+            project_debugger::init(true, cx);
             debugger_ui::init(cx);
             debugger_tools::init(cx);
         }
