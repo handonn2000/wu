@@ -42,3 +42,6 @@ libc.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
+
+[package.metadata.wu]
+ring = "host"

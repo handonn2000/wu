@@ -66,3 +66,6 @@ pretty_assertions.workspace = true
 proto.workspace = true
 unindent.workspace = true
 workspace = { workspace = true, features = ["test-support"] }
+
+[package.metadata.wu]
+ring = "host"

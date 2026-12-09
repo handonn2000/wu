@@ -64,3 +64,6 @@ workspace = { workspace = true, features = ["test-support"] }
 
 [package.metadata.cargo-shear]
 ignored = ["component"]
+
+[package.metadata.wu]
+ring = "host"

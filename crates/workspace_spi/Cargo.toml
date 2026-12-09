@@ -33,3 +33,6 @@ wu_kernel.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 workspace = { workspace = true, features = ["test-support"] }
 wu_kernel = { workspace = true, features = ["test-support"] }
+
+[package.metadata.wu]
+ring = "host"

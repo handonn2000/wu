@@ -32,15 +32,7 @@ const RING_0_ALLOWLIST: &[&str] = &[
     "ztracing_macro",
 ];
 
-/// Libraries that are not plugins but sit above every SPI, so no SPI may depend on them.
-const HIGH_LEVEL_NON_SPI_CRATES: &[&str] = &[
-    "remote_server",
-    "agent_harness",
-    "terminal_view",
-    "search",
-    "tasks_ui",
-    "settings_ui",
-];
+const KERNEL_CRATE: &str = "wu_kernel";
 
 const PLUGIN_BRIDGE_ALLOWLIST: &[&str] = &[];
 const HYGIENE_ALLOW_COMMENT: &str = "// wu-kernel-allow: legacy-bootstrap";
@@ -53,6 +45,9 @@ pub enum Ring {
     Kernel,
     /// Traits and value types that plugins and hosts share.
     Spi,
+    /// A library that plugins and apps build on but that needs more than SPIs, such as workspace
+    /// or extension machinery. No SPI may depend on one.
+    Host,
     /// A feature that the app starts as a plugin. Only apps may depend on it.
     Plugin,
     /// A composition root that wires plugins together.
@@ -64,6 +59,7 @@ impl Ring {
         match value {
             "kernel" => Some(Self::Kernel),
             "spi" => Some(Self::Spi),
+            "host" => Some(Self::Host),
             "plugin" => Some(Self::Plugin),
             "app" => Some(Self::App),
             _ => None,
@@ -114,6 +110,55 @@ pub fn run_check_rings(_args: CheckRingsArgs) -> Result<()> {
     Ok(())
 }
 
+#[derive(Parser)]
+pub struct PluginLintsArgs {
+    /// Print the crates to lint instead of running Dylint.
+    #[arg(long)]
+    list: bool,
+}
+
+/// Runs the plugin Dylint rules on every crate that can implement a plugin.
+#[allow(clippy::disallowed_methods, reason = "tooling is exempt")]
+pub fn run_plugin_lints(args: PluginLintsArgs) -> Result<()> {
+    let workspace = load_workspace_packages()?;
+    let graph = build_workspace_graph(&workspace);
+    let targets = plugin_lint_targets(&graph);
+    if args.list {
+        for target in &targets {
+            println!("{target}");
+        }
+        return Ok(());
+    }
+
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let mut command = std::process::Command::new(cargo);
+    command.args(["dylint", "--all", "--"]);
+    for target in &targets {
+        command.args(["-p", target]);
+    }
+    let status = command.status().context(
+        "failed to run `cargo dylint`; install it with `cargo install cargo-dylint dylint-link`",
+    )?;
+    if !status.success() {
+        bail!("plugin lints failed: {status}");
+    }
+    Ok(())
+}
+
+/// The kernel and every non-app crate that depends on it: only they can implement `Plugin`.
+/// Apps are left out because their bootstrap stages wrap legacy `init` calls on purpose.
+pub fn plugin_lint_targets(graph: &WorkspaceGraph) -> Vec<&str> {
+    graph
+        .dependencies
+        .iter()
+        .filter(|(crate_name, crate_dependencies)| {
+            crate_name.as_str() == KERNEL_CRATE || crate_dependencies.contains(KERNEL_CRATE)
+        })
+        .map(|(crate_name, _)| crate_name.as_str())
+        .filter(|crate_name| graph.ring(crate_name) != Some(Ring::App))
+        .collect()
+}
+
 fn build_workspace_graph(workspace: &Metadata) -> WorkspaceGraph {
     let packages = workspace.workspace_packages();
     let member_names: BTreeSet<&str> = packages.iter().map(|pkg| pkg.name.as_str()).collect();
@@ -134,7 +179,7 @@ fn build_workspace_graph(workspace: &Metadata) -> WorkspaceGraph {
                     graph.rings.insert(package.name.to_string(), ring);
                 }
                 None => graph.invalid_rings.push(format!(
-                    "`{}` declares unknown ring {value}; use \"kernel\", \"spi\", \"plugin\" or \"app\"",
+                    "`{}` declares unknown ring {value}; use \"kernel\", \"spi\", \"host\", \"plugin\" or \"app\"",
                     package.name
                 )),
             }
@@ -147,7 +192,6 @@ pub fn check_ring_dependencies(graph: &WorkspaceGraph) -> Vec<String> {
     let mut violations = graph.invalid_rings.clone();
     let dependencies = &graph.dependencies;
     let ring_0_set: BTreeSet<&str> = RING_0_ALLOWLIST.iter().copied().collect();
-    let high_level_set: BTreeSet<&str> = HIGH_LEVEL_NON_SPI_CRATES.iter().copied().collect();
     let bridge_allowlist: BTreeSet<&str> = PLUGIN_BRIDGE_ALLOWLIST.iter().copied().collect();
     let apps = graph.crates_in(Ring::App);
 
@@ -173,12 +217,30 @@ pub fn check_ring_dependencies(graph: &WorkspaceGraph) -> Vec<String> {
             ));
         }
 
+        // Only crates that depend on the kernel can implement a plugin, and `plugin-lints` picks
+        // its crates by ring, so an untagged one would escape the plugin lints.
+        if ring.is_none()
+            && dependencies
+                .get(crate_name)
+                .is_some_and(|crate_dependencies| crate_dependencies.contains(KERNEL_CRATE))
+        {
+            violations.push(format!(
+                "Ring declaration missing: `{crate_name}` depends on `{KERNEL_CRATE}` and must declare `[package.metadata.wu] ring`"
+            ));
+        }
+
+        for dependency in dependencies.get(crate_name).into_iter().flatten() {
+            if graph.ring(dependency) == Some(Ring::App) {
+                violations.push(format!(
+                    "App dependency violation: `{crate_name}` depends on the app `{dependency}`"
+                ));
+            }
+        }
+
         if ring == Some(Ring::Spi) {
             for (target, path) in transitive_closure(dependencies, crate_name) {
                 let target_ring = graph.ring(&target);
-                if matches!(target_ring, Some(Ring::Plugin | Ring::App))
-                    || high_level_set.contains(target.as_str())
-                {
+                if matches!(target_ring, Some(Ring::Host | Ring::Plugin | Ring::App)) {
                     violations.push(format!(
                         "SPI boundary violation: `{crate_name}` transitively depends on `{target}` via {}",
                         path.join(" -> ")
@@ -455,6 +517,62 @@ mod tests {
                 "Ring declaration missing: `plugin_demo` must declare `[package.metadata.wu] ring = \"plugin\"`"
                     .to_owned()
             ]
+        );
+    }
+
+    #[test]
+    fn test_kernel_dependents_must_declare_a_ring_and_nothing_depends_on_an_app() {
+        let graph = graph(
+            &[
+                ("wu_kernel", &[]),
+                ("helper", &["wu_kernel"]),
+                ("tool", &["wu"]),
+                ("wu", &["wu_kernel"]),
+            ],
+            &[("wu_kernel", Ring::Kernel), ("wu", Ring::App)],
+        );
+        assert_eq!(
+            check_ring_dependencies(&graph),
+            vec![
+                "Ring declaration missing: `helper` depends on `wu_kernel` and must declare `[package.metadata.wu] ring`"
+                    .to_owned(),
+                "App dependency violation: `tool` depends on the app `wu`".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_spi_must_not_depend_on_a_host() {
+        let graph = graph(
+            &[("agent_spi", &["workspace_host"]), ("workspace_host", &[])],
+            &[("agent_spi", Ring::Spi), ("workspace_host", Ring::Host)],
+        );
+        assert!(check_ring_dependencies(&graph).iter().any(|message| {
+            message.contains("SPI boundary violation") && message.contains("workspace_host")
+        }));
+    }
+
+    #[test]
+    fn test_plugin_lints_cover_kernel_dependents_except_apps() {
+        let graph = graph(
+            &[
+                ("wu_kernel", &[]),
+                ("agent_spi", &["wu_kernel"]),
+                ("plugin_demo", &["wu_kernel", "agent_spi"]),
+                ("git_ui", &["agent_spi"]),
+                ("wu", &["wu_kernel", "plugin_demo"]),
+            ],
+            &[
+                ("wu_kernel", Ring::Kernel),
+                ("agent_spi", Ring::Spi),
+                ("plugin_demo", Ring::Plugin),
+                ("git_ui", Ring::Plugin),
+                ("wu", Ring::App),
+            ],
+        );
+        assert_eq!(
+            plugin_lint_targets(&graph),
+            vec!["agent_spi", "plugin_demo", "wu_kernel"]
         );
     }
 

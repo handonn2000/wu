@@ -41,3 +41,6 @@ serde_json.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
 workspace = { workspace = true, features = ["test-support"] }
+
+[package.metadata.wu]
+ring = "host"
