@@ -106,19 +106,5 @@ jobs:
           cache-directories: target/dylint
       - name: Install Dylint
         run: cargo install --locked cargo-dylint@6.3.2 dylint-link@6.4.0
-      - name: Lint the crates that implement plugins
-        run: |
-          cargo dylint --all -- \
-            -p wu_kernel \
-            -p workspace_spi \
-            -p agent_spi \
-            -p agent_harness \
-            -p agent_chat \
-            -p search \
-            -p plugin_agent_antigravity \
-            -p plugin_agent_claude \
-            -p plugin_agent_codex \
-            -p plugin_agent_native_dsh \
-            -p plugin_agent_opencode \
-            -p plugin_extension_agents \
-            -p plugin_ide_agent_tools
+      - name: Lint the crates that can implement plugins
+        run: cargo xtask plugin-lints

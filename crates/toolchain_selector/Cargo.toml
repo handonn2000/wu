@@ -29,3 +29,6 @@ workspace = true
 [lib]
 path = "src/toolchain_selector.rs"
 doctest = false
+
+[package.metadata.wu]
+ring = "plugin"

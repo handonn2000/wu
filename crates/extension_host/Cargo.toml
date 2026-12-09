@@ -81,3 +81,6 @@ harness = false
 
 [package.metadata.cargo-shear]
 ignored = ["tracing"]
+
+[package.metadata.wu]
+ring = "host"

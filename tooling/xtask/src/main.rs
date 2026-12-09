@@ -15,6 +15,8 @@ struct Args {
 enum CliCommand {
     /// Checks workspace crate ring boundaries and plugin effect hygiene.
     CheckRings(tasks::check_rings::CheckRingsArgs),
+    /// Runs the plugin Dylint rules on every crate that can implement a plugin.
+    PluginLints(tasks::check_rings::PluginLintsArgs),
     /// Runs `cargo clippy`.
     Clippy(tasks::clippy::ClippyArgs),
     Licenses(tasks::licenses::LicensesArgs),
@@ -37,6 +39,7 @@ fn main() -> Result<()> {
 
     match args.command {
         CliCommand::CheckRings(args) => tasks::check_rings::run_check_rings(args),
+        CliCommand::PluginLints(args) => tasks::check_rings::run_plugin_lints(args),
         CliCommand::Clippy(args) => tasks::clippy::run_clippy(args),
         CliCommand::Licenses(args) => tasks::licenses::run_licenses(args),
         CliCommand::PackageConformity(args) => {

@@ -105,3 +105,6 @@ toml.workspace = true
 
 [package.metadata.cargo-shear]
 ignored = ["rust-embed"]
+
+[package.metadata.wu]
+ring = "app"

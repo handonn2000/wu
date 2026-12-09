@@ -39,3 +39,6 @@ settings = { workspace = true, features = ["test-support"] }
 util.workspace = true
 workspace = { workspace = true, features = ["test-support"] }
 zlog.workspace = true
+
+[package.metadata.wu]
+ring = "plugin"
