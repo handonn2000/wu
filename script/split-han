@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""Copy this repository into a new git repository with han's folder layout.
+
+Every crate in crates/ moves to the folder of its ring (apps/, kernel/, spi/,
+host/, plugins/). Crates without a ring go to zed/ when they came from Zed and
+to libs/ when they were written for Wu. The new repository gets a short,
+layered history instead of the fork's.
+
+Usage:
+    script/split-han --out ../han            # copy, rewrite paths, verify, commit
+    script/split-han --layout                # only print where each crate goes
+    script/split-han --out ../han --no-commit
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+RING_DIRECTORIES = {
+    "app": "apps",
+    "kernel": "kernel",
+    "spi": "spi",
+    "host": "host",
+    "plugin": "plugins",
+}
+ZED_DIRECTORY = "zed"
+OWN_LIBRARIES_DIRECTORY = "libs"
+CRATE_DIRECTORIES = [*RING_DIRECTORIES.values(), OWN_LIBRARIES_DIRECTORY, ZED_DIRECTORY]
+
+# Wu renamed these Zed crates after the fork point, so the fork point alone
+# would count them as Wu's own.
+RENAMED_FROM_ZED = {
+    "wu": "zed",
+    "wu_actions": "zed_actions",
+    "wu_env_vars": "zed_env_vars",
+}
+
+COMMIT_TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+
+CHECK_RINGS_PATH = "tooling/xtask/src/tasks/check_rings.rs"
+CHECK_RINGS_OLD = """    let crates_dir = workspace.workspace_root.as_std_path().join("crates");
+    violations.extend(check_plugin_source_hygiene(&crates_dir)?);
+"""
+CHECK_RINGS_NEW = """    for crate_directory in [{directories}] {{
+        let crates_dir = workspace.workspace_root.as_std_path().join(crate_directory);
+        violations.extend(check_plugin_source_hygiene(&crates_dir)?);
+    }}
+"""
+PUBLISH_GPUI_PATH = "tooling/xtask/src/tasks/publish_gpui.rs"
+
+IGNORE_FILE = """# Zed-derived crates. ripgrep, and the search tools built on it, skip this
+# folder unless it is named as the search path, e.g. `rg Workspace zed/`.
+zed/
+"""
+
+
+def run(command, cwd, capture=True, check=True, env=None):
+    result = subprocess.run(
+        command,
+        cwd=cwd,
+        text=True,
+        capture_output=capture,
+        env=env,
+    )
+    if check and result.returncode != 0:
+        stderr = result.stderr if capture else ""
+        sys.exit(f"command failed: {' '.join(command)}\n{stderr}")
+    return result.stdout if capture else ""
+
+
+def cargo_metadata(root):
+    output = run(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--offline"],
+        cwd=root,
+    )
+    return json.loads(output)
+
+
+def classify_crates(source, fork_point):
+    metadata = cargo_metadata(source)
+    rings = {}
+    for package in metadata["packages"]:
+        manifest_directory = Path(package["manifest_path"]).parent.relative_to(source)
+        parts = manifest_directory.parts
+        if len(parts) != 2 or parts[0] != "crates":
+            continue
+        ring = ((package.get("metadata") or {}).get("wu") or {}).get("ring")
+        rings[parts[1]] = ring
+
+    crate_names = sorted(
+        entry.name
+        for entry in (source / "crates").iterdir()
+        if entry.is_dir() and (entry / "Cargo.toml").exists()
+    )
+    missing = [name for name in crate_names if name not in rings]
+    if missing:
+        sys.exit(f"crates that are not workspace members: {missing}")
+
+    crates_at_fork_point = set(
+        Path(line).name
+        for line in run(
+            ["git", "ls-tree", "--name-only", fork_point, "crates/"], cwd=source
+        ).split()
+    )
+    for renamed, original in RENAMED_FROM_ZED.items():
+        if original not in crates_at_fork_point:
+            sys.exit(f"{original} (renamed to {renamed}) is not in crates/ at {fork_point}")
+
+    layout = {}
+    for name in crate_names:
+        ring = rings[name]
+        from_zed = name in crates_at_fork_point or name in RENAMED_FROM_ZED
+        if ring is not None:
+            if ring not in RING_DIRECTORIES:
+                sys.exit(f"{name} declares unknown ring {ring!r}")
+            directory = RING_DIRECTORIES[ring]
+        elif from_zed:
+            directory = ZED_DIRECTORY
+        else:
+            directory = OWN_LIBRARIES_DIRECTORY
+        layout[name] = (directory, "zed" if from_zed else "own")
+    return layout
+
+
+def print_layout(layout):
+    by_directory = {}
+    for name, (directory, origin) in layout.items():
+        by_directory.setdefault(directory, []).append((name, origin))
+    for directory in CRATE_DIRECTORIES:
+        entries = by_directory.get(directory, [])
+        origins = Counter(origin for _, origin in entries)
+        print(f"{directory}/  {len(entries)} crates ({origins['own']} own, {origins['zed']} from Zed)")
+        if directory != ZED_DIRECTORY:
+            for name, origin in entries:
+                print(f"    {name}{'  (from Zed)' if origin == 'zed' else ''}")
+
+
+def read_text(path):
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data[:8192]:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def text_files(root):
+    for directory, subdirectories, files in os.walk(root):
+        subdirectories[:] = [name for name in subdirectories if name != ".git"]
+        for file_name in files:
+            path = Path(directory) / file_name
+            if path.is_symlink():
+                continue
+            text = read_text(path)
+            if text is not None:
+                yield path, text
+
+
+def alternation(names):
+    return "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+
+
+def rewrite_cross_crate_relative_paths(out, layout):
+    """Rewrites `../<crate>` paths that now cross from one folder to another.
+
+    Crates stay two folders deep, so a relative path that leaves crates/ for
+    the repository root (`../../assets`) still resolves. Only a path into a
+    sibling crate that now lives in another folder needs one more `../` and
+    that folder's name.
+    """
+    root_entries = {entry.name for entry in out.iterdir()}
+    pattern = re.compile(
+        r"(?P<lead>[\"'/])(?P<dots>(?:\.\./)+)(?P<name>" + alternation(layout) + r")(?=[/\"'])"
+    )
+    rewritten = []
+    ambiguous = []
+    for crate, (directory, _) in layout.items():
+        for path, text in text_files(out / directory / crate):
+
+            def replace(match):
+                target_directory = layout[match["name"]][0]
+                if target_directory == directory:
+                    return match[0]
+                if match["name"] in root_entries:
+                    ambiguous.append(f"{path.relative_to(out)}: {match[0]}")
+                    return match[0]
+                return f"{match['lead']}{match['dots']}../{target_directory}/{match['name']}"
+
+            new_text = pattern.sub(replace, text)
+            if new_text != text:
+                path.write_text(new_text)
+                rewritten.append(str(path.relative_to(out)))
+    return rewritten, ambiguous
+
+
+def rewrite_crates_prefixed_paths(out, layout):
+    names = alternation(layout)
+    # The lead excludes `/` so links such as .../tree/main/crates/gpui keep
+    # pointing at upstream Zed.
+    pattern = re.compile(
+        r"(?m)(?P<lead>^|[\s\"'`(\[=,:{<>|])(?P<dots>(?:\.{1,2}/)*)crates/(?P<name>"
+        + names
+        + r")(?![\w-])"
+    )
+    rewritten = 0
+    for path, text in text_files(out):
+        if path.name == "Cargo.lock":
+            continue
+        new_text = pattern.sub(
+            lambda match: f"{match['lead']}{match['dots']}{layout[match['name']][0]}/{match['name']}",
+            text,
+        )
+        if new_text != text:
+            path.write_text(new_text)
+            rewritten += 1
+    return rewritten
+
+
+def patch_tooling(out, layout):
+    check_rings = out / CHECK_RINGS_PATH
+    text = check_rings.read_text()
+    if text.count(CHECK_RINGS_OLD) != 1:
+        sys.exit(f"{CHECK_RINGS_PATH} changed; update CHECK_RINGS_OLD in this script")
+    directories = ", ".join(f'"{directory}"' for directory in CRATE_DIRECTORIES)
+    check_rings.write_text(
+        text.replace(CHECK_RINGS_OLD, CHECK_RINGS_NEW.format(directories=directories))
+    )
+
+    publish_gpui = out / PUBLISH_GPUI_PATH
+    text = publish_gpui.read_text()
+    published = re.findall(r'\("(\w+)", "[\w-]+", "crates"\)', text)
+    not_in_zed = [name for name in published if layout.get(name, ("",))[0] != ZED_DIRECTORY]
+    if not_in_zed:
+        sys.exit(f"{PUBLISH_GPUI_PATH} publishes crates outside zed/: {not_in_zed}")
+    publish_gpui.write_text(text.replace('", "crates")', f'", "{ZED_DIRECTORY}")'))
+
+
+def write_notice(out, source, source_revision):
+    upstream_version = (source / "script" / "UPSTREAM_VERSION").read_text().strip()
+    remote = run(["git", "remote", "get-url", "origin"], cwd=source).strip()
+    remote = re.sub(r"^git@([^:]+):", r"\1/", remote)
+    remote = re.sub(r"^https?://", "", remote).removesuffix(".git")
+    (out / "NOTICE").write_text(
+        f"""This repository contains code derived from two projects:
+
+- Zed, https://github.com/zed-industries/zed, copyright 2022-2025 Zed Industries, Inc.
+  Forked at Zed {upstream_version}.
+- Wu, https://github.com/dstrml/wu, copyright 2026 Daystrom Labs, itself a fork of Zed.
+
+The code was copied from {remote} at commit {source_revision}. That repository holds
+the history of every change made to Zed's code before the copy.
+
+The code is licensed under GPL-3.0-or-later, except for crates whose Cargo.toml names
+another license (Apache-2.0 or MIT). See LICENSE-GPL and LICENSE-APACHE.
+
+Crates under zed/, the Zed-derived crates in the other folders, assets/ and extensions/
+were modified from the Zed originals.
+"""
+    )
+    (out / ".ignore").write_text(IGNORE_FILE)
+
+
+def verify(out, source, layout):
+    problems = []
+    if (out / "crates").exists():
+        problems.append(f"crates/ still holds: {sorted(os.listdir(out / 'crates'))}")
+
+    source_packages = sorted(package["name"] for package in cargo_metadata(source)["packages"])
+    out_packages = sorted(package["name"] for package in cargo_metadata(out)["packages"])
+    if source_packages != out_packages:
+        problems.append(
+            "workspace packages differ: "
+            f"missing {sorted(set(source_packages) - set(out_packages))}, "
+            f"extra {sorted(set(out_packages) - set(source_packages))}"
+        )
+
+    leftover = re.compile(r"crates/(?:" + alternation(layout) + r")(?![\w-])")
+    upstream_link = re.compile(r"https?://|github\.com|zed\.dev")
+    leftovers = []
+    for path, text in text_files(out):
+        for line_number, line in enumerate(text.splitlines(), 1):
+            if leftover.search(line) and not upstream_link.search(line):
+                leftovers.append(f"{path.relative_to(out)}:{line_number}: {line.strip()[:120]}")
+    if leftovers:
+        problems.append("paths still under crates/:\n    " + "\n    ".join(leftovers))
+    return problems
+
+
+def commit_history(out, source_revision, layout):
+    run(["git", "init", "--quiet", "--initial-branch=main"], cwd=out)
+    origins = Counter(origin for _, origin in layout.values())
+    groups = [
+        (
+            "Add licenses and notice",
+            "",
+            ["LICENSE-GPL", "LICENSE-APACHE", "NOTICE", "README.md", "README.zh-CN.md",
+             ".gitignore", ".gitattributes", ".ignore", ".prettierrc"],
+        ),
+        (
+            "Import Zed-derived crates, assets and bundled extensions",
+            f"Copied from Wu at {source_revision}; see NOTICE. These {origins['zed']}"
+            " crates came from Zed. The ones that declare a ring live in the ring's\n"
+            "folder and are added in later commits; the rest are in zed/.",
+            [ZED_DIRECTORY, "assets", "extensions"],
+        ),
+        ("Add shared libraries", "", [OWN_LIBRARIES_DIRECTORY]),
+        ("Add the plugin kernel", "", [RING_DIRECTORIES["kernel"]]),
+        ("Add SPI and host crates", "", [RING_DIRECTORIES["spi"], RING_DIRECTORIES["host"]]),
+        ("Add plugins", "", [RING_DIRECTORIES["plugin"]]),
+        ("Add apps", "", [RING_DIRECTORIES["app"]]),
+        (
+            "Add workspace manifest, tooling, CI and docs",
+            "The workspace builds from this commit on; the commits before it only add files.",
+            None,
+        ),
+    ]
+    for subject, body, paths in groups:
+        if paths is None:
+            run(["git", "add", "--all"], cwd=out)
+        else:
+            existing = [path for path in paths if (out / path).exists()]
+            run(["git", "add", "--force", "--", *existing], cwd=out)
+        message = subject + ("\n\n" + body if body else "") + "\n\n" + COMMIT_TRAILER
+        run(["git", "commit", "--quiet", "--no-verify", "-m", message], cwd=out)
+    status = run(["git", "status", "--porcelain"], cwd=out)
+    if status:
+        sys.exit(f"files left out of the history:\n{status}")
+    print(run(["git", "log", "--oneline"], cwd=out))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", type=Path, help="folder for the new repository; must not exist")
+    parser.add_argument("--layout", action="store_true", help="print where each crate goes and stop")
+    parser.add_argument("--fork-point", help="commit that imported Zed (default: the root commit)")
+    parser.add_argument("--no-commit", action="store_true", help="leave the copy without a git history")
+    arguments = parser.parse_args()
+
+    source = Path(run(["git", "rev-parse", "--show-toplevel"], cwd=Path.cwd()).strip())
+    fork_point = arguments.fork_point or run(
+        ["git", "rev-list", "--max-parents=0", "HEAD"], cwd=source
+    ).split()[0]
+    layout = classify_crates(source, fork_point)
+
+    if arguments.layout:
+        print_layout(layout)
+        return
+    if arguments.out is None:
+        parser.error("--out is required unless --layout is given")
+
+    out = arguments.out.resolve()
+    if out.exists():
+        sys.exit(f"{out} already exists")
+    if run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=source):
+        sys.exit("commit or stash tracked changes first; the copy is taken from HEAD")
+    source_revision = run(["git", "rev-parse", "--short=12", "HEAD"], cwd=source).strip()
+
+    out.mkdir(parents=True)
+    archive = subprocess.Popen(["git", "archive", "--format=tar", "HEAD"], cwd=source, stdout=subprocess.PIPE)
+    extract = subprocess.run(["tar", "-x", "-C", str(out)], stdin=archive.stdout)
+    archive.stdout.close()
+    if archive.wait() != 0 or extract.returncode != 0:
+        sys.exit("git archive | tar failed")
+
+    for name, (directory, _) in layout.items():
+        (out / directory).mkdir(exist_ok=True)
+        shutil.move(out / "crates" / name, out / directory / name)
+    leftover_entries = sorted(os.listdir(out / "crates"))
+    if leftover_entries:
+        sys.exit(f"crates/ still holds {leftover_entries}")
+    (out / "crates").rmdir()
+
+    relative_files, ambiguous = rewrite_cross_crate_relative_paths(out, layout)
+    prefixed_files = rewrite_crates_prefixed_paths(out, layout)
+    patch_tooling(out, layout)
+    write_notice(out, source, source_revision)
+    print_layout(layout)
+    print(f"\nrewrote cross-folder relative paths in {len(relative_files)} files: {relative_files}")
+    print(f"rewrote crates/<name> paths in {prefixed_files} files")
+    if ambiguous:
+        print("left for review (the name is also a root folder):\n    " + "\n    ".join(ambiguous))
+
+    problems = verify(out, source, layout)
+    if problems:
+        sys.exit("verification failed:\n- " + "\n- ".join(problems))
+    print("verified: cargo metadata lists the same packages and no path points into crates/")
+
+    if not arguments.no_commit:
+        commit_history(out, source_revision, layout)
+
+
+if __name__ == "__main__":
+    main()
