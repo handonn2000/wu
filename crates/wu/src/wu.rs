@@ -2399,6 +2399,7 @@ mod tests {
     use node_runtime::NodeRuntime;
     use pretty_assertions::{assert_eq, assert_ne};
     use project::{Project, ProjectPath};
+    use project_debugger::ProjectDebuggerExt as _;
     use remote::RemoteClient;
     use remote_server::{HeadlessAppState, HeadlessProject};
     use semver::Version;
@@ -5736,7 +5737,7 @@ mod tests {
         const STARTS_EXTERNAL_AGENTS: &str = "agent_chat::New";
 
         let app_state = init_test(cx);
-        cx.update(|cx| Project::set_debugger_enabled(false, cx));
+        cx.update(|cx| project_debugger::init(false, cx));
         app_state
             .fs
             .as_fake()
@@ -5842,10 +5843,7 @@ mod tests {
             line_ending_selector::init(cx);
             go_to_line::init(cx);
             tasks_ui::init(cx);
-            project::debugger::breakpoint_store::BreakpointStore::init(
-                &app_state.client.clone().into(),
-            );
-            project::debugger::dap_store::DapStore::init(&app_state.client.clone().into(), cx);
+            project_debugger::init(true, cx);
             debugger_ui::init(cx);
             initialize_workspace(app_state.clone(), cx);
             search::init(cx);

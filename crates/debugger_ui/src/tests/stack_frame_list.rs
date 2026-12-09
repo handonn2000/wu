@@ -1007,7 +1007,7 @@ async fn test_stack_frame_filter(executor: BackgroundExecutor, cx: &mut TestAppC
         assert_eq!(all_frames.len(), 5, "Should see all 5 frames initially");
 
         stack_frame_list
-            .toggle_frame_filter(Some(project::debugger::session::ThreadStatus::Stopped), cx);
+            .toggle_frame_filter(Some(project_debugger::session::ThreadStatus::Stopped), cx);
         assert_eq!(
             stack_frame_list.list_filter(),
             StackFrameFilter::OnlyUserFrames
@@ -1022,7 +1022,7 @@ async fn test_stack_frame_filter(executor: BackgroundExecutor, cx: &mut TestAppC
 
         // Toggle back to all frames
         stack_frame_list
-            .toggle_frame_filter(Some(project::debugger::session::ThreadStatus::Stopped), cx);
+            .toggle_frame_filter(Some(project_debugger::session::ThreadStatus::Stopped), cx);
         assert_eq!(stack_frame_list.list_filter(), StackFrameFilter::All);
     });
 
@@ -1048,7 +1048,7 @@ async fn test_stack_frame_filter(executor: BackgroundExecutor, cx: &mut TestAppC
         );
 
         stack_frame_list
-            .toggle_frame_filter(Some(project::debugger::session::ThreadStatus::Stopped), cx);
+            .toggle_frame_filter(Some(project_debugger::session::ThreadStatus::Stopped), cx);
         assert_eq!(
             stack_frame_list.list_filter(),
             StackFrameFilter::OnlyUserFrames
@@ -1057,13 +1057,13 @@ async fn test_stack_frame_filter(executor: BackgroundExecutor, cx: &mut TestAppC
 
     stack_frame_list.update(cx, |stack_frame_list, cx| {
         stack_frame_list
-            .toggle_frame_filter(Some(project::debugger::session::ThreadStatus::Stopped), cx);
+            .toggle_frame_filter(Some(project_debugger::session::ThreadStatus::Stopped), cx);
         assert_eq!(stack_frame_list.list_filter(), StackFrameFilter::All);
     });
 
     stack_frame_list.update(cx, |stack_frame_list, cx| {
         stack_frame_list
-            .toggle_frame_filter(Some(project::debugger::session::ThreadStatus::Stopped), cx);
+            .toggle_frame_filter(Some(project_debugger::session::ThreadStatus::Stopped), cx);
         assert_eq!(
             stack_frame_list.list_filter(),
             StackFrameFilter::OnlyUserFrames
@@ -1202,7 +1202,7 @@ async fn test_stack_frame_filter_persistence(
 
     stack_frame_list.update(cx, |stack_frame_list, cx| {
         stack_frame_list
-            .toggle_frame_filter(Some(project::debugger::session::ThreadStatus::Stopped), cx);
+            .toggle_frame_filter(Some(project_debugger::session::ThreadStatus::Stopped), cx);
         assert_eq!(
             stack_frame_list.list_filter(),
             StackFrameFilter::OnlyUserFrames,

@@ -2,7 +2,6 @@ pub mod bookmark_store;
 pub mod buffer_store;
 pub mod color_extractor;
 pub mod debounced_delay;
-pub mod debugger;
 pub mod git_store;
 pub mod image_store;
 pub mod lsp_command;
@@ -27,7 +26,6 @@ use git_store::{Repository, RepositoryId};
 pub mod search_history;
 pub mod yarn;
 
-use dap::inline_value::{InlineValueLocation, VariableLookupKind, VariableScope};
 use itertools::{Either, Itertools};
 
 use crate::{
@@ -45,6 +43,10 @@ pub use git_store::{
     repo_identity_path_if_local, worktrees_directory_for_repo,
 };
 pub use manifest_tree::ManifestTree;
+pub use project_extensions::{
+    ProjectExtensions, ProjectStoreFactory, ProjectStoreInputs, RemoteProjectInputs,
+    register_project_store_factory,
+};
 pub use project_search::{Search, SearchResults};
 pub use worktree_store::WorktreePaths;
 
@@ -53,16 +55,8 @@ use buffer_store::{BufferStore, BufferStoreEvent};
 use client::{Client, ProjectId, TypedEnvelope, UserStore, proto};
 use clock::ReplicaId;
 
-use dap::client::DebugAdapterClient;
-
 use collections::{BTreeSet, HashMap, HashSet, IndexSet};
 use debounced_delay::DebouncedDelay;
-pub use debugger::breakpoint_store::BreakpointWithPosition;
-use debugger::{
-    breakpoint_store::{ActiveStackFrame, BreakpointStore},
-    dap_store::{DapStore, DapStoreEvent},
-    session::Session,
-};
 
 pub use environment::ProjectEnvironment;
 
@@ -72,8 +66,8 @@ use image_store::{ImageItemEvent, ImageStoreEvent};
 
 use ::git::{blame::Blame, status::FileStatus};
 use gpui::{
-    App, AppContext, AsyncApp, BorrowAppContext, Context, Entity, EventEmitter, Global, Hsla,
-    SharedString, Task, TaskExt, WeakEntity, Window,
+    App, AppContext, AsyncApp, BorrowAppContext, Context, Entity, EventEmitter, Hsla, SharedString,
+    Task, TaskExt, WeakEntity, Window,
 };
 use i18n::{n, t};
 use language::{
@@ -122,7 +116,7 @@ use std::{
 
 use task_store::TaskStore;
 use terminals::Terminals;
-use text::{Anchor, BufferId, Point, Rope};
+use text::{Anchor, BufferId, Rope};
 use util::{
     ResultExt as _, maybe,
     path_list::PathList,
@@ -156,7 +150,6 @@ pub use lsp_store::{
     LanguageServerToQuery, LspStore, LspStoreEvent, ProgressToken,
     SERVER_PROGRESS_THROTTLE_TIMEOUT,
 };
-pub use project_extensions::ProjectExtensions;
 pub use toolchain_store::{ToolchainStore, Toolchains};
 const MAX_PROJECT_SEARCH_HISTORY_SIZE: usize = 500;
 
@@ -227,7 +220,6 @@ pub struct Project {
     settings_observer: Entity<SettingsObserver>,
     snippets: Entity<SnippetProvider>,
     toolchain_store: Entity<ToolchainStore>,
-    breakpoint_store: Entity<BreakpointStore>,
     extensions: ProjectExtensions,
     downloading_files: Arc<Mutex<HashMap<(WorktreeId, String), DownloadingFile>>>,
     last_worktree_paths: WorktreePaths,
@@ -365,11 +357,6 @@ pub enum Event {
     BufferEdited {
         source: BufferEditSource,
     },
-}
-
-pub enum DebugAdapterClientState {
-    Starting(Task<Option<Arc<DebugAdapterClient>>>),
-    Running(Arc<DebugAdapterClient>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
@@ -1049,21 +1036,8 @@ pub enum PulledDiagnostics {
     },
 }
 
-struct ProjectDebuggerEnabled(bool);
-
-impl Global for ProjectDebuggerEnabled {}
-
 impl Project {
     pub fn init(_client: &Arc<Client>, _cx: &mut App) {}
-
-    pub fn set_debugger_enabled(enabled: bool, cx: &mut App) {
-        cx.set_global(ProjectDebuggerEnabled(enabled));
-    }
-
-    fn debugger_enabled(cx: &App) -> bool {
-        cx.try_global::<ProjectDebuggerEnabled>()
-            .is_none_or(|enabled| enabled.0)
-    }
 
     pub fn local(
         client: Arc<Client>,
@@ -1112,24 +1086,19 @@ impl Project {
             let bookmark_store =
                 cx.new(|cx| BookmarkStore::new(worktree_store.clone(), buffer_store.clone(), cx));
 
-            let breakpoint_store =
-                cx.new(|_| BreakpointStore::local(worktree_store.clone(), buffer_store.clone()));
-
-            let dap_store = Self::debugger_enabled(cx).then(|| {
-                cx.new(|cx| {
-                    DapStore::new_local(
-                        client.http_client(),
-                        node.clone(),
-                        fs.clone(),
-                        environment.clone(),
-                        toolchain_store.read(cx).as_language_toolchain_store(),
-                        worktree_store.clone(),
-                        breakpoint_store.clone(),
-                        false,
-                        cx,
-                    )
-                })
-            });
+            let extensions = project_extensions::attach_project_stores(
+                &ProjectStoreInputs {
+                    worktree_store: worktree_store.clone(),
+                    buffer_store: buffer_store.clone(),
+                    toolchain_store: toolchain_store.clone(),
+                    environment: environment.clone(),
+                    fs: fs.clone(),
+                    node: node.clone(),
+                    http_client: client.http_client(),
+                    remote: None,
+                },
+                cx,
+            );
 
             let image_store = cx.new(|cx| ImageStore::local(worktree_store.clone(), cx));
             cx.subscribe(&image_store, Self::on_image_store_event)
@@ -1200,10 +1169,7 @@ impl Project {
             });
 
             cx.subscribe(&lsp_store, Self::on_lsp_store_event).detach();
-            let mut subscriptions = vec![cx.on_release(Self::release)];
-            if let Some(dap_store) = &dap_store {
-                subscriptions.push(cx.subscribe(dap_store, Self::on_dap_store_event));
-            }
+            let subscriptions = vec![cx.on_release(Self::release)];
 
             Self {
                 worktree_store,
@@ -1237,8 +1203,7 @@ impl Project {
 
                 snippets,
                 toolchain_store,
-                breakpoint_store,
-                extensions: ProjectExtensions::default().with_optional(dap_store),
+                extensions,
 
                 downloading_files: Default::default(),
                 last_worktree_paths: WorktreePaths::default(),
@@ -1341,29 +1306,23 @@ impl Project {
             let bookmark_store =
                 cx.new(|cx| BookmarkStore::new(worktree_store.clone(), buffer_store.clone(), cx));
 
-            let breakpoint_store = cx.new(|_| {
-                BreakpointStore::remote(
-                    REMOTE_SERVER_PROJECT_ID,
-                    remote_proto.clone(),
-                    buffer_store.clone(),
-                    worktree_store.clone(),
-                )
-            });
-
-            let dap_store = Self::debugger_enabled(cx).then(|| {
-                cx.new(|cx| {
-                    DapStore::new_remote(
-                        REMOTE_SERVER_PROJECT_ID,
-                        remote.clone(),
-                        breakpoint_store.clone(),
-                        worktree_store.clone(),
-                        node.clone(),
-                        client.http_client(),
-                        fs.clone(),
-                        cx,
-                    )
-                })
-            });
+            let extensions = project_extensions::attach_project_stores(
+                &ProjectStoreInputs {
+                    worktree_store: worktree_store.clone(),
+                    buffer_store: buffer_store.clone(),
+                    toolchain_store: toolchain_store.clone(),
+                    environment: environment.clone(),
+                    fs: fs.clone(),
+                    node: node.clone(),
+                    http_client: client.http_client(),
+                    remote: Some(RemoteProjectInputs {
+                        client: remote.clone(),
+                        proto: remote_proto.clone(),
+                        project_id: REMOTE_SERVER_PROJECT_ID,
+                    }),
+                },
+                cx,
+            );
 
             let git_store = cx.new(|cx| {
                 GitStore::remote(
@@ -1452,8 +1411,7 @@ impl Project {
 
                 snippets,
                 toolchain_store,
-                breakpoint_store,
-                extensions: ProjectExtensions::default().with_optional(dap_store.clone()),
+                extensions,
                 downloading_files: Default::default(),
                 last_worktree_paths: WorktreePaths::default(),
             };
@@ -1463,10 +1421,6 @@ impl Project {
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.buffer_store);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.worktree_store);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.lsp_store);
-            if let Some(dap_store) = &dap_store {
-                remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, dap_store);
-            }
-            remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.breakpoint_store);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.settings_observer);
             remote_proto.subscribe_to_entity(REMOTE_SERVER_PROJECT_ID, &this.git_store);
 
@@ -1492,10 +1446,6 @@ impl Project {
             SettingsObserver::init(&remote_proto);
             TaskStore::init(Some(&remote_proto));
             ToolchainStore::init(&remote_proto);
-            if dap_store.is_some() {
-                DapStore::init(&remote_proto, cx);
-            }
-            BreakpointStore::init(&remote_proto);
             GitStore::init(&remote_proto);
 
             this
@@ -1658,29 +1608,15 @@ impl Project {
         worktree
     }
 
-    /// The debugger's store, which only projects created while the debugger is enabled carry.
+    /// A store that a plugin attached to this project when it was created, if any.
     #[inline]
-    pub fn dap_store(&self) -> Option<Entity<DapStore>> {
-        self.extensions.get::<DapStore>()
+    pub fn extension<T: 'static>(&self) -> Option<Entity<T>> {
+        self.extensions.get::<T>()
     }
 
     #[inline]
     pub fn bookmark_store(&self) -> Entity<BookmarkStore> {
         self.bookmark_store.clone()
-    }
-
-    #[inline]
-    pub fn breakpoint_store(&self) -> Entity<BreakpointStore> {
-        self.breakpoint_store.clone()
-    }
-
-    pub fn active_debug_session(&self, cx: &App) -> Option<(Entity<Session>, ActiveStackFrame)> {
-        let active_position = self.breakpoint_store().read(cx).active_position()?;
-        let session = self
-            .dap_store()?
-            .read(cx)
-            .session_by_id(active_position.session_id)?;
-        Some((session, active_position.clone()))
     }
 
     #[inline]
@@ -2727,21 +2663,6 @@ impl Project {
         }
     }
 
-    fn on_dap_store_event(
-        &mut self,
-        _: Entity<DapStore>,
-        event: &DapStoreEvent,
-        cx: &mut Context<Self>,
-    ) {
-        if let DapStoreEvent::Notification(message) = event {
-            cx.emit(Event::Toast {
-                notification_id: "dap".into(),
-                message: message.clone(),
-                link: None,
-            });
-        }
-    }
-
     fn on_lsp_store_event(
         &mut self,
         _: Entity<LspStore>,
@@ -3765,44 +3686,6 @@ impl Project {
     ) -> Option<Task<Result<Option<Transaction>>>> {
         self.lsp_store.update(cx, |lsp_store, cx| {
             lsp_store.on_type_format(buffer, position, trigger, push_to_history, cx)
-        })
-    }
-
-    pub fn inline_values(
-        &mut self,
-        session: Entity<Session>,
-        active_stack_frame: ActiveStackFrame,
-        buffer_handle: Entity<Buffer>,
-        range: Range<text::Anchor>,
-        cx: &mut Context<Self>,
-    ) -> Task<anyhow::Result<Vec<InlayHint>>> {
-        let Some(dap_store) = self.dap_store() else {
-            return Task::ready(Ok(Vec::new()));
-        };
-        let snapshot = buffer_handle.read(cx).snapshot();
-
-        let captures =
-            snapshot.debug_variables_query(Anchor::min_for_buffer(snapshot.remote_id())..range.end);
-
-        let row = snapshot
-            .summary_for_anchor::<text::PointUtf16>(&range.end)
-            .row as usize;
-
-        let inline_value_locations = provide_inline_values(captures, &snapshot, row);
-
-        let stack_frame_id = active_stack_frame.stack_frame_id;
-        cx.spawn(async move |_, cx| {
-            dap_store
-                .update(cx, |dap_store, cx| {
-                    dap_store.resolve_inline_value_locations(
-                        session,
-                        stack_frame_id,
-                        buffer_handle,
-                        inline_value_locations,
-                        cx,
-                    )
-                })
-                .await
         })
     }
 
@@ -5460,71 +5343,4 @@ fn proto_to_prompt(level: proto::language_server_prompt_request::Level) -> gpui:
         proto::language_server_prompt_request::Level::Warning(_) => gpui::PromptLevel::Warning,
         proto::language_server_prompt_request::Level::Critical(_) => gpui::PromptLevel::Critical,
     }
-}
-
-fn provide_inline_values(
-    captures: impl Iterator<Item = (Range<usize>, language::DebuggerTextObject)>,
-    snapshot: &language::BufferSnapshot,
-    max_row: usize,
-) -> Vec<InlineValueLocation> {
-    let mut variables = Vec::new();
-    let mut variable_position = HashSet::default();
-    let mut scopes = Vec::new();
-
-    let active_debug_line_offset = snapshot.point_to_offset(Point::new(max_row as u32, 0));
-
-    for (capture_range, capture_kind) in captures {
-        match capture_kind {
-            language::DebuggerTextObject::Variable => {
-                let variable_name = snapshot
-                    .text_for_range(capture_range.clone())
-                    .collect::<String>();
-                let point = snapshot.offset_to_point(capture_range.end);
-
-                while scopes
-                    .last()
-                    .is_some_and(|scope: &Range<_>| !scope.contains(&capture_range.start))
-                {
-                    scopes.pop();
-                }
-
-                if point.row as usize > max_row {
-                    break;
-                }
-
-                let scope = if scopes
-                    .last()
-                    .is_none_or(|scope| !scope.contains(&active_debug_line_offset))
-                {
-                    VariableScope::Global
-                } else {
-                    VariableScope::Local
-                };
-
-                if variable_position.insert(capture_range.end) {
-                    variables.push(InlineValueLocation {
-                        variable_name,
-                        scope,
-                        lookup: VariableLookupKind::Variable,
-                        row: point.row as usize,
-                        column: point.column as usize,
-                    });
-                }
-            }
-            language::DebuggerTextObject::Scope => {
-                while scopes.last().map_or_else(
-                    || false,
-                    |scope: &Range<usize>| {
-                        !(scope.contains(&capture_range.start)
-                            && scope.contains(&capture_range.end))
-                    },
-                ) {
-                    scopes.pop();
-                }
-                scopes.push(capture_range);
-            }
-        }
-    }
-
-    variables
 }

@@ -88,7 +88,7 @@ async fn test_debug_session_substitutes_variables_and_relativizes_paths(
     let called_launch = Arc::new(AtomicBool::new(false));
 
     for (input_path, expected_path) in test_cases {
-        let _subscription = project::debugger::test::intercept_debug_sessions(cx, {
+        let _subscription = project_debugger::test::intercept_debug_sessions(cx, {
             let called_launch = called_launch.clone();
             move |client| {
                 client.on_request::<dap::requests::Launch, _>({

@@ -1,10 +1,11 @@
 use anyhow::Context as _;
 use collections::HashMap;
-use dap::adapters::DebugAdapterName;
 use fs::Fs;
 use futures::StreamExt as _;
 use git::repository::DEFAULT_WORKTREE_DIRECTORY;
-use gpui::{AsyncApp, BorrowAppContext, Context, Entity, EventEmitter, Subscription, Task};
+use gpui::{
+    AsyncApp, BorrowAppContext, Context, Entity, EventEmitter, SharedString, Subscription, Task,
+};
 use lsp::{DEFAULT_LSP_REQUEST_TIMEOUT_SECS, LanguageServerName};
 use paths::{
     EDITORCONFIG_NAME, debug_task_file_name, legacy_local_debug_file_relative_path,
@@ -58,7 +59,8 @@ pub struct ProjectSettings {
     pub global_lsp_settings: GlobalLspSettings,
 
     /// Configuration for Debugger-related features
-    pub dap: HashMap<DebugAdapterName, DapSettings>,
+    /// Keyed by debug adapter name.
+    pub dap: HashMap<SharedString, DapSettings>,
 
     /// Configuration for Diagnostics-related features.
     pub diagnostics: DiagnosticsSettings,
@@ -604,7 +606,7 @@ impl Settings for ProjectSettings {
                 .dap
                 .clone()
                 .into_iter()
-                .map(|(key, value)| (DebugAdapterName(key.into()), DapSettings::from(value)))
+                .map(|(key, value)| (SharedString::from(key), DapSettings::from(value)))
                 .collect(),
             diagnostics: DiagnosticsSettings {
                 button: diagnostics.button.unwrap(),

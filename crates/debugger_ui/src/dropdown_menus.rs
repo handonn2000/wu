@@ -3,7 +3,7 @@ use std::rc::Rc;
 use collections::HashMap;
 use gpui::{Anchor, Entity, WeakEntity};
 use i18n::t;
-use project::debugger::session::{ThreadId, ThreadStatus};
+use project_debugger::session::{ThreadId, ThreadStatus};
 use ui::{CommonAnimationExt, ContextMenu, DropdownMenu, Indicator, Tooltip, prelude::*};
 use util::{maybe, truncate_and_trailoff};
 
@@ -53,7 +53,7 @@ impl SessionListEntry {
                     .thread_status(cx)
                     .unwrap_or_default()
                 {
-                    project::debugger::session::ThreadStatus::Stopped => {
+                    project_debugger::session::ThreadStatus::Stopped => {
                         Some(Indicator::dot().color(Color::Conflict))
                     }
                     _ => Some(Indicator::dot().color(Color::Success)),

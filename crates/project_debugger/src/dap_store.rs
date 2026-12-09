@@ -6,12 +6,7 @@ use super::{
 };
 use remote::Interactive;
 
-use crate::{
-    InlayHint, InlayHintLabel, ProjectEnvironment, ResolveState,
-    debugger::session::SessionQuirks,
-    project_settings::{DapBinary, ProjectSettings},
-    worktree_store::WorktreeStore,
-};
+use crate::session::SessionQuirks;
 use anyhow::{Context as _, Result, anyhow};
 use async_trait::async_trait;
 use collections::HashMap;
@@ -34,6 +29,11 @@ use gpui::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, SharedStrin
 use http_client::HttpClient;
 use language::{Buffer, LanguageToolchainStore};
 use node_runtime::NodeRuntime;
+use project::{
+    InlayHint, InlayHintLabel, ProjectEnvironment, ResolveState,
+    project_settings::{DapBinary, ProjectSettings},
+    worktree_store::WorktreeStore,
+};
 use settings::InlayHintKind;
 
 use remote::RemoteClient;
@@ -114,16 +114,20 @@ pub struct PersistedAdapterOptions {
     pub exception_breakpoints: BTreeMap<String, PersistedExceptionBreakpoint>,
 }
 
+pub(crate) fn register_locators(cx: &mut App) {
+    static ADD_LOCATORS: Once = Once::new();
+    ADD_LOCATORS.call_once(|| {
+        let registry = DapRegistry::global(cx);
+        registry.add_locator(Arc::new(locators::cargo::CargoLocator {}));
+        registry.add_locator(Arc::new(locators::go::GoLocator {}));
+        registry.add_locator(Arc::new(locators::node::NodeLocator));
+        registry.add_locator(Arc::new(locators::python::PythonLocator));
+    });
+}
+
 impl DapStore {
     pub fn init(client: &AnyProtoClient, cx: &mut App) {
-        static ADD_LOCATORS: Once = Once::new();
-        ADD_LOCATORS.call_once(|| {
-            let registry = DapRegistry::global(cx);
-            registry.add_locator(Arc::new(locators::cargo::CargoLocator {}));
-            registry.add_locator(Arc::new(locators::go::GoLocator {}));
-            registry.add_locator(Arc::new(locators::node::NodeLocator));
-            registry.add_locator(Arc::new(locators::python::PythonLocator));
-        });
+        register_locators(cx);
         client.add_entity_request_handler(Self::handle_run_debug_locator);
         client.add_entity_request_handler(Self::handle_get_debug_adapter_binary);
         client.add_entity_message_handler(Self::handle_log_to_debug_console);
@@ -242,7 +246,7 @@ impl DapStore {
                 };
                 let dap_settings = ProjectSettings::get(Some(settings_location), cx)
                     .dap
-                    .get(&adapter.name());
+                    .get(&adapter.name().0);
                 let user_installed_path = dap_settings.and_then(|s| match &s.binary {
                     DapBinary::Default => None,
                     DapBinary::Custom(binary) => {

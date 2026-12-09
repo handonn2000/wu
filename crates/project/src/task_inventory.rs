@@ -5,13 +5,14 @@ use std::{
     cmp::{self, Reverse},
     collections::hash_map,
     path::PathBuf,
+    rc::Rc,
     sync::Arc,
 };
 
 use anyhow::Result;
 use collections::{HashMap, HashSet, VecDeque};
-use dap::DapRegistry;
-use gpui::{App, AppContext as _, Context, Entity, SharedString, Task, WeakEntity};
+use futures::future::BoxFuture;
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task, WeakEntity};
 use itertools::Itertools;
 use language::{
     Buffer, ContextLocation, ContextProvider, File, Language, LanguageToolchainStore, Location,
@@ -29,6 +30,43 @@ use util::{NumericPrefixWithSuffix, ResultExt as _, post_inc, rel_path::RelPath}
 use worktree::WorktreeId;
 
 use crate::{git_store::GitStore, task_store::TaskSettingsLocation, worktree_store::WorktreeStore};
+
+/// Turns a task into a debug scenario for a debug adapter, as the debugger's locators do.
+/// The debugger provides these, so that tasks can be listed without `project` knowing about
+/// debug adapters.
+pub trait DebugScenarioLocator: Send + Sync {
+    fn create_scenario<'a>(
+        &'a self,
+        task: &'a TaskTemplate,
+        resolved_label: &'a str,
+        adapter: &'a SharedString,
+    ) -> BoxFuture<'a, Option<DebugScenario>>;
+}
+
+type DebugScenarioLocatorsProvider = Rc<dyn Fn(&mut App) -> Vec<Arc<dyn DebugScenarioLocator>>>;
+
+struct DebugScenarioLocators(DebugScenarioLocatorsProvider);
+
+impl Global for DebugScenarioLocators {}
+
+/// Sets where task listings get their debug scenario locators. Without it, tasks offer no debug
+/// scenarios of their own.
+pub fn set_debug_scenario_locators(
+    provider: impl Fn(&mut App) -> Vec<Arc<dyn DebugScenarioLocator>> + 'static,
+    cx: &mut App,
+) {
+    cx.set_global(DebugScenarioLocators(Rc::new(provider)));
+}
+
+fn debug_scenario_locators(cx: &mut App) -> Vec<Arc<dyn DebugScenarioLocator>> {
+    match cx.try_global::<DebugScenarioLocators>() {
+        Some(locators) => {
+            let provider = locators.0.clone();
+            provider(cx)
+        }
+        None => Vec::new(),
+    }
+}
 
 pub const GIT_COMMAND_TASK_TAG: &str = "git-command";
 
@@ -370,7 +408,7 @@ impl Inventory {
                         .language()
                         .and_then(|l| l.config().debuggers.first().map(SharedString::from))
                 });
-            adapter.map(|adapter| (adapter, DapRegistry::global(cx).locators()))
+            adapter.map(|adapter| (adapter, debug_scenario_locators(cx)))
         });
         cx.background_spawn(async move {
             if let Some((adapter, locators)) = adapter {
@@ -382,9 +420,7 @@ impl Inventory {
                                 || !matches!(kind, TaskSourceKind::Language { .. })
                         }))
                 {
-                    let adapter = adapter.clone().into();
-
-                    for locator in locators.values() {
+                    for locator in &locators {
                         if let Some(scenario) = locator
                             .create_scenario(task.original_task(), task.display_label(), &adapter)
                             .await

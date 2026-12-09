@@ -4,10 +4,8 @@ use gpui::{
     AnyElement, Entity, FocusHandle, Focusable, ScrollStrategy, Subscription, Task,
     UniformListScrollHandle, WeakEntity, uniform_list,
 };
-use project::{
-    ProjectItem as _, ProjectPath,
-    debugger::session::{Session, SessionEvent},
-};
+use project::{ProjectItem as _, ProjectPath};
+use project_debugger::session::{Session, SessionEvent};
 use std::{ops::Range, path::Path, sync::Arc};
 use ui::{WithScrollbar, prelude::*};
 use workspace::Workspace;

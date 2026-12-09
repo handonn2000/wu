@@ -1,0 +1,77 @@
+[package]
+name = "project_debugger"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/project_debugger.rs"
+doctest = false
+
+[features]
+default = []
+test-support = [
+    "client/test-support",
+    "dap/test-support",
+    "fs/test-support",
+    "gpui/test-support",
+    "language/test-support",
+    "project/test-support",
+    "settings/test-support",
+    "util/test-support",
+]
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+circular-buffer.workspace = true
+client.workspace = true
+collections.workspace = true
+dap.workspace = true
+fs.workspace = true
+futures.workspace = true
+gpui.workspace = true
+i18n.workspace = true
+http_client = { workspace = true, features = ["github-download"] }
+indexmap.workspace = true
+itertools.workspace = true
+language.workspace = true
+log.workspace = true
+node_runtime.workspace = true
+paths.workspace = true
+project.workspace = true
+remote.workspace = true
+rpc.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+settings.workspace = true
+smallvec.workspace = true
+smol.workspace = true
+task.workspace = true
+tempfile.workspace = true
+text.workspace = true
+url.workspace = true
+util.workspace = true
+which.workspace = true
+worktree.workspace = true
+
+[[test]]
+name = "debugger"
+path = "tests/debugger.rs"
+required-features = ["test-support"]
+
+[dev-dependencies]
+client = { workspace = true, features = ["test-support"] }
+dap = { workspace = true, features = ["test-support"] }
+fs = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
+language = { workspace = true, features = ["test-support"] }
+project = { workspace = true, features = ["test-support"] }
+settings = { workspace = true, features = ["test-support"] }
+util = { workspace = true, features = ["test-support"] }

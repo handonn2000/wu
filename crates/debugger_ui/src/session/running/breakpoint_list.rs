@@ -1,3 +1,9 @@
+use project_debugger::ProjectDebuggerExt as _;
+use project_debugger::{
+    breakpoint_store::{BreakpointEditAction, BreakpointStore, SourceBreakpoint},
+    dap_store::{DapStore, PersistedAdapterOptions},
+    session::Session,
+};
 use std::{ops::Range, path::Path, sync::Arc, time::Duration};
 
 use dap::{Capabilities, ExceptionBreakpointsFilter, adapters::DebugAdapterName};
@@ -10,15 +16,7 @@ use gpui::{
 use i18n::{n, t};
 use itertools::Itertools;
 use language::Point;
-use project::{
-    Project,
-    debugger::{
-        breakpoint_store::{BreakpointEditAction, BreakpointStore, SourceBreakpoint},
-        dap_store::{DapStore, PersistedAdapterOptions},
-        session::Session,
-    },
-    worktree_store::WorktreeStore,
-};
+use project::{Project, worktree_store::WorktreeStore};
 use ui::{
     Divider, DividerColor, FluentBuilder as _, Indicator, IntoElement, ListItem, Render,
     ScrollAxes, StatefulInteractiveElement, Tooltip, WithScrollbar, prelude::*,
@@ -74,13 +72,13 @@ enum ActiveBreakpointStripMode {
 impl BreakpointList {
     pub(crate) fn new(
         session: Option<Entity<Session>>,
+        breakpoint_store: Entity<BreakpointStore>,
         workspace: WeakEntity<Workspace>,
         project: &Entity<Project>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
         let project = project.read(cx);
-        let breakpoint_store = project.breakpoint_store();
         let worktree_store = project.worktree_store();
         let dap_store = project.dap_store();
         let focus_handle = cx.focus_handle();
@@ -173,7 +171,7 @@ impl BreakpointList {
                 BreakpointEntryKind::LineBreakpoint(bp) => (
                     SelectedBreakpointKind::Source,
                     bp.breakpoint.state
-                        == project::debugger::breakpoint_store::BreakpointState::Enabled,
+                        == project_debugger::breakpoint_store::BreakpointState::Enabled,
                 ),
                 BreakpointEntryKind::ExceptionBreakpoint(bp) => {
                     (SelectedBreakpointKind::Exception, bp.is_enabled)
@@ -968,7 +966,7 @@ struct ExceptionBreakpoint {
 }
 
 #[derive(Clone, Debug)]
-struct DataBreakpoint(project::debugger::session::DataBreakpointState);
+struct DataBreakpoint(project_debugger::session::DataBreakpointState);
 
 impl DataBreakpoint {
     fn render(

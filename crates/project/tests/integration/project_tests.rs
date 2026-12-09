@@ -2,7 +2,6 @@
 
 mod bookmark_store;
 mod color_extractor;
-mod debugger;
 mod dynamic_registration;
 mod git_store;
 mod image_store;
@@ -18179,19 +18178,26 @@ async fn test_project_extensions_are_released_with_the_project(cx: &mut gpui::Te
 
     struct ExampleStore;
 
-    let _attach_example_store = cx.update(|cx| {
-        cx.observe_new(|project: &mut Project, _, cx| {
-            let store = cx.new(|_| ExampleStore);
-            project.extensions_mut().attach(store).unwrap();
-        })
-    });
+    struct ExampleStoreFactory;
+
+    impl project::ProjectStoreFactory for ExampleStoreFactory {
+        fn attach(
+            &self,
+            _: &project::ProjectStoreInputs,
+            extensions: &mut project::ProjectExtensions,
+            cx: &mut gpui::Context<Project>,
+        ) {
+            extensions.attach(cx.new(|_| ExampleStore)).unwrap();
+        }
+    }
+
+    cx.update(|cx| project::register_project_store_factory(ExampleStoreFactory, cx));
 
     let fs = FakeFs::new(cx.executor());
     let project = Project::test(fs, [], cx).await;
     let extension_handles = project.update(cx, |project, cx| {
         assert!(project.extensions().get::<ExampleStore>().is_some());
-        assert!(project.toolchain_store().is_some());
-        assert!(project.dap_store().is_some());
+        assert!(project.extension::<ExampleStore>().is_some());
         assert!(
             project
                 .extensions_mut()
@@ -18205,7 +18211,7 @@ async fn test_project_extensions_are_released_with_the_project(cx: &mut gpui::Te
             .map(gpui::AnyEntity::downgrade)
             .collect::<Vec<_>>()
     });
-    assert_eq!(extension_handles.len(), 2);
+    assert_eq!(extension_handles.len(), 1);
 
     drop(project);
     cx.run_until_parked();
@@ -18213,23 +18219,6 @@ async fn test_project_extensions_are_released_with_the_project(cx: &mut gpui::Te
     for handle in extension_handles {
         handle.assert_released();
     }
-}
-
-#[gpui::test]
-async fn local_project_skips_debugger_when_disabled(cx: &mut gpui::TestAppContext) {
-    init_test(cx);
-    cx.update(|cx| Project::set_debugger_enabled(false, cx));
-    let _unexpected_creation = cx.update(|cx| {
-        cx.observe_new(|_: &mut project::debugger::dap_store::DapStore, _, _| {
-            panic!("a project started a debug adapter store while the debugger was disabled");
-        })
-    });
-    let project = Project::test(FakeFs::new(cx.executor()), [], cx).await;
-    project.read_with(cx, |project, cx| {
-        assert!(project.dap_store().is_none());
-        assert!(project.active_debug_session(cx).is_none());
-        assert!(project.toolchain_store().is_some());
-    });
 }
 
 pub fn init_test(cx: &mut gpui::TestAppContext) {

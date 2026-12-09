@@ -1,5 +1,5 @@
 use gpui::{AnyElement, Empty, Entity, FocusHandle, Focusable, ListState, Subscription, list};
-use project::debugger::session::{Session, SessionEvent};
+use project_debugger::session::{Session, SessionEvent};
 use ui::prelude::*;
 use util::maybe;
 

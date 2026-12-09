@@ -1,10 +1,11 @@
-/// todo(windows)
-/// The tests in this file assume that server_cx is running on Windows too.
-/// We neead to find a way to test Windows-Non-Windows interactions.
 use crate::headless_project::HeadlessProject;
 use client::{Client, UserStore};
 use collections::HashSet;
 use languages::rust_lang;
+/// todo(windows)
+/// The tests in this file assume that server_cx is running on Windows too.
+/// We neead to find a way to test Windows-Non-Windows interactions.
+use project_debugger::ProjectDebuggerExt as _;
 
 use editor::{
     Editor, SelectionEffects,
@@ -66,7 +67,7 @@ use util::{
 
 #[gpui::test]
 async fn remote_editing_without_debugger(cx: &mut TestAppContext, server_cx: &mut TestAppContext) {
-    cx.update(|cx| Project::set_debugger_enabled(false, cx));
+    cx.update(|cx| project_debugger::init(false, cx));
     server_cx.update(|cx| {
         wu_kernel::set_runtime_profile(crate::HEADLESS_MINIMAL_PROFILE, cx);
     });
@@ -78,7 +79,7 @@ async fn remote_editing_without_debugger(cx: &mut TestAppContext, server_cx: &mu
     assert!(headless.read_with(server_cx, |project, _| {
         project
             .project_extensions
-            .get::<project::debugger::dap_store::DapStore>()
+            .get::<project_debugger::dap_store::DapStore>()
             .is_none()
     }));
 

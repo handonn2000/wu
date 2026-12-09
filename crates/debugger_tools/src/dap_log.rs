@@ -15,11 +15,8 @@ use gpui::{
     actions, div,
 };
 use i18n::{n, t};
-use project::{
-    Project,
-    debugger::{dap_store, session::Session},
-    search::SearchQuery,
-};
+use project::{Project, search::SearchQuery};
+use project_debugger::{ProjectDebuggerExt as _, dap_store, session::Session};
 use settings::{SeedQuerySetting, Settings as _};
 use std::{
     borrow::Cow,
