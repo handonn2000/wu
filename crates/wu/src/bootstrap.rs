@@ -50,7 +50,6 @@ pub(crate) struct BootstrapInputs {
     pub(crate) git_hosting_provider_registry: Arc<GitHostingProviderRegistry>,
     pub(crate) open_listener: OpenListener,
     pub(crate) shell_env_loaded_rx: oneshot::Receiver<()>,
-    pub(crate) agent_shell_env_rx: oneshot::Receiver<()>,
     pub(crate) session: Task<Session>,
 }
 
@@ -131,7 +130,6 @@ pub(crate) fn register_bootstrap_plugins(
         git_hosting_provider_registry,
         open_listener,
         shell_env_loaded_rx,
-        agent_shell_env_rx,
         session,
     } = inputs;
 
@@ -459,80 +457,133 @@ pub(crate) fn register_bootstrap_plugins(
         },
     ))?;
 
-    let mut agent_shell_env_rx = Some(agent_shell_env_rx);
-    for group in runtime_profile.feature_groups() {
-        let agent_shell_env_rx = match group {
-            FeatureGroup::Agents => agent_shell_env_rx.take(),
-            _ => None,
-        };
-        registry.register(LegacyInitPlugin::new(
-            feature_group_manifest(group),
-            move |_, cx| {
-                init_feature_group(group, agent_shell_env_rx, cx);
-                Ok(())
-            },
-        ))?;
-    }
-
     Ok(())
 }
 
-pub(crate) fn feature_group_manifest(group: FeatureGroup) -> PluginManifest {
+/// A one-way feature that a feature group starts after every bootstrap stage.
+pub(crate) struct Feature {
+    pub(crate) id: &'static str,
+    pub(crate) start: fn(&mut App),
+}
+
+const fn feature(id: &'static str, start: fn(&mut App)) -> Feature {
+    Feature { id, start }
+}
+
+/// The IDE features of `group`, each started as its own plugin. Agents are not listed: their
+/// crates register reversible plugins of their own.
+pub(crate) fn ide_features(group: FeatureGroup) -> &'static [Feature] {
+    // `const` keeps each list static: function pointers are not promoted on their own.
+    match group {
+        FeatureGroup::Agents => &[],
+        FeatureGroup::Terminal => const { &[feature("terminal", terminal_view::init)] },
+        FeatureGroup::Git => const { &[feature("git", git_ui::init)] },
+        FeatureGroup::Debugger => {
+            const {
+                &[
+                    feature("debug-sessions", |cx| {
+                        dap_adapters::init(cx);
+                        project_debugger::init(true, cx);
+                    }),
+                    feature("debugger-ui", debugger_ui::init),
+                    feature("debugger-tools", debugger_tools::init),
+                ]
+            }
+        }
+        FeatureGroup::CodeNavigation => {
+            const {
+                &[
+                    feature("outline", outline::init),
+                    feature("call-hierarchy", call_hierarchy::init),
+                    feature("project-symbols", project_symbols::init),
+                    feature("outline-panel", outline_panel::init),
+                    feature("tasks", tasks_ui::init),
+                    feature("lsp-locations", lsp_locations::init),
+                    feature("lsp-command-selector", lsp_command_selector::init),
+                    feature("toolchain-selector", toolchain_selector::init),
+                    feature("language-tools", language_tools::init),
+                ]
+            }
+        }
+        FeatureGroup::Previews => {
+            const {
+                &[
+                    feature("markdown-preview", markdown_preview::init),
+                    feature("tabular-data-preview", tabular_data_preview::init),
+                    feature("svg-preview", svg_preview::init),
+                ]
+            }
+        }
+        FeatureGroup::Extensions => const { &[feature("extensions-ui", extensions_ui::init)] },
+        FeatureGroup::KernelInspector => {
+            const { &[feature("kernel-inspector", wu::kernel_inspector::init)] }
+        }
+    }
+}
+
+pub(crate) fn feature_manifest(group: FeatureGroup, feature: &Feature) -> PluginManifest {
     PluginManifest::new(
         PluginId(gpui::SharedString::from(format!(
-            "wu.feature.{}",
-            group.id()
+            "wu.feature.{}.{}",
+            group.id(),
+            feature.id
         ))),
-        gpui::SharedString::from(format!("Wu Feature: {}", group.id())),
+        gpui::SharedString::from(format!("Wu Feature: {} / {}", group.id(), feature.id)),
     )
     .requires_shared(&BOOTSTRAP_IDE_FEATURES_KEY)
     .with_reloadable(false)
 }
 
-/// The plugins a feature group starts, which run after every bootstrap stage so that windows
-/// open only once they are all in place.
-pub(crate) fn init_feature_group(
-    group: FeatureGroup,
-    agent_shell_env_rx: Option<oneshot::Receiver<()>>,
+/// Starts the profile's feature groups once every bootstrap stage is active, so that windows
+/// open only once they are in place. A feature that fails to start is logged and left out, and
+/// the rest of Wu still opens.
+pub(crate) fn start_feature_groups(
+    registry: &PluginRegistry,
+    runtime_profile: DesktopProfile,
+    agent_shell_env_rx: oneshot::Receiver<()>,
     cx: &mut App,
 ) {
-    match group {
-        FeatureGroup::Agents => {
-            plugin_agent_claude::init(cx).log_err();
-            plugin_agent_codex::init(cx).log_err();
-            plugin_agent_opencode::init(cx).log_err();
-            plugin_agent_antigravity::init(cx).log_err();
-            agent_chat::init(agent_shell_env_rx, cx);
-            plugin_ide_agent_tools::init(cx).log_err();
-            plugin_agent_native_dsh::init(cx).log_err();
+    let mut agent_shell_env_rx = Some(agent_shell_env_rx);
+    for group in runtime_profile.feature_groups() {
+        for feature in ide_features(group) {
+            let start = feature.start;
+            let manifest = feature_manifest(group, feature);
+            let plugin_id = manifest.id.clone();
+            let result = registry
+                .register(LegacyInitPlugin::new(manifest, move |_, cx| {
+                    start(cx);
+                    Ok(())
+                }))
+                .and_then(|()| registry.activate_plugin(&plugin_id, cx).map(drop));
+            if let Err(error) = result {
+                log::error!("feature {plugin_id} failed to start: {error}");
+            }
         }
-        FeatureGroup::Terminal => terminal_view::init(cx),
-        FeatureGroup::Git => git_ui::init(cx),
-        FeatureGroup::Debugger => {
-            dap_adapters::init(cx);
-            project_debugger::init(true, cx);
-            debugger_ui::init(cx);
-            debugger_tools::init(cx);
+        if group == FeatureGroup::Agents {
+            start_agents(agent_shell_env_rx.take(), cx);
         }
-        FeatureGroup::CodeNavigation => {
-            outline::init(cx);
-            call_hierarchy::init(cx);
-            project_symbols::init(cx);
-            outline_panel::init(cx);
-            tasks_ui::init(cx);
-            lsp_locations::init(cx);
-            lsp_command_selector::init(cx);
-            toolchain_selector::init(cx);
-            language_tools::init(cx);
-        }
-        FeatureGroup::Previews => {
-            markdown_preview::init(cx);
-            tabular_data_preview::init(cx);
-            svg_preview::init(cx);
-        }
-        FeatureGroup::Extensions => extensions_ui::init(cx),
-        FeatureGroup::KernelInspector => wu::kernel_inspector::init(cx),
     }
+}
+
+fn start_agents(agent_shell_env_rx: Option<oneshot::Receiver<()>>, cx: &mut App) {
+    type StartAgent = fn(&mut App) -> anyhow::Result<()>;
+    let cli_agents: [(&str, StartAgent); 4] = [
+        ("Claude Code", |cx| Ok(plugin_agent_claude::init(cx)?)),
+        ("Codex", |cx| Ok(plugin_agent_codex::init(cx)?)),
+        ("OpenCode", |cx| Ok(plugin_agent_opencode::init(cx)?)),
+        ("Antigravity", |cx| Ok(plugin_agent_antigravity::init(cx)?)),
+    ];
+    let log_failure = |name: &str, result: anyhow::Result<()>| {
+        if let Err(error) = result {
+            log::error!("{name} failed to start: {error:#}");
+        }
+    };
+    for (name, start) in cli_agents {
+        log_failure(name, start(cx));
+    }
+    agent_chat::init(agent_shell_env_rx, cx);
+    log_failure("IDE agent tools", plugin_ide_agent_tools::init(cx));
+    log_failure("native agent", plugin_agent_native_dsh::init(cx));
 }
 
 #[cfg(test)]
@@ -604,12 +655,14 @@ mod tests {
                     .unwrap();
             }
             for group in profile.feature_groups() {
-                registry
-                    .register(LegacyInitPlugin::new(
-                        feature_group_manifest(group),
-                        |_, _| Ok(()),
-                    ))
-                    .unwrap();
+                for feature in ide_features(group) {
+                    registry
+                        .register(LegacyInitPlugin::new(
+                            feature_manifest(group, feature),
+                            |_, _| Ok(()),
+                        ))
+                        .unwrap();
+                }
             }
 
             let activated = cx.update(|cx| registry.activate_all(cx)).unwrap();
@@ -617,19 +670,41 @@ mod tests {
                 .iter()
                 .skip(5)
                 .map(|id| id.as_str().to_owned())
-                .collect::<std::collections::BTreeSet<_>>();
+                .collect::<Vec<_>>();
             let expected = profile
                 .feature_groups()
                 .into_iter()
-                .map(|group| format!("wu.feature.{}", group.id()))
+                .flat_map(|group| {
+                    ide_features(group)
+                        .iter()
+                        .map(move |feature| format!("wu.feature.{}.{}", group.id(), feature.id))
+                })
                 .collect::<std::collections::BTreeSet<_>>();
-            assert_eq!(features, expected, "{profile}");
+            assert_eq!(
+                features.len(),
+                expected.len(),
+                "{profile}: feature ids are unique"
+            );
+            assert_eq!(
+                features
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>(),
+                expected,
+                "{profile}"
+            );
             assert_eq!(
                 activated.get(4).map(|id| id.as_str()),
                 Some("wu.bootstrap.ide_and_agent_features"),
-                "{profile}: feature groups start after every bootstrap stage"
+                "{profile}: features start after every bootstrap stage"
             );
         }
+        assert!(
+            FeatureGroup::ALL
+                .into_iter()
+                .filter(|group| *group != FeatureGroup::Agents)
+                .all(|group| !ide_features(group).is_empty()),
+            "every IDE feature group starts at least one feature"
+        );
     }
 
     #[gpui::test]

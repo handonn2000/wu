@@ -68,7 +68,9 @@ use wu_kernel::{
 };
 
 use crate::args::*;
-use crate::bootstrap::{BOOTSTRAP_APP_STATE_KEY, BootstrapInputs, register_bootstrap_plugins};
+use crate::bootstrap::{
+    BOOTSTRAP_APP_STATE_KEY, BootstrapInputs, register_bootstrap_plugins, start_feature_groups,
+};
 use crate::open_requests::*;
 use crate::themes_and_fonts::*;
 use crate::wu::{OpenRequestKind, eager_load_active_theme_and_icon_theme};
@@ -483,7 +485,6 @@ fn main() {
                 git_hosting_provider_registry,
                 open_listener: open_listener.clone(),
                 shell_env_loaded_rx,
-                agent_shell_env_rx,
                 session,
             },
         ) {
@@ -494,6 +495,7 @@ fn main() {
             fail_to_open_window(anyhow::Error::from(error), cx);
             return;
         }
+        start_feature_groups(&registry, runtime_profile, agent_shell_env_rx, cx);
         // docs/memory-benchmark.md times each profile's startup from this line.
         log::info!(
             "the {runtime_profile} profile's plugins were active {} ms after launch",
