@@ -203,15 +203,19 @@ def rewrite_cross_crate_relative_paths(out, layout):
     return rewritten, ambiguous
 
 
-def rewrite_crates_prefixed_paths(out, layout):
-    names = alternation(layout)
-    # The lead excludes `/` so links such as .../tree/main/crates/gpui keep
-    # pointing at upstream Zed.
-    pattern = re.compile(
-        r"(?m)(?P<lead>^|[\s\"'`(\[=,:{<>|])(?P<dots>(?:\.{1,2}/)*)crates/(?P<name>"
-        + names
+def crates_prefixed_path_pattern(layout):
+    # A `/` before crates/ only counts at the start of a line (.gitignore) or
+    # after a relative GitHub link's blob/main/, so absolute paths in Zed's
+    # test data and links to upstream Zed are left alone.
+    return re.compile(
+        r"(?m)(?P<lead>^/?|[\s\"'`(\[=,:{<>|]|(?<=\.\./blob/main/))(?P<dots>(?:\.{1,2}/)*)crates/(?P<name>"
+        + alternation(layout)
         + r")(?![\w-])"
     )
+
+
+def rewrite_crates_prefixed_paths(out, layout):
+    pattern = crates_prefixed_path_pattern(layout)
     rewritten = 0
     for path, text in text_files(out):
         if path.name == "Cargo.lock":
@@ -285,7 +289,7 @@ def verify(out, source, layout):
             f"extra {sorted(set(out_packages) - set(source_packages))}"
         )
 
-    leftover = re.compile(r"crates/(?:" + alternation(layout) + r")(?![\w-])")
+    leftover = crates_prefixed_path_pattern(layout)
     upstream_link = re.compile(r"https?://|github\.com|zed\.dev")
     leftovers = []
     for path, text in text_files(out):
@@ -380,6 +384,7 @@ def main():
     if leftover_entries:
         sys.exit(f"crates/ still holds {leftover_entries}")
     (out / "crates").rmdir()
+    (out / "script" / "split-han").unlink()
 
     relative_files, ambiguous = rewrite_cross_crate_relative_paths(out, layout)
     prefixed_files = rewrite_crates_prefixed_paths(out, layout)
