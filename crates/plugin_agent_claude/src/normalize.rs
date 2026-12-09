@@ -196,10 +196,6 @@ pub(crate) fn decode_tool_use(name: &str, input: &Value) -> ToolCall {
     }
 }
 
-fn new_message_id() -> String {
-    uuid::Uuid::new_v4().to_string()
-}
-
 fn task_kind(task_type: Option<&str>, is_subagent: bool) -> BackgroundTaskKind {
     match task_type {
         _ if is_subagent => BackgroundTaskKind::Agent,
@@ -245,7 +241,7 @@ impl Normalizer {
             spawn_by_task_id: std::collections::HashMap::new(),
             spawn_by_tool_id: std::collections::HashMap::new(),
             spawn_tool_ids: std::collections::HashSet::new(),
-            assistant_message_id: new_message_id(),
+            assistant_message_id: agent_harness::new_message_id(),
             session_id: None,
         }
     }
@@ -348,7 +344,10 @@ impl Normalizer {
     }
 
     pub fn rotate_for_steer(&mut self) -> (String, String) {
-        let prev = std::mem::replace(&mut self.assistant_message_id, new_message_id());
+        let prev = std::mem::replace(
+            &mut self.assistant_message_id,
+            agent_harness::new_message_id(),
+        );
         (prev, self.assistant_message_id.clone())
     }
 
