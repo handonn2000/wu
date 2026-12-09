@@ -239,7 +239,8 @@ def patch_tooling(out, layout):
     publish_gpui = out / PUBLISH_GPUI_PATH
     text = publish_gpui.read_text()
     published = re.findall(r'\("(\w+)", "[\w-]+", "crates"\)', text)
-    not_in_zed = [name for name in published if layout.get(name, ("",))[0] != ZED_DIRECTORY]
+    # The list also names crates Wu deleted; only the ones that exist must be in zed/.
+    not_in_zed = [name for name in published if name in layout and layout[name][0] != ZED_DIRECTORY]
     if not_in_zed:
         sys.exit(f"{PUBLISH_GPUI_PATH} publishes crates outside zed/: {not_in_zed}")
     publish_gpui.write_text(text.replace('", "crates")', f'", "{ZED_DIRECTORY}")'))
