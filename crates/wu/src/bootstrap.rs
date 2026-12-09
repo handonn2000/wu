@@ -26,6 +26,19 @@ pub(crate) const BOOTSTRAP_CORE_EDITOR_KEY: SharedServiceKey<CoreEditorReady> =
 pub(crate) const BOOTSTRAP_IDE_FEATURES_KEY: SharedServiceKey<IdeFeaturesReady> =
     SharedServiceKey::new("wu.bootstrap.ide_features_ready");
 
+// Lives here rather than in snippet_provider so that `project`, which depends on
+// snippet_provider, doesn't pull in `extension` and, through it, `dap`.
+struct SnippetRegistryProxy {
+    snippet_registry: Arc<snippet_provider::SnippetRegistry>,
+}
+
+impl extension::ExtensionSnippetProxy for SnippetRegistryProxy {
+    fn register_snippet(&self, path: &PathBuf, snippet_contents: &str) -> Result<()> {
+        self.snippet_registry
+            .register_snippets(path, snippet_contents)
+    }
+}
+
 pub(crate) struct BootstrapInputs {
     pub(crate) runtime_profile: DesktopProfile,
     pub(crate) app_db: db::AppDatabase,
@@ -329,13 +342,16 @@ pub(crate) fn register_bootstrap_plugins(
             eager_load_active_theme_and_icon_theme(fs.clone(), cx);
             reset_theme_to_default_once(fs, cx);
             theme_extension::init(
-                extension_host_proxy,
+                extension_host_proxy.clone(),
                 ThemeRegistry::global(cx),
                 cx.background_executor().clone(),
             );
             command_palette::init(cx);
             wu::remote_debug::init(cx);
             snippet_provider::init(cx);
+            extension_host_proxy.register_snippet_proxy(SnippetRegistryProxy {
+                snippet_registry: snippet_provider::SnippetRegistry::global(cx),
+            });
 
             recent_projects::init(cx);
             dev_container::init(cx);
