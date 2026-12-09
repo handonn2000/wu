@@ -36,7 +36,7 @@ crate that depends on it, because only those crates can implement `Plugin`. Run
 There are two kinds of plugin, and the kernel enforces the difference.
 
 - **One-way** (`with_reloadable(false)`): starts once and never stops. The desktop bootstrap
-  stages and feature groups in `crates/wu/src/bootstrap.rs`, the remote server's stages, and the
+  stages and IDE features in `crates/wu/src/bootstrap.rs`, the remote server's stages, and the
   agent SPI registries are one-way. They wrap Zed's `init(cx)` calls in `LegacyInitPlugin`.
 - **Reversible** (the default): can be deactivated and activated again while Wu runs. Agent
   profiles (`agent_harness::AgentProfilePlugin`), agent chat, IDE agent tools and extensions are
@@ -64,8 +64,8 @@ A reversible plugin must leave nothing behind when it stops:
    `requires_*`, `optional_*` and `provides_*`, and `activate`.
 3. Share types with other plugins through an SPI or host crate, never by depending on the other
    plugin.
-4. Register it from the app: add it to a feature group in `init_feature_group`
-   (`crates/wu/src/bootstrap.rs`), or for agents, call its `init` from the `Agents` group.
+4. Start it from the app in `crates/wu/src/bootstrap.rs`: a one-way IDE feature gets an entry in
+   its group's list in `ide_features`; an agent's `init` is called from `start_agents`.
 5. Add a reversibility test if the plugin is reversible.
 
 Settings namespaces and agent id spellings are registered at link time with `inventory`, not
@@ -90,6 +90,11 @@ and a list of feature tags.
   choose with `WU_REMOTE_PROFILE`.
 
 To add a profile, add a variant and its feature list in the host crate; the kernel does not change.
-To add a feature group, add a `FeatureGroup` variant, its tag, and its arm in `init_feature_group`.
+To add a feature group, add a `FeatureGroup` variant, its tag, and its features in `ide_features`.
+
+The app starts features in two phases. First the five bootstrap stages activate; a failure there
+stops Wu from opening. Then `start_feature_groups` starts each feature of the profile as its own
+plugin (`wu.feature.<group>.<feature>`) and each agent through its own `init`. A feature or agent
+that fails is logged and left out, and the rest of Wu still opens.
 Every profile is built into the same binary, so a profile saves memory and work only for what it
 does not start. `docs/memory-benchmark.md` records what each profile costs.
