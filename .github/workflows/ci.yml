@@ -71,7 +71,7 @@ jobs:
       - name: Native agent restarts when its settings change
         run: cargo test --locked -p plugin_agent_native_dsh
       - name: Runtime profiles boot their feature groups after the bootstrap stages
-        run: cargo test --locked -p wu --bin wu bootstrap_tests
+        run: cargo test --locked -p wu --bin wu bootstrap::tests
 
   plugin_lints:
     name: Plugin lints (Dylint)
