@@ -19,10 +19,9 @@ use editor::{
     actions::{self},
 };
 use gpui::{BackgroundExecutor, TestAppContext, VisualTestContext};
-use project::{
-    FakeFs, Project,
-    debugger::session::{ThreadId, ThreadStatus},
-};
+use project::{FakeFs, Project};
+use project_debugger::ProjectDebuggerExt as _;
+use project_debugger::session::{ThreadId, ThreadStatus};
 use serde_json::json;
 use std::{
     path::Path,
@@ -413,7 +412,7 @@ async fn test_handle_start_debugging_request(
     let fake_config = json!({"one": "two"});
     let launched_with = Arc::new(parking_lot::Mutex::new(None));
 
-    let _subscription = project::debugger::test::intercept_debug_sessions(cx, {
+    let _subscription = project_debugger::test::intercept_debug_sessions(cx, {
         let launched_with = launched_with.clone();
         move |client| {
             let launched_with = launched_with.clone();
@@ -615,7 +614,7 @@ async fn test_handle_start_debugging_reverse_request(
         .await;
     // Set up handlers for sessions spawned with reverse request too.
     let _reverse_request_subscription =
-        project::debugger::test::intercept_debug_sessions(cx, |_| {});
+        project_debugger::test::intercept_debug_sessions(cx, |_| {});
     client
         .fake_reverse_request::<StartDebugging>(StartDebuggingRequestArguments {
             configuration: json!({}),
@@ -703,7 +702,7 @@ async fn test_shutdown_children_when_parent_session_shutdown(
     client.on_response::<StartDebugging, _>(move |_| {}).await;
     // Set up handlers for sessions spawned with reverse request too.
     let _reverse_request_subscription =
-        project::debugger::test::intercept_debug_sessions(cx, |_| {});
+        project_debugger::test::intercept_debug_sessions(cx, |_| {});
     // start first child session
     client
         .fake_reverse_request::<StartDebugging>(StartDebuggingRequestArguments {
@@ -800,7 +799,7 @@ async fn test_shutdown_parent_session_if_all_children_are_shutdown(
     client.on_response::<StartDebugging, _>(move |_| {}).await;
     // Set up handlers for sessions spawned with reverse request too.
     let _reverse_request_subscription =
-        project::debugger::test::intercept_debug_sessions(cx, |_| {});
+        project_debugger::test::intercept_debug_sessions(cx, |_| {});
     // start first child session
     client
         .fake_reverse_request::<StartDebugging>(StartDebuggingRequestArguments {
@@ -2530,7 +2529,7 @@ async fn test_adapter_shutdown_with_child_sessions_on_app_quit(
     parent_client
         .on_response::<StartDebugging, _>(move |_| {})
         .await;
-    let _subscription = project::debugger::test::intercept_debug_sessions(cx, |_| {});
+    let _subscription = project_debugger::test::intercept_debug_sessions(cx, |_| {});
 
     parent_client
         .fake_reverse_request::<StartDebugging>(StartDebuggingRequestArguments {

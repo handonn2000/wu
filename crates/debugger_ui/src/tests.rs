@@ -1,10 +1,11 @@
+use project_debugger::session::Session;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use dap::adapters::DebugTaskDefinition;
 use dap::client::DebugAdapterClient;
 use gpui::{Entity, TestAppContext, WindowHandle};
-use project::{Project, debugger::session::Session};
+use project::Project;
 use settings::SettingsStore;
 use task::SharedTaskContext;
 use terminal_view::terminal_panel::TerminalPanel;
@@ -45,6 +46,7 @@ pub fn init_test(cx: &mut gpui::TestAppContext) {
         command_palette_hooks::init(cx);
         editor::init(cx);
         crate::init(cx);
+        project_debugger::init(true, cx);
         dap_adapters::init(cx);
     });
 }
@@ -113,7 +115,7 @@ pub fn start_debug_session_with<T: Fn(&Arc<DebugAdapterClient>) + 'static>(
     config: DebugTaskDefinition,
     configure: T,
 ) -> Result<Entity<Session>> {
-    let _subscription = project::debugger::test::intercept_debug_sessions(cx, configure);
+    let _subscription = project_debugger::test::intercept_debug_sessions(cx, configure);
     workspace.update(cx, |multi, window, cx| {
         multi.workspace().update(cx, |workspace, cx| {
             workspace.start_debug_session(

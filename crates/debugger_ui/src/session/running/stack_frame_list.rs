@@ -18,9 +18,9 @@ use util::{
 
 use crate::ToggleUserFrames;
 use language::PointUtf16;
-use project::debugger::breakpoint_store::ActiveStackFrame;
-use project::debugger::session::{Session, SessionEvent, StackFrame, ThreadStatus};
 use project::{ProjectItem, ProjectPath};
+use project_debugger::breakpoint_store::ActiveStackFrame;
+use project_debugger::session::{Session, SessionEvent, StackFrame, ThreadStatus};
 use ui::{Tooltip, WithScrollbar, prelude::*};
 use workspace::{Workspace, WorkspaceId};
 
@@ -408,6 +408,7 @@ impl StackFrameList {
         cx.emit(StackFrameListEvent::SelectedStackFrameChanged(
             stack_frame_id,
         ));
+        let breakpoint_store = self.session.read(cx).breakpoint_store().clone();
         cx.spawn_in(window, async move |this, cx| {
             let (worktree, relative_path) = this
                 .update(cx, |this, cx| {
@@ -447,10 +448,7 @@ impl StackFrameList {
 
                         let open_preview = true;
 
-                        let active_debug_line_pane = workspace
-                            .project()
-                            .read(cx)
-                            .breakpoint_store()
+                        let active_debug_line_pane = breakpoint_store
                             .read(cx)
                             .active_debug_line_pane_id()
                             .and_then(|id| workspace.pane_for_entity_id(id));
@@ -493,16 +491,10 @@ impl StackFrameList {
                         .pane_for(&*opened_item)
                         .map(|pane| pane.entity_id())
                     {
-                        workspace
-                            .project()
-                            .read(cx)
-                            .breakpoint_store()
-                            .update(cx, |store, _cx| {
-                                store.set_active_debug_pane_id(pane_id);
-                            });
+                        breakpoint_store.update(cx, |store, _cx| {
+                            store.set_active_debug_pane_id(pane_id);
+                        });
                     }
-
-                    let breakpoint_store = workspace.project().read(cx).breakpoint_store();
 
                     breakpoint_store.update(cx, |store, cx| {
                         store.set_active_position(

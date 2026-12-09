@@ -14,6 +14,7 @@ use project::{
     LanguageServerProgress, LspStoreEvent, ProgressToken, Project, ProjectEnvironmentEvent,
     git_store::{GitStoreEvent, Repository},
 };
+use project_debugger::ProjectDebuggerExt as _;
 use smallvec::SmallVec;
 use std::{
     cmp::Reverse,

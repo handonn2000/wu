@@ -93,16 +93,15 @@ async fn test_show_attach_modal_and_select_process(
     let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
     // Set up handlers for sessions spawned via modal.
-    let _initialize_subscription =
-        project::debugger::test::intercept_debug_sessions(cx, |client| {
-            client.on_request::<dap::requests::Attach, _>(move |_, args| {
-                let raw = &args.raw;
-                assert_eq!(raw["request"], "attach");
-                assert_eq!(raw["process_id"], 1);
+    let _initialize_subscription = project_debugger::test::intercept_debug_sessions(cx, |client| {
+        client.on_request::<dap::requests::Attach, _>(move |_, args| {
+            let raw = &args.raw;
+            assert_eq!(raw["request"], "attach");
+            assert_eq!(raw["process_id"], 1);
 
-                Ok(())
-            });
+            Ok(())
         });
+    });
     let attach_modal = workspace
         .update(cx, |multi, window, cx| {
             let workspace_handle = multi.workspace().downgrade();
@@ -199,19 +198,18 @@ async fn test_attach_with_pick_pid_variable(executor: BackgroundExecutor, cx: &m
     let workspace = init_test_workspace(&project, cx).await;
     let cx = &mut VisualTestContext::from_window(*workspace, cx);
 
-    let _initialize_subscription =
-        project::debugger::test::intercept_debug_sessions(cx, |client| {
-            client.on_request::<dap::requests::Attach, _>(move |_, args| {
-                let raw = &args.raw;
-                assert_eq!(raw["request"], "attach");
-                assert_eq!(
-                    raw["process_id"], "42",
-                    "verify process id has been replaced"
-                );
+    let _initialize_subscription = project_debugger::test::intercept_debug_sessions(cx, |client| {
+        client.on_request::<dap::requests::Attach, _>(move |_, args| {
+            let raw = &args.raw;
+            assert_eq!(raw["request"], "attach");
+            assert_eq!(
+                raw["process_id"], "42",
+                "verify process id has been replaced"
+            );
 
-                Ok(())
-            });
+            Ok(())
         });
+    });
 
     let pick_pid_placeholder = task::VariableName::PickProcessId.template_value();
     workspace

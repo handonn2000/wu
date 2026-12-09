@@ -15,7 +15,7 @@ use gpui::{
 use i18n::t;
 use itertools::Itertools;
 use menu::{SelectFirst, SelectLast, SelectNext, SelectPrevious};
-use project::debugger::{
+use project_debugger::{
     dap_command::DataBreakpointContext,
     session::{Session, SessionEvent, Watcher},
 };

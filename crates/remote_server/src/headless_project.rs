@@ -5,6 +5,7 @@ use collections::HashSet;
 use gpui::TasksIncluded;
 use language::File;
 use lsp::LanguageServerId;
+use project_debugger::{breakpoint_store::BreakpointStore, dap_store::DapStore};
 
 use extension::ExtensionHostProxy;
 use extension_host::headless_host::HeadlessExtensionStore;
@@ -18,7 +19,6 @@ use project::{
     LspStore, LspStoreEvent, ManifestTree, PrettierStore, ProjectEnvironment, ProjectExtensions,
     ProjectPath, ToolchainStore, WorktreeId,
     buffer_store::{BufferStore, BufferStoreEvent},
-    debugger::{breakpoint_store::BreakpointStore, dap_store::DapStore},
     git_store::GitStore,
     image_store::ImageId,
     lsp_store::log_store::{

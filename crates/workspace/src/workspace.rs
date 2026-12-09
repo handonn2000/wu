@@ -95,11 +95,13 @@ use postage::stream::Stream;
 use project::{
     DirectoryLister, Project, ProjectEntryId, ProjectPath, ResolvedPath, Worktree, WorktreeId,
     WorktreeSettings,
-    debugger::{breakpoint_store::BreakpointStoreEvent, session::ThreadStatus},
     git_store::{GitStoreEvent, RepositoryEvent},
     project_settings::ProjectSettings,
     toolchain_store::ToolchainStoreEvent,
     trusted_worktrees::{RemoteHostLocation, TrustedWorktrees, TrustedWorktreesEvent},
+};
+use project_debugger::{
+    ProjectDebuggerExt as _, breakpoint_store::BreakpointStoreEvent, session::ThreadStatus,
 };
 use release_channel::ReleaseChannel;
 use remote::{
@@ -1682,18 +1684,20 @@ impl Workspace {
         })
         .detach();
 
-        cx.subscribe_in(
-            &project.read(cx).breakpoint_store(),
-            window,
-            |workspace, _, event, window, cx| match event {
-                BreakpointStoreEvent::BreakpointsUpdated(_, _)
-                | BreakpointStoreEvent::BreakpointsCleared(_) => {
-                    workspace.serialize_workspace(window, cx);
-                }
-                BreakpointStoreEvent::SetDebugLine | BreakpointStoreEvent::ClearDebugLines => {}
-            },
-        )
-        .detach();
+        if let Some(breakpoint_store) = project.read(cx).breakpoint_store() {
+            cx.subscribe_in(
+                &breakpoint_store,
+                window,
+                |workspace, _, event, window, cx| match event {
+                    BreakpointStoreEvent::BreakpointsUpdated(_, _)
+                    | BreakpointStoreEvent::BreakpointsCleared(_) => {
+                        workspace.serialize_workspace(window, cx);
+                    }
+                    BreakpointStoreEvent::SetDebugLine | BreakpointStoreEvent::ClearDebugLines => {}
+                },
+            )
+            .detach();
+        }
         if let Some(toolchain_store) = project.read(cx).toolchain_store() {
             cx.subscribe_in(
                 &toolchain_store,
@@ -6476,8 +6480,8 @@ impl Workspace {
                 let breakpoints = self.project.update(cx, |project, cx| {
                     project
                         .breakpoint_store()
-                        .read(cx)
-                        .all_source_breakpoints(cx)
+                        .map(|store| store.read(cx).all_source_breakpoints(cx))
+                        .unwrap_or_default()
                 });
                 let user_toolchains = self
                     .project
@@ -6708,13 +6712,12 @@ impl Workspace {
                 .log_err();
 
             let _ = project
-                .update(cx, |project, cx| {
-                    project
-                        .breakpoint_store()
-                        .update(cx, |breakpoint_store, cx| {
-                            breakpoint_store
-                                .with_serialized_breakpoints(serialized_workspace.breakpoints, cx)
-                        })
+                .update(cx, |project, cx| match project.breakpoint_store() {
+                    Some(store) => store.update(cx, |breakpoint_store, cx| {
+                        breakpoint_store
+                            .with_serialized_breakpoints(serialized_workspace.breakpoints, cx)
+                    }),
+                    None => Task::ready(Ok(())),
                 })
                 .await;
 

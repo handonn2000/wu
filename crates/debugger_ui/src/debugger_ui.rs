@@ -1,10 +1,11 @@
+use project_debugger::ProjectDebuggerExt as _;
 use std::any::TypeId;
 
 use debugger_panel::DebugPanel;
 use editor::{Editor, MultiBufferOffsetUtf16};
 use gpui::{Action, App, DispatchPhase, EntityInputHandler, TaskExt, actions};
 use new_process_modal::{NewProcessModal, NewProcessMode};
-use project::debugger::{self, breakpoint_store::SourceBreakpoint, session::ThreadStatus};
+use project_debugger::{self, breakpoint_store::SourceBreakpoint, session::ThreadStatus};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -334,7 +335,7 @@ pub fn init(cx: &mut App) {
                                         .ok()??;
 
                                     let path =
-                                debugger::breakpoint_store::BreakpointStore::abs_path_from_buffer(
+                                project_debugger::breakpoint_store::BreakpointStore::abs_path_from_buffer(
                                     &buffer, cx,
                                 )?;
 
@@ -344,7 +345,7 @@ pub fn init(cx: &mut App) {
                                         message: None,
                                         condition: None,
                                         hit_condition: None,
-                                        state: debugger::breakpoint_store::BreakpointState::Enabled,
+                                        state: project_debugger::breakpoint_store::BreakpointState::Enabled,
                                     };
 
                                     active_session.update(cx, |session, cx| {

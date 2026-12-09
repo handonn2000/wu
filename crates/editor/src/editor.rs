@@ -181,24 +181,24 @@ use multi_buffer::{
 use parking_lot::Mutex;
 use persistence::EditorDb;
 use project::{
-    BreakpointWithPosition, CodeAction, Completion, CompletionDisplayOptions, CompletionIntent,
-    CompletionResponse, CompletionSource, DocumentHighlight, InlayHint, InvalidationStrategy,
-    Location, LocationLink, LspAction, PrepareRenameResponse, Project, ProjectItem, ProjectPath,
-    ProjectTransaction,
+    CodeAction, Completion, CompletionDisplayOptions, CompletionIntent, CompletionResponse,
+    CompletionSource, DocumentHighlight, InlayHint, InvalidationStrategy, Location, LocationLink,
+    LspAction, PrepareRenameResponse, Project, ProjectItem, ProjectPath, ProjectTransaction,
     bookmark_store::BookmarkStore,
-    debugger::{
-        breakpoint_store::{
-            Breakpoint, BreakpointEditAction, BreakpointSessionState, BreakpointState,
-            BreakpointStore, BreakpointStoreEvent,
-        },
-        session::{Session, SessionEvent},
-    },
     git_store::GitStoreEvent,
     lsp_store::{
         BufferSemanticTokens, CacheInlayHints, CompletionDocumentation, FormatTrigger,
         LspFormatTarget, OpenLspBufferHandle,
     },
     project_settings::{DiagnosticSeverity, GoToDiagnosticSeverityFilter, ProjectSettings},
+};
+use project_debugger::{
+    BreakpointWithPosition, ProjectDebuggerExt as _,
+    breakpoint_store::{
+        Breakpoint, BreakpointEditAction, BreakpointSessionState, BreakpointState, BreakpointStore,
+        BreakpointStoreEvent,
+    },
+    session::{Session, SessionEvent},
 };
 use rand::seq::SliceRandom;
 use regex::Regex;
@@ -2156,24 +2156,26 @@ impl Editor {
                 ));
             };
 
-            project_subscriptions.push(cx.subscribe_in(
-                &project.read(cx).breakpoint_store(),
-                window,
-                |editor, _, event, window, cx| match event {
-                    BreakpointStoreEvent::ClearDebugLines => {
-                        editor.clear_row_highlights::<ActiveDebugLine>();
-                        editor.refresh_inline_values(cx);
-                    }
-                    BreakpointStoreEvent::SetDebugLine => {
-                        if editor.go_to_active_debug_line(window, cx) {
-                            cx.stop_propagation();
+            if let Some(breakpoint_store) = project.read(cx).breakpoint_store() {
+                project_subscriptions.push(cx.subscribe_in(
+                    &breakpoint_store,
+                    window,
+                    |editor, _, event, window, cx| match event {
+                        BreakpointStoreEvent::ClearDebugLines => {
+                            editor.clear_row_highlights::<ActiveDebugLine>();
+                            editor.refresh_inline_values(cx);
                         }
+                        BreakpointStoreEvent::SetDebugLine => {
+                            if editor.go_to_active_debug_line(window, cx) {
+                                cx.stop_propagation();
+                            }
 
-                        editor.refresh_inline_values(cx);
-                    }
-                    _ => {}
-                },
-            ));
+                            editor.refresh_inline_values(cx);
+                        }
+                        _ => {}
+                    },
+                ));
+            }
             project_subscriptions.push(cx.observe(
                 &project.read(cx).bookmark_store(),
                 |_, _, cx| {
@@ -2250,10 +2252,8 @@ impl Editor {
         };
 
         let breakpoint_store = match (&mode, project.as_ref()) {
-            (EditorMode::Full { .. }, Some(project))
-                if project.read(cx).dap_store().is_some() =>
-            {
-                Some(project.read(cx).breakpoint_store())
+            (EditorMode::Full { .. }, Some(project)) if project.read(cx).dap_store().is_some() => {
+                project.read(cx).breakpoint_store()
             }
             _ => None,
         };
@@ -2574,7 +2574,7 @@ impl Editor {
             editor
                 ._subscriptions
                 .push(
-                    cx.observe_new::<project::debugger::session::Session>(move |_, _, cx| {
+                    cx.observe_new::<project_debugger::session::Session>(move |_, _, cx| {
                         let session_entity = cx.entity();
                         weak_editor
                             .update(cx, |editor, cx| {
@@ -11525,8 +11525,15 @@ impl SemanticsProvider for WeakEntity<Project> {
     ) -> Option<Task<anyhow::Result<Vec<InlayHint>>>> {
         self.update(cx, |project, cx| {
             let (session, active_stack_frame) = project.active_debug_session(cx)?;
-
-            Some(project.inline_values(session, active_stack_frame, buffer_handle, range, cx))
+            let dap_store = project.dap_store()?;
+            Some(project_debugger::inline_values(
+                dap_store,
+                session,
+                active_stack_frame,
+                buffer_handle,
+                range,
+                cx,
+            ))
         })
         .ok()
         .flatten()

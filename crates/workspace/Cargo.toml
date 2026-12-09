@@ -51,6 +51,7 @@ node_runtime.workspace = true
 parking_lot.workspace = true
 postage.workspace = true
 project.workspace = true
+project_debugger.workspace = true
 release_channel.workspace = true
 remote.workspace = true
 schemars.workspace = true
@@ -77,6 +78,7 @@ db = { workspace = true, features = ["test-support"] }
 fs = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 project = { workspace = true, features = ["test-support"] }
+project_debugger = { workspace = true, features = ["test-support"] }
 remote = { workspace = true, features = ["test-support"] }
 session = { workspace = true, features = ["test-support"] }
 settings = { workspace = true, features = ["test-support"] }

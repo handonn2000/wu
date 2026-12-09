@@ -16,7 +16,7 @@ use gpui::{
 };
 use i18n::{n, t};
 use notifications::status_toast::StatusToast;
-use project::debugger::{MemoryCell, dap_command::DataBreakpointContext, session::Session};
+use project_debugger::{MemoryCell, dap_command::DataBreakpointContext, session::Session};
 use settings::Settings;
 use theme_settings::ThemeSettings;
 use ui::{

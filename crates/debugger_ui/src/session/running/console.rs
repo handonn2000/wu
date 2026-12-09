@@ -19,10 +19,10 @@ use language::{Anchor, Buffer, CharScopeContext, CodeLabel, TextBufferSnapshot, 
 use menu::{Confirm, SelectNext, SelectPrevious};
 use project::{
     CompletionDisplayOptions, CompletionResponse,
-    debugger::session::{CompletionsQuery, OutputToken, Session},
     lsp_store::CompletionDocumentation,
     search_history::{SearchHistory, SearchHistoryCursor},
 };
+use project_debugger::session::{CompletionsQuery, OutputToken, Session};
 use settings::Settings;
 use std::{ops::Range, rc::Rc};
 use theme::Theme;

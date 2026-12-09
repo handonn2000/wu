@@ -62,10 +62,8 @@ use multi_buffer::{
     MultiBufferRow, MultiBufferSnapshot, RowInfo, ToOffset,
 };
 
-use project::{
-    debugger::breakpoint_store::{Breakpoint, BreakpointSessionState},
-    project_settings::{InlineBlameLocation, ProjectSettings},
-};
+use project::project_settings::{InlineBlameLocation, ProjectSettings};
+use project_debugger::breakpoint_store::{Breakpoint, BreakpointSessionState};
 use settings::{
     GitGutterSetting, GitHunkStyleSetting, IndentGuideBackgroundColoring, IndentGuideColoring,
     Settings,

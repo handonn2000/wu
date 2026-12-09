@@ -2,6 +2,8 @@ use crate::persistence::DebuggerPaneItem;
 use crate::session::DebugSession;
 use crate::session::running::RunningState;
 use crate::session::running::breakpoint_list::BreakpointList;
+use project_debugger::session::ThreadStatus;
+use project_debugger::{ProjectDebuggerExt as _, breakpoint_store::BreakpointStore};
 
 use crate::{
     ClearAllBreakpoints, Continue, ContinueThread, CopyDebugAdapterArguments, Detach,
@@ -25,9 +27,9 @@ use i18n::{n, t};
 
 use itertools::Itertools as _;
 use language::Buffer;
-use project::debugger::session::{Session, SessionQuirks, SessionState, SessionStateEvent};
+use project::Project;
 use project::{DebugScenarioContext, Fs, ProjectPath, TaskSourceKind, WorktreeId};
-use project::{Project, debugger::session::ThreadStatus};
+use project_debugger::session::{Session, SessionQuirks, SessionState, SessionStateEvent};
 use rpc::proto::{self};
 use settings::Settings;
 use std::sync::Arc;
@@ -63,6 +65,7 @@ pub struct DebugPanel {
     pub(crate) session_picker_menu_handle: PopoverMenuHandle<ContextMenu>,
     fs: Arc<dyn Fs>,
     is_zoomed: bool,
+    breakpoint_store: Entity<BreakpointStore>,
     _subscriptions: [Subscription; 2],
     breakpoint_list: Entity<BreakpointList>,
 }
@@ -70,6 +73,7 @@ pub struct DebugPanel {
 impl DebugPanel {
     pub fn new(
         workspace: &Workspace,
+        breakpoint_store: Entity<BreakpointStore>,
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Entity<Self> {
@@ -87,10 +91,9 @@ impl DebugPanel {
                 },
             );
 
-            let breakpoint_subscription =
-                cx.observe(&project.read(cx).breakpoint_store(), |_, _, cx| {
-                    cx.notify();
-                });
+            let breakpoint_subscription = cx.observe(&breakpoint_store, |_, _, cx| {
+                cx.notify();
+            });
 
             Self {
                 sessions_with_children: Default::default(),
@@ -98,6 +101,7 @@ impl DebugPanel {
                 focus_handle,
                 breakpoint_list: BreakpointList::new(
                     None,
+                    breakpoint_store.clone(),
                     workspace.weak_handle(),
                     &project,
                     window,
@@ -110,6 +114,7 @@ impl DebugPanel {
                 thread_picker_menu_handle,
                 session_picker_menu_handle,
                 is_zoomed: false,
+                breakpoint_store: breakpoint_store.clone(),
                 _subscriptions: [focus_subscription, breakpoint_subscription],
                 debug_scenario_scheduled_last: true,
             }
@@ -155,21 +160,23 @@ impl DebugPanel {
     ) -> Task<Result<Entity<Self>>> {
         cx.spawn(async move |cx| {
             workspace.update_in(cx, |workspace, window, cx| {
-                let debug_panel = DebugPanel::new(workspace, window, cx);
+                let breakpoint_store = workspace
+                    .project()
+                    .read(cx)
+                    .breakpoint_store()
+                    .context("the project has no breakpoint store")?;
+                let debug_panel = DebugPanel::new(workspace, breakpoint_store.clone(), window, cx);
 
-                workspace.register_action(|workspace, _: &ClearAllBreakpoints, _, cx| {
-                    workspace.project().read(cx).breakpoint_store().update(
-                        cx,
-                        |breakpoint_store, cx| {
-                            breakpoint_store.clear_breakpoints(cx);
-                        },
-                    )
+                workspace.register_action(move |_, _: &ClearAllBreakpoints, _, cx| {
+                    breakpoint_store.update(cx, |breakpoint_store, cx| {
+                        breakpoint_store.clear_breakpoints(cx);
+                    })
                 });
 
                 workspace.set_debugger_provider(DebuggerProvider(debug_panel.clone()));
 
-                debug_panel
-            })
+                anyhow::Ok(debug_panel)
+            })?
         })
     }
 
@@ -688,7 +695,7 @@ impl DebugPanel {
             .as_ref()
             .map(|session| session.read(cx).running_state())
             .and_then(|state| state.read(cx).thread_status(cx))
-            .unwrap_or(project::debugger::session::ThreadStatus::Exited);
+            .unwrap_or(project_debugger::session::ThreadStatus::Exited);
 
         Some(
             div.w_full()
@@ -1862,9 +1869,7 @@ impl Render for DebugPanel {
                         );
 
                     let has_breakpoints = self
-                        .project
-                        .read(cx)
-                        .breakpoint_store()
+                        .breakpoint_store
                         .read(cx)
                         .all_source_breakpoints(cx)
                         .values()

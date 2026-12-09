@@ -1,8 +1,22 @@
-use std::any::{TypeId, type_name};
+use std::{
+    any::{TypeId, type_name},
+    rc::Rc,
+    sync::Arc,
+};
 
 use anyhow::{Result, bail};
 use collections::TypeIdHashMap;
-use gpui::{AnyEntity, Entity};
+use fs::Fs;
+use gpui::{AnyEntity, App, Context, Entity, Global};
+use http_client::HttpClient;
+use node_runtime::NodeRuntime;
+use remote::RemoteClient;
+use rpc::AnyProtoClient;
+
+use crate::{
+    Project, ProjectEnvironment, buffer_store::BufferStore, toolchain_store::ToolchainStore,
+    worktree_store::WorktreeStore,
+};
 
 /// The domain stores a project carries besides its core ones, at most one of each type.
 ///
@@ -49,4 +63,63 @@ impl ProjectExtensions {
     pub fn entities(&self) -> impl Iterator<Item = &AnyEntity> {
         self.entities.values()
     }
+}
+
+/// The core stores and services of a project being created, which a [`ProjectStoreFactory`]
+/// builds its own stores from.
+pub struct ProjectStoreInputs {
+    pub worktree_store: Entity<WorktreeStore>,
+    pub buffer_store: Entity<BufferStore>,
+    pub toolchain_store: Entity<ToolchainStore>,
+    pub environment: Entity<ProjectEnvironment>,
+    pub fs: Arc<dyn Fs>,
+    pub node: NodeRuntime,
+    pub http_client: Arc<dyn HttpClient>,
+    /// Set when the project mirrors one on a remote server.
+    pub remote: Option<RemoteProjectInputs>,
+}
+
+pub struct RemoteProjectInputs {
+    pub client: Entity<RemoteClient>,
+    pub proto: AnyProtoClient,
+    pub project_id: u64,
+}
+
+/// Attaches a feature's stores to every project when the project is created, so that `project`
+/// doesn't depend on the features that keep per-project state.
+pub trait ProjectStoreFactory: 'static {
+    fn attach(
+        &self,
+        inputs: &ProjectStoreInputs,
+        extensions: &mut ProjectExtensions,
+        cx: &mut Context<Project>,
+    );
+}
+
+#[derive(Default)]
+struct ProjectStoreFactories(Vec<Rc<dyn ProjectStoreFactory>>);
+
+impl Global for ProjectStoreFactories {}
+
+/// Registers a factory for projects created from now on. Projects that already exist keep the
+/// stores they were created with.
+pub fn register_project_store_factory(factory: impl ProjectStoreFactory, cx: &mut App) {
+    cx.default_global::<ProjectStoreFactories>()
+        .0
+        .push(Rc::new(factory));
+}
+
+pub(crate) fn attach_project_stores(
+    inputs: &ProjectStoreInputs,
+    cx: &mut Context<Project>,
+) -> ProjectExtensions {
+    let factories = cx
+        .try_global::<ProjectStoreFactories>()
+        .map(|factories| factories.0.clone())
+        .unwrap_or_default();
+    let mut extensions = ProjectExtensions::default();
+    for factory in factories {
+        factory.attach(inputs, &mut extensions, cx);
+    }
+    extensions
 }

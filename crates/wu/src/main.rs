@@ -469,10 +469,7 @@ fn main() {
     app.run(move |cx| {
         let registry = wu_kernel::init(cx);
         wu_kernel::set_runtime_profile(runtime_profile.kernel_profile(), cx);
-        project::Project::set_debugger_enabled(
-            runtime_profile.includes(FeatureGroup::Debugger),
-            cx,
-        );
+        project_debugger::init(runtime_profile.includes(FeatureGroup::Debugger), cx);
         log::info!("starting with the {runtime_profile} runtime profile");
         if let Err(error) = register_bootstrap_plugins(
             &registry,

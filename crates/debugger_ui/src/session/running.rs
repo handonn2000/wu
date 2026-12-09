@@ -5,6 +5,10 @@ pub(crate) mod memory_view;
 pub(crate) mod module_list;
 pub mod stack_frame_list;
 pub mod variable_list;
+use project_debugger::ProjectDebuggerExt as _;
+use project_debugger::session::{
+    self, Session, SessionEvent, SessionStateEvent, ThreadId, ThreadStatus,
+};
 use std::{
     any::Any,
     path::PathBuf,
@@ -39,10 +43,7 @@ use i18n::t;
 use language::Buffer;
 use loaded_source_list::LoadedSourceList;
 use module_list::ModuleList;
-use project::{
-    DebugScenarioContext, Project, WorktreeId,
-    debugger::session::{self, Session, SessionEvent, SessionStateEvent, ThreadId, ThreadStatus},
-};
+use project::{DebugScenarioContext, Project, WorktreeId};
 use serde_json::Value;
 use settings::Settings;
 use stack_frame_list::StackFrameList;
@@ -864,6 +865,7 @@ impl RunningState {
 
         let breakpoint_list = BreakpointList::new(
             Some(session.clone()),
+            session.read(cx).breakpoint_store().clone(),
             workspace.clone(),
             &project,
             window,
@@ -1857,17 +1859,10 @@ impl RunningState {
     }
 
     pub(crate) fn shutdown(&mut self, cx: &mut Context<Self>) {
-        self.workspace
-            .update(cx, |workspace, cx| {
-                workspace
-                    .project()
-                    .read(cx)
-                    .breakpoint_store()
-                    .update(cx, |store, cx| {
-                        store.remove_active_position(Some(self.session_id), cx)
-                    })
-            })
-            .log_err();
+        let breakpoint_store = self.session.read(cx).breakpoint_store().clone();
+        breakpoint_store.update(cx, |store, cx| {
+            store.remove_active_position(Some(self.session_id), cx)
+        });
 
         let is_building = self.session.update(cx, |session, cx| {
             session.shutdown(cx).detach();
@@ -1891,17 +1886,10 @@ impl RunningState {
             return;
         };
 
-        self.workspace
-            .update(cx, |workspace, cx| {
-                workspace
-                    .project()
-                    .read(cx)
-                    .breakpoint_store()
-                    .update(cx, |store, cx| {
-                        store.remove_active_position(Some(self.session_id), cx)
-                    })
-            })
-            .log_err();
+        let breakpoint_store = self.session.read(cx).breakpoint_store().clone();
+        breakpoint_store.update(cx, |store, cx| {
+            store.remove_active_position(Some(self.session_id), cx)
+        });
 
         self.session().update(cx, |state, cx| {
             state.terminate_threads(Some(vec![thread_id; 1]), cx);

@@ -3,9 +3,10 @@ pub mod running;
 use crate::{persistence::SerializedLayout, session::running::DebugTerminal};
 use dap::client::SessionId;
 use gpui::{App, Axis, Entity, EventEmitter, FocusHandle, Focusable, WeakEntity};
-use project::debugger::session::Session;
+use project_debugger::session::Session;
+use project_debugger::session::SessionQuirks;
 
-use project::{Project, debugger::session::SessionQuirks};
+use project::Project;
 use running::RunningState;
 use ui::prelude::*;
 use workspace::{Workspace, item::Item};

@@ -2,7 +2,7 @@ mod go_locator {
     use collections::HashMap;
     use dap::{DapLocator, adapters::DebugAdapterName};
     use gpui::TestAppContext;
-    use project::debugger::locators::go::{DelveLaunchRequest, GoLocator};
+    use project_debugger::locators::go::{DelveLaunchRequest, GoLocator};
     use task::{HideStrategy, RevealStrategy, RevealTarget, SaveStrategy, Shell, TaskTemplate};
     #[gpui::test]
     async fn test_create_scenario_for_go_build(_: &mut TestAppContext) {
@@ -245,7 +245,7 @@ mod python_locator {
     use dap::{DapLocator, adapters::DebugAdapterName};
     use serde_json::json;
 
-    use project::debugger::locators::python::*;
+    use project_debugger::locators::python::*;
     use task::{DebugScenario, TaskTemplate};
 
     #[gpui::test]
@@ -300,7 +300,7 @@ mod python_locator {
 }
 
 mod memory {
-    use project::debugger::{
+    use project_debugger::{
         MemoryCell,
         memory::{MemoryIterator, PageAddress, PageContents},
     };
